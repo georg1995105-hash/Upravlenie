@@ -39,10 +39,11 @@ jobs:
           umask 077
           test "$RUNNER_ENVIRONMENT" = github-hosted
           python3 -IB tools/stage_sdk.py "$RUNNER_TEMP/public-qa-sdk"
-          python3 -IB tools/stage_npm.py "$RUNNER_TEMP/public-qa-node"
+          mkdir -m 700 "$RUNNER_TEMP/public-qa-node"
+          python3 -IB tools/stage_npm.py "$RUNNER_TEMP/public-qa-node/node_modules"
       - name: Compile and verify test-signed APK without artifact upload
         shell: bash
-        run: bash tools/build_qa.sh "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node"
+        run: bash tools/build_qa.sh "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node/node_modules"
       - name: Remove disposable build input
         if: always()
         shell: bash
