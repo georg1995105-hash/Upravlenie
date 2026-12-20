@@ -20,6 +20,31 @@ ITEMS = (
      "dc3b78d8707b2163a510bc6a4715315e7735df71282d5112544fceeb96ad9ec8", "platform-tools", "platform-tools"),
 )
 
+PHASES=frozenset(("runner_preflight","emulator_fetch","emulator_extract","image_fetch","image_extract","adb_fetch","adb_extract","runtime_executable","image_identity"))
+phase="runner_preflight"
+
+def set_phase(value):
+    global phase
+    if value not in PHASES:
+        raise ValueError("unapproved_stage")
+    phase=value
+
+def verified_image(image):
+    props=(image/"source.properties").read_text()
+    if not (re.search(r"^AndroidVersion\.ApiLevel=36\s*$",props,re.M)
+            and re.search(r"^SystemImage\.Abi=x86_64\s*$",props,re.M)
+            and re.search(r"^SystemImage\.TagId=default\s*$",props,re.M)
+            and re.search(r"^Pkg\.Revision=2\s*$",props,re.M)):
+        raise ValueError("runtime_image_identity")
+    required=("system.img","vendor.img","kernel-ranchu","ramdisk.img","data/empty_data_disk")
+    if any(not (image/f).is_file() or (image/f).is_symlink() or (image/f).stat().st_size==0 for f in required):
+        raise ValueError("runtime_image_layout")
+    # Rev 2 is intentionally shipped without userdata.img. The pinned
+    # emulator consumes this stock marker to create a fresh empty data disk.
+    data=image/"data/empty_data_disk"
+    if data.stat().st_size>1024 or b"keep the data partition empty" not in data.read_bytes():
+        raise ValueError("runtime_empty_data_layout")
+
 def checked_extract(archive, dest, prefix):
     dest.mkdir(mode=0o700, parents=True)
     with zipfile.ZipFile(archive) as z:
@@ -55,20 +80,19 @@ def stage(dest):
     fixed = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixed)
     dest.mkdir(mode=0o700)
-    for name, size, sha, prefix, relative in ITEMS:
+    for label,(name,size,sha,prefix,relative) in zip(("emulator","image","adb"),ITEMS):
         with tempfile.TemporaryDirectory(dir=dest) as d:
             archive = Path(d, "vendor.zip")
-            fixed.fetch(BASE + name, archive, size, sha)
+            set_phase(label+"_fetch")
+            fixed.fetch(BASE + name,archive,size,sha)
+            set_phase(label+"_extract")
             checked_extract(archive, dest / relative, prefix)
-    if not os.access(dest / "emulator/emulator", os.X_OK) or not os.access(dest / "platform-tools/adb", os.X_OK):
+    set_phase("runtime_executable")
+    if not os.access(dest / "emulator/emulator",os.X_OK) or not os.access(dest / "platform-tools/adb",os.X_OK):
         raise ValueError("runtime_executable")
     image = dest / "system-images/android-36/default/x86_64"
-    props = (image / "source.properties").read_text()
-    if not (re.search(r"^AndroidVersion\.ApiLevel=36\s*$", props, re.M)
-            and re.search(r"^SystemImage\.Abi=x86_64\s*$", props, re.M)
-            and re.search(r"^Pkg\.Revision=2\s*$", props, re.M)
-            and (image / "system.img").is_file() and (image / "userdata.img").is_file()):
-        raise ValueError("runtime_image_identity")
+    set_phase("image_identity")
+    verified_image(image)
     print("android_ui_stage: three official pinned archives and API36 x86_64 image verified")
 
 if __name__ == "__main__":
@@ -78,5 +102,6 @@ if __name__ == "__main__":
             raise ValueError("single_stage_path")
         stage(Path(sys.argv[1]))
     except (ValueError, OSError, TypeError, ImportError, zipfile.BadZipFile):
-        print("android_ui_stage: verified vendor runtime unavailable")
+        print("android_ui_stage: verified vendor runtime unavailable; phase="+phase)
         raise SystemExit(1)
+
