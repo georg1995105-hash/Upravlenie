@@ -16,6 +16,12 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 APP = "org.example.upravlenieqa"
+FULL_APP = "pro.veor.upravlenie.fixture"
+FULL_ACTIVITY = FULL_APP+"/pro.veor.upravlenie.MainActivity"
+OFFLINE_CUE = "Сервер не настроен: это автономная сборка."
+PROFILES = frozenset(("sample","full-client"))
+SAMPLE_UI = frozenset(("card_visible","card_expanded","address_entered","submit_once","ready_for_documentation_address"))
+FULL_UI = frozenset(("full_offline_landing","full_offline_controls_absent"))
 ADDR = "192.0.2.10"
 SERIAL = "emulator-5554"
 PHASES=frozenset((
@@ -23,7 +29,7 @@ PHASES=frozenset((
     "apk_installed", "activity_open", "card_visible", "card_expanded",
     "address_entered", "submit_once", "ready_for_documentation_address", "screenshots_local_only",
     "unit_boundary"
-))
+)) | FULL_UI
 phase = "runner_preflight"
 
 def note(name, ok):
@@ -99,7 +105,10 @@ def write_avd(sdk, work):
             "ANDROID_EMULATOR_HOME":str(home),"ANDROID_AVD_HOME":str(avds),"ANDROID_HOME":str(sdk),
             "ANDROID_SDK_ROOT":str(sdk),"ANDROID_ADB_SERVER_PORT":"5037"}
 
-def inside(sdk, apk, work, host_ns):
+def inside(sdk, apk, work, host_ns, profile):
+    require(profile in PROFILES)
+    application=FULL_APP if profile=="full-client" else APP
+    component=FULL_ACTIVITY if profile=="full-client" else APP+"/.QaActivity"
     set_phase("isolated_kvm")
     require(os.geteuid()>0 and socket.if_nameindex()==[(1,"lo")])
     require(str(os.stat("/proc/self/ns/net").st_ino)!=host_ns)
@@ -141,12 +150,12 @@ def inside(sdk, apk, work, host_ns):
         note(phase,True)
         set_phase("apk_installed")
         install=dev(["install",str(apk)],35)
-        require(b"Success" in install.stdout and b"package:" in dev(["shell","pm","path",APP]).stdout)
-        perms=dev(["shell","dumpsys","package",APP]).stdout
+        require(b"Success" in install.stdout and b"package:" in dev(["shell","pm","path",application]).stdout)
+        perms=dev(["shell","dumpsys","package",application]).stdout
         require(b"android.permission.INTERNET" not in perms)
         note(phase,True)
         set_phase("activity_open")
-        opened=dev(["shell","am","start","-W","-n",APP+"/.QaActivity"],20)
+        opened=dev(["shell","am","start","-W","-n",component],20)
         require(b"Status: ok" in opened.stdout)
         note(phase,True)
 
@@ -177,6 +186,21 @@ def inside(sdk, apk, work, host_ns):
             require(24<len(body)<10*2**20 and body[:8]==b"\x89PNG\r\n\x1a\n" and body[12:16]==b"IHDR")
             w,h=struct.unpack(">II",body[16:24]); require(200<=w<=1200 and 300<=h<=2200)
             (work/name).write_bytes(body)
+
+        if profile=="full-client":
+            set_phase("full_offline_landing")
+            wait_find(lambda n:match(n,OFFLINE_CUE),32)
+            note(phase,True)
+            set_phase("full_offline_controls_absent")
+            current=snapshot()
+            require(match(current,OFFLINE_CUE) is not None)
+            forbidden=("Войти","Одноразовый код","Подключить телефон","Подключить","Подключить и подготовить","Установить обновление","Обновить приложение")
+            require(not any(match(current,label) is not None for label in forbidden))
+            note(phase,True)
+            set_phase("screenshots_local_only")
+            png("offline-landing.png")
+            note(phase,True)
+            return
 
         set_phase("card_visible")
         card=wait_find(lambda n:match(n,"Новый VPS"),28)
@@ -218,8 +242,9 @@ def inside(sdk, apk, work, host_ns):
                 emu.wait(5)
         adb(["kill-server"],5,False)
 
-def outer(sdk, apk):
+def outer(sdk, apk, profile="sample"):
     set_phase("runner_preflight")
+    require(profile in PROFILES)
     temp=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     require(os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.geteuid()>0)
     require(sdk==temp/"public-qa-android-runtime" and apk==temp/"public-qa-offline-fixture.apk")
@@ -241,7 +266,7 @@ def outer(sdk, apk):
               "--property=DeviceAllow=/dev/kvm rw","--property=MemoryMax=3600M","--property=CPUQuota=190%",
               "--property=TasksMax=160","--property=KillMode=control-group","--property=LimitCORE=0",
               "--property=UMask=0077","--property=RuntimeMaxSec=360","--property=TimeoutStopSec=9",
-              "/usr/bin/python3","-IB",str(Path(__file__).resolve()),"inside",str(sdk),str(apk),raw,parent_ns]
+              "/usr/bin/python3","-IB",str(Path(__file__).resolve()),"inside",str(sdk),str(apk),raw,parent_ns,profile]
         p=command(unit,{"PATH":"/usr/bin:/bin","LC_ALL":"C.UTF-8"},381,False)
         require(p is not None)
         allowed=[]
@@ -251,17 +276,18 @@ def outer(sdk, apk):
                 allowed.append((m[1],m[2]=="pass"))
         for k,ok in allowed:
             note(k,ok)
-        required=PHASES-{"unit_boundary","runner_preflight"}
+        other=FULL_UI if profile=="sample" else SAMPLE_UI
+        required=PHASES-{"unit_boundary","runner_preflight"}-other
         require(p.returncode==0 and len(allowed)==len(required) and {k for k,ok in allowed if ok}==required)
         note(phase,True)
 
 if __name__=="__main__":
     os.umask(0o077)
     try:
-        if len(sys.argv)==6 and sys.argv[1]=="inside":
-            inside(Path(sys.argv[2]),Path(sys.argv[3]),Path(sys.argv[4]),sys.argv[5])
-        elif len(sys.argv)==3:
-            outer(Path(sys.argv[1]),Path(sys.argv[2]))
+        if len(sys.argv)==7 and sys.argv[1]=="inside":
+            inside(Path(sys.argv[2]),Path(sys.argv[3]),Path(sys.argv[4]),sys.argv[5],sys.argv[6])
+        elif len(sys.argv) in (3,4):
+            outer(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3] if len(sys.argv)==4 else "sample")
         else:
             raise ValueError("fixed invocation required")
     except (OSError,ValueError,TypeError,KeyError,AttributeError,subprocess.SubprocessError):

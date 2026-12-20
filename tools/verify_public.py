@@ -5,7 +5,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 ROOT=Path(__file__).resolve().parent.parent
-FILES=frozenset([".github/workflows/android-qa.yml","README.md","app/AndroidManifest.xml","app/assets/index.html","app/assets/qa.css","app/java/QaActivity.java","app/src/WorkflowCard.tsx","app/src/fixture.ts","app/src/index.tsx","tools/build_qa.sh","tools/npm-lock.json","tools/run_android_ui.py","tools/stage_android_runtime.py","tools/stage_npm.py","tools/stage_sdk.py","tools/test_fixture.cjs","tools/verify_public.py"])
+FILES=frozenset([".github/workflows/android-qa.yml","README.md","app/AndroidManifest.xml","app/assets/index.html","app/assets/qa.css","app/java/QaActivity.java","app/src/WorkflowCard.tsx","app/src/fixture.ts","app/src/index.tsx","tools/build_full_fixture.sh","tools/build_qa.sh","tools/npm-lock.json","tools/run_android_ui.py","tools/stage_android_runtime.py","tools/stage_npm.py","tools/stage_sdk.py","tools/test_fixture.cjs","tools/verify_public.py"])
 KNOWN_HOSTS={"registry.npmjs.org", "schemas.android.com", "dl.google.com"}
 RULES={
     "private_key":r"-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----",
@@ -36,6 +36,9 @@ def check():
         for rule, pattern in RULES.items():
             if re.search(pattern,s,re.I): raise Reject(rule+" in "+p)
         for host in re.findall(r"""https?://([A-Za-z0-9.-]+)(?=[/:?"'\s]|$)""",s):
+            if host=="github.com" and p=="tools/build_full_fixture.sh" and s.count("https://github.com/georg1995105-hash/Upravlenie.git")==1:
+                if set(re.findall(r"https?://github\.com[^\s'\"]+",s))=={"https://github.com/georg1995105-hash/Upravlenie.git"}:
+                    continue
             if host not in KNOWN_HOSTS: raise Reject("unexpected_network_origin in "+p)
         for address in re.findall(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])",s):
             ip=ipaddress.ip_address(address)
@@ -64,8 +67,12 @@ def check():
     runner=(ROOT/"tools/run_android_ui.py").read_text()
     if any(v not in runner for v in ("PrivateNetwork=yes","IPAddressDeny=any","-accel","socket.if_nameindex()", "screenshots_local_only")):
         raise Reject("android_ui_boundary")
-    if wf.count("if: env.QA_ANDROID_UI == 'true'")!=2:
+    if wf.count("if: env.QA_ANDROID_UI == 'true' || env.QA_FULL_CLIENT_UI == 'true'")!=2 or "[qa-full-client]" not in wf:
         raise Reject("android_ui_opt_in")
+    full=(ROOT/"tools/build_full_fixture.sh").read_text()
+    if any(v not in full for v in ("refs/heads/android","548c9cc23ebf9c6baeb5e89df0fe1f87fdc6ae84",
+                                  "${QA_FULL_CLIENT_UI:-}","--fixture","pro.veor.upravlenie.fixture")) or "--release" in full:
+        raise Reject("full_client_fixture_boundary")
     npm=json.loads((ROOT/"tools/npm-lock.json").read_text())
     if len(npm)!=6 or any(not re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==",v["integrity"]) for v in npm.values()):
         raise Reject("public_registry_pin_shape")

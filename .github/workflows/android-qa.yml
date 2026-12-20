@@ -12,6 +12,7 @@ on:
       - 'app/src/WorkflowCard.tsx'
       - 'app/src/fixture.ts'
       - 'app/src/index.tsx'
+      - 'tools/build_full_fixture.sh'
       - 'tools/build_qa.sh'
       - 'tools/npm-lock.json'
       - 'tools/run_android_ui.py'
@@ -29,6 +30,7 @@ jobs:
     timeout-minutes: 12
     env:
       QA_ANDROID_UI: ${{ contains(github.event.head_commit.message, '[qa-android-ui]') }}
+      QA_FULL_CLIENT_UI: ${{ contains(github.event.head_commit.message, '[qa-full-client]') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -49,13 +51,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$QA_ANDROID_UI" == true ]]; then
+          if [[ "$QA_FULL_CLIENT_UI" == true ]]; then
+            test "$QA_ANDROID_UI" != true
+            bash tools/build_full_fixture.sh "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node/node_modules" "$RUNNER_TEMP/public-qa-offline-fixture.apk"
+          elif [[ "$QA_ANDROID_UI" == true ]]; then
             bash tools/build_qa.sh "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node/node_modules" "$RUNNER_TEMP/public-qa-offline-fixture.apk"
           else
             bash tools/build_qa.sh "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node/node_modules"
           fi
       - name: Stage pinned official Android emulator and API36
-        if: env.QA_ANDROID_UI == 'true'
+        if: env.QA_ANDROID_UI == 'true' || env.QA_FULL_CLIENT_UI == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -70,9 +75,15 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           python3 -IB tools/stage_android_runtime.py "$RUNNER_TEMP/public-qa-android-runtime"
       - name: Install fixture and verify a single real Android UI tap offline
-        if: env.QA_ANDROID_UI == 'true'
+        if: env.QA_ANDROID_UI == 'true' || env.QA_FULL_CLIENT_UI == 'true'
         shell: bash
-        run: python3 -IB tools/run_android_ui.py "$RUNNER_TEMP/public-qa-android-runtime" "$RUNNER_TEMP/public-qa-offline-fixture.apk"
+        run: |
+          set -euo pipefail
+          if [[ "$QA_FULL_CLIENT_UI" == true ]]; then
+            python3 -IB tools/run_android_ui.py "$RUNNER_TEMP/public-qa-android-runtime" "$RUNNER_TEMP/public-qa-offline-fixture.apk" full-client
+          else
+            python3 -IB tools/run_android_ui.py "$RUNNER_TEMP/public-qa-android-runtime" "$RUNNER_TEMP/public-qa-offline-fixture.apk"
+          fi
       - name: Remove disposable build input
         if: always()
         shell: bash
