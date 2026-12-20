@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.pass
+*.passfile
+.env
+.env.*
+*.local.json
+__pycache__/
+

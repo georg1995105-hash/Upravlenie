@@ -1,0 +1,7 @@
+{
+  "endpoint": "https://api.example.invalid/manage",
+  "preferredSshPort": 22022,
+  "reservedSshPorts": [
+    22024
+  ]
+}

@@ -1,0 +1,72 @@
+package pro.veor.upravlenie;
+import android.app.*;
+import android.content.*;
+import android.util.Log;
+import org.json.*;
+import java.time.*;
+
+// Synthetic, offline, separately signed test application. No release credentials.
+public class CalendarSmoke extends Activity {
+    private static void check(boolean ok,String name){if(!ok)throw new AssertionError(name);}
+    private int count(){
+        int n=0;
+        for(android.service.notification.StatusBarNotification s:getSystemService(NotificationManager.class).getActiveNotifications())
+            if(s.getId()==1 && s.getTag()!=null && s.getTag().startsWith("rental:"))n++;
+        return n;
+    }
+    private boolean reached(int target){
+        for(int i=0;i<50;i++){
+            if(count()==target)return true;
+            android.os.SystemClock.sleep(40);
+        }
+        return count()==target;
+    }
+    @Override public void onCreate(android.os.Bundle state){
+        super.onCreate(state);
+        new Thread(()->test()).start();
+    }
+    private void test(){
+        try {
+            if(getIntent().getBooleanExtra("disable",false)){
+                PaymentCalendar.disable(this);
+                check(reached(0) && !PaymentCalendar.enabled(this),"disable");
+                Log.i("CalendarSmoke","PASS disable");
+                return;
+            }
+            LocalDate today=RentalDates.today(Instant.now());
+            String due=today.plusDays(3).toString();
+            String named=today.plusDays(3).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"));
+            String uid="12345678-0000-4000-8000-000000000001";
+            JSONObject active=new JSONObject().put("id",uid).put("name","Test node").put("due",due).put("payment","active");
+            JSONObject paused=new JSONObject(active.toString()).put("payment","paused");
+            JSONObject slot=new JSONObject().put("id",1).put("name","Manual").put("due",due).put("url","PRIVATE_URL");
+            JSONArray services=new JSONArray();
+            for(String s:new String[]{"control","shop","panel"})
+                services.put(new JSONObject().put("id",s).put("alias",s+" "+named));
+            JSONObject data=new JSONObject().put("nodes",new JSONArray().put(active).put(paused))
+                .put("slots",new JSONArray().put(slot)).put("services",services)
+                .put("review",new JSONObject().put("exclusions",new JSONArray()));
+            JSONObject response=new JSONObject().put("budget",data).put("rates","PRIVATE_RATES");
+            String rows=PaymentCalendar.project(response);
+            check(new JSONArray(rows).length()==5 && !rows.contains("PRIVATE_"),"projection");
+            check(!PaymentCalendar.enabled(this),"off by default");
+            PaymentCalendar.save(this,rows,false);
+            check(reached(0) && !PaymentCalendar.enabled(this),"no automatic enable");
+            PaymentCalendar.save(this,rows,true);
+            check(reached(5),"D-3 count="+count());
+            PaymentCalendar.refresh(this);
+            check(reached(5),"refresh");
+            slot.put("due",today.plusDays(10).toString());
+            PaymentCalendar.save(this,PaymentCalendar.project(response),false);
+            check(reached(4),"slot moved");
+            PaymentCalendar.reconcileNodes(this,new JSONArray().put(new JSONObject().put("uuid",uid+"x")));
+            check(reached(3),"UUID");
+            PaymentCalendar.invalidate(this,"service:shop");
+            check(reached(2),"remove shop");
+            getSystemService(NotificationManager.class).cancelAll();
+            PaymentCalendar.refresh(this);
+            check(reached(0),"dismissed stays dismissed");
+            Log.i("CalendarSmoke","PASS projected 5, opt-in, D-3, reschedule, UUID, invalidate, dedup");
+        } catch(Throwable t){Log.e("CalendarSmoke","FAIL",t);}
+    }
+}

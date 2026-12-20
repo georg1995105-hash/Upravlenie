@@ -1,0 +1,45 @@
+from pathlib import Path
+p=Path('out/ui/mobile.tsx')
+s=p.read_text()
+# Adapt the shared mobile screen to native expenses and local reminders.
+if '<aside className="card info">' in s:
+    start=s.index('<aside className="card info">')
+    s=s[:start]+s[s.index('</aside>',start)+len('</aside>'):]
+if 'node?.alias || node?.name' not in s:
+    s=s.replace('node?.name || "Нода"', 'node?.alias || node?.name || "Нода"')
+if 'upravlenie:nodes-changed' not in s:
+    for op in ('addEventListener','removeEventListener'):
+        line=f'document.{op}("visibilitychange", tick);'
+        s=s.replace(line,line+f'\nwindow.{op}("upravlenie:nodes-changed", tick);')
+s=s[:s.index('function Search(')]+s[s.index('function Detail('):]
+s=s.replace('import { Subscription }','import {Chrome,Banner,People,Journal,Shop,Expenses,Settings} from "./features";\nimport { Subscription }')
+s=s.replace('Дата из названия в панели','Из названия в панели')
+s=s.replace('export default function Mobile() {',"""export default function Mobile({theme,choose}) {
+ const [filter,select]=useState('all')
+ const [from,back]=useState('search')""")
+s=s.replace('const hash = location.hash.slice(1);',"""const hash = location.hash.slice(1);
+ if(hash.startsWith('edit/'))back(window.originTab||'search')
+ if(['history','shop','search'].includes(hash))window.originTab=hash""").replace('create|search|edit',r'create|history|settings|expenses(?:\/[a-f0-9-]+)?|shop|search|edit')
+s=s.replace('if (screen === "home")','''const chrome=<Chrome screen={screen} theme={theme}/>
+ const extra={settings:['Настройки',<Settings theme={theme} choose={choose}/>],history:['История действий',<Journal/>],shop:['Магазин',<Shop/>],expenses:['Расходы',<Expenses/>]}[screen]
+ if(extra)return <main className="screen">{chrome}<div className="row heading"><h1 className="page-title">{extra[0]}</h1><a className="small" href={screen==='settings'?'#home':screen==='history'?'#search':'#settings'}>{screen==='settings'||screen==='history'?'Назад':'Настройки'}</a></div>{extra[1]}</main>
+ if (screen === "home")''')
+s=s.replace('<Hero demo={data?.demo ?? null} />','{chrome}<Banner data={data} theme={theme}/>').replace('<div className="topbar">','{chrome}<div className="topbar">').replace('screen === "edit" ? "#search"','screen === "edit" ? "#"+from').replace(': "Изменить или продлить"',': screen==="search"?"Подписки":"Изменить или продлить"').replace('<Search q={q} change={change} />','<People q={q} change={change} filter={filter} select={select}/>')
+s='import {Panel} from "./Panel";\n'+s[:s.index('function Card(')]+'function Card({node,detail=false}){return <Panel n={node} detail={detail}/>}\n'+s[s.index('function Detail('):]
+s=s.replace('<h2 className="section-title">Ноды</h2>','<div className="row listHeader"><h2 className="section-title">Ноды</h2></div>')
+s=s.replace('className="topbar"','className="topbar brandbar"')
+p.write_text(s)
+p=Path('out/ui/subscription.tsx')
+s=p.read_text().replace('import { api, dateText }','import {Devices} from "./features";\nimport { api, dateText }')
+s=s.replace('<fieldset disabled={saving}>','{current&&<Devices user={current}/>}<fieldset disabled={saving}>')
+a=s.index('{current ? (',s.index('<fieldset'));b=s.index('<label className="field">',a)
+s=s[:a]+'{current ? null : ('+s[b:]
+a=s.index('<label className="field">',s.index('<summary>Дополнительные настройки'))
+b=s.index('</select>',s.index('name="reset"',a))
+b=s.index('</label>',b)+len('</label>')
+s='import {Choice} from "./Choice";\n'+s[:a]+'''<Choice title="Внешний сквад" name="external"
+              value={fields.externalSquadUuid || ""} change={v=>change("externalSquadUuid",v||null)}
+              options={[["","Не выбран"],...teams.external.map(t=>[t.uuid,t.name])]}/>
+            <Choice title="Сброс трафика" name="reset" value={fields.trafficLimitStrategy}
+              change={v=>change("trafficLimitStrategy",v)} options={Object.entries(resets)}/>'''+s[b:]
+p.write_text(s)
