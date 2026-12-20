@@ -1,0 +1,179 @@
+name: Android source fixture CI
+on:
+  push:
+    branches:
+      - android
+    paths:
+      - '.github/workflows/android-fixture-ci.yml'
+      - 'android/AndroidManifest.xml'
+      - 'android/build.sh'
+      - 'android/assets/**'
+      - 'android/res/**'
+      - 'android/src/**'
+      - 'android/tests/**'
+      - 'management/app/**'
+      - 'management/package.json'
+      - 'management/package-lock.json'
+permissions:
+  contents: read
+jobs:
+  offline-fixture:
+    if: github.repository_owner == 'georg1995105-hash' && github.repository == 'georg1995105-hash/Upravlenie' && github.ref == 'refs/heads/android' && github.event.repository.private == false && github.event.deleted == false && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch only pinned public build helpers; verify official SDK and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          ci="$RUNNER_TEMP/upravlenie-android-ci"
+          mkdir -m 700 "$ci"
+          mkdir -m 700 "$ci"/{home,helper-repo,helpers,packages,work}
+          ref=1fb5b2778008a31b7a263cf76a581777352b1cf5
+          public_git() {
+            env -i HOME="$ci/home" PATH=/usr/bin:/bin LC_ALL=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 \
+              GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 /usr/bin/git \
+              -C "$ci/helper-repo" -c credential.helper= -c core.hooksPath=/dev/null \
+              -c protocol.file.allow=never "$@"
+          }
+          public_git init --quiet
+          public_git fetch --quiet --depth=1 --no-tags 'https://github.com/georg1995105-hash/Upravlenie.git' "$ref" </dev/null
+          test "$(public_git rev-parse --verify FETCH_HEAD)" = "$ref"
+          for name in stage_sdk.py stage_npm.py npm-lock.json; do
+            public_git show "$ref:tools/$name" > "$ci/helpers/$name"
+          done
+          (cd "$ci/helpers"; sha256sum --status -c <<'CHECKSUMS'
+          d0ab7541521230141db8bdf2e9e9c2c33fca44ffa58c4093d071ba99fd01ed2c  stage_sdk.py
+          8c990589be231e8eb8b5a6ab2a37a084722543183f96fe454facd980dd757245  stage_npm.py
+          b575498aa180f5044cd9d604b43dd4aa762f5946ad8c812561c75b3613177797  npm-lock.json
+          CHECKSUMS
+          )
+          python3 -IB "$ci/helpers/stage_sdk.py" "$ci/sdk"
+          python3 -IB "$ci/helpers/stage_npm.py" "$ci/packages/node_modules"
+          mkdir -m 700 "$ci/packages/node_modules/.bin"
+          ln -s ../esbuild/bin/esbuild "$ci/packages/node_modules/.bin/esbuild"
+      - name: Run source tests and verify test-signed offline APK without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          ci="$RUNNER_TEMP/upravlenie-android-ci"
+          jdk="${JAVA_HOME:?Runner JDK required}"
+          test -x "$jdk/bin/javac"
+          node=$(realpath -e -- "$(command -v node 2>/dev/null)" 2>/dev/null) || {
+            printf '%s\n' 'android-fixture-ci: stock_node missing'; exit 2
+          }
+          case "$node" in
+            /usr/local/bin/node|/usr/bin/node) ;;
+            *)
+              if [[ ! "$node" =~ ^/opt/hostedtoolcache/node/[0-9]+\.[0-9]+\.[0-9]+/x64/bin/node$ ]]; then
+                printf '%s\n' 'android-fixture-ci: stock_node path rejected'; exit 2
+              fi
+              ;;
+          esac
+          test -f "$node" && test -x "$node"
+          mkdir -m 700 "$ci/bin"
+          ln -s -- "$node" "$ci/bin/node"
+          cat > "$ci/work/check.sh" <<'VERIFY'
+          set -euo pipefail
+          exec 3>&1
+          exec >"$CI_ROOT/work/verify.log" 2>&1
+          phase=isolation
+          finish() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then printf 'android-fixture-ci: %s fail (exit %s)\n' "$phase" "$rc" >&3; fi
+          }
+          trap finish EXIT
+          python3 -IB - <<'PY'
+          import os,socket
+          assert os.geteuid()>0 and socket.if_nameindex()==[(1,"lo")]
+          assert str(os.stat("/proc/self/ns/net").st_ino)!=os.environ["CI_PARENT_NETNS"]
+          PY
+          phase=stock_node
+          test "$(command -v node)" = "$CI_ROOT/bin/node"
+          node -e 'if(process.platform!=="linux" || process.arch!=="x64" || Number(process.versions.node.split(".")[0])<18)process.exit(1)'
+          phase=dependency_lock
+          python3 -IB - <<'PY'
+          import json,os
+          from pathlib import Path
+          ci=Path(os.environ["CI_ROOT"])
+          pins=json.loads((ci/"helpers/npm-lock.json").read_text())
+          manifest=json.loads(Path("management/package.json").read_text())
+          lock=json.loads(Path("management/package-lock.json").read_text())["packages"]
+          direct={"esbuild","lucide-react","react","react-dom"}
+          assert set(manifest["dependencies"])==direct
+          assert lock[""]["dependencies"]==manifest["dependencies"]
+          assert len(pins)==6
+          for name,expected in pins.items():
+              entry=lock["node_modules/"+name]
+              assert all(entry[k]==expected[k] for k in ("version","resolved","integrity"))
+              installed=json.loads((ci/"packages/node_modules"/name/"package.json").read_text())
+              assert installed["name"]==name and installed["version"]==expected["version"]
+          PY
+          phase=source_unit_tests
+          python3 -IB android/tests/test_build_profiles.py
+          mkdir -m 700 "$CI_ROOT/work/calendar"
+          javac -J-Xmx220m --release 8 -encoding UTF-8 -d "$CI_ROOT/work/calendar" \
+            android/src/RentalDates.java android/tests/RentalDatesTest.java
+          java -cp "$CI_ROOT/work/calendar" pro.veor.upravlenie.RentalDatesTest
+          printf '%s\n' 'android-fixture-ci: profile and rental-date tests pass' >&3
+          phase=fixture_build
+          bash android/build.sh --fixture
+          phase=apk_static_gate
+          python3 -IB - <<'PY'
+          import os,re,subprocess,zipfile
+          from pathlib import Path
+          from xml.etree import ElementTree
+          root=Path(os.environ["CI_ROOT"])
+          bt=root/"sdk/build-tools/35.0.0"
+          apk=root/"work/apk/Upravlenie-fixture.apk"
+          src=ElementTree.parse("android/AndroidManifest.xml").getroot()
+          ns="{http://schemas.android.com/apk/res/android}"
+          version,code=(src.get(ns+n,"") for n in ("versionName","versionCode"))
+          assert re.fullmatch(r"[A-Za-z0-9._+-]{1,48}",version) and re.fullmatch(r"[1-9][0-9]{0,9}",code)
+          def call(tool,*args):
+              return subprocess.run([str(bt/tool),*map(str,args)],check=True,timeout=12,
+                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout.decode(errors="strict")
+          bad=call("aapt","dump","badging",apk)
+          per=call("aapt","dump","permissions",apk)
+          xml=call("aapt","dump","xmltree",apk,"AndroidManifest.xml")
+          sig=call("apksigner","verify","--verbose","--print-certs",apk)
+          assert f"package: name='pro.veor.upravlenie.fixture' versionCode='{code}' versionName='{version}'" in bad
+          assert "launchable-activity: name='pro.veor.upravlenie.MainActivity'" in bad
+          assert "sdkVersion:'26'" in bad and "targetSdkVersion:'35'" in bad
+          assert not re.search(r"^uses-permission",per,re.M)
+          assert not re.search(r"^\s*E: (?:uses-permission[^\s]*|receiver|service)\b",xml,re.M)
+          assert not re.search(r"android\.intent\.action\.(?:BOOT_COMPLETED|LOCKED_BOOT_COMPLETED)",xml)
+          assert "Number of signers: 1" in sig and "CN=Upravlenie offline fixture" in sig
+          providers=[g for g in re.split(r"^\s*E:\s",xml,flags=re.M) if g.startswith("provider ")]
+          assert len(providers)==1 and re.search(r"android:exported.+?=\s*\(type [^)]*\)0x0\b",providers[0])
+          with zipfile.ZipFile(apk) as z:
+              assert z.testzip() is None and not any(k.lower().endswith((".key",".p12",".jks")) for k in z.namelist())
+          PY
+          printf '%s\n' 'android-fixture-ci: APK compiled; ephemeral signer, separate app ID and zero permissions/receivers/services verified' >&3
+          printf '%s\n' 'android-fixture-ci: no emulator, server or release; no artifact uploaded' >&3
+          VERIFY
+          hostns=$(stat -Lc '%i' /proc/self/ns/net)
+          sudo -n systemd-run --system --wait --collect --quiet --pipe \
+            --property=Type=exec --property="User=$(id -u)" --property="Group=$(id -g)" \
+            --property="WorkingDirectory=$GITHUB_WORKSPACE" --property=PrivateNetwork=yes \
+            --property=IPAddressDeny=any --property=IPAddressAllow=localhost --property=PrivateTmp=yes \
+            --property=NoNewPrivileges=yes --property=CapabilityBoundingSet= --property=AmbientCapabilities= \
+            --property=ProtectSystem=strict --property="ReadWritePaths=$ci" --property=DevicePolicy=closed \
+            --property=MemoryMax=2700M --property=CPUQuota=190% --property=TasksMax=120 \
+            --property=LimitCORE=0 --property=UMask=0077 --property=RuntimeMaxSec=210 \
+            /usr/bin/env -i "PATH=$ci/bin:$jdk/bin:/usr/bin:/bin" "JAVA_HOME=$jdk" "HOME=$ci/home" \
+            LC_ALL=C.UTF-8 "CI_ROOT=$ci" "CI_PARENT_NETNS=$hostns" "ANDROID_SDK_ROOT=$ci/sdk" \
+            "UPRAVLENIE_NODE_MODULES=$ci/packages/node_modules" "UPRAVLENIE_OUTPUT_DIR=$ci/work/apk" \
+            /usr/bin/bash "$ci/work/check.sh"
+      - name: Remove disposable build input and APK
+        if: always()
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/upravlenie-android-ci"
+
