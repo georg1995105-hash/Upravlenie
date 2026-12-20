@@ -1,0 +1,49 @@
+name: Public Android fixture QA
+on:
+  push:
+    branches:
+      - qa
+    paths:
+      - '.github/workflows/android-qa.yml'
+      - 'app/AndroidManifest.xml'
+      - 'app/assets/index.html'
+      - 'app/assets/qa.css'
+      - 'app/java/QaActivity.java'
+      - 'app/src/WorkflowCard.tsx'
+      - 'app/src/fixture.ts'
+      - 'app/src/index.tsx'
+      - 'tools/build_qa.sh'
+      - 'tools/npm-lock.json'
+      - 'tools/stage_npm.py'
+      - 'tools/stage_sdk.py'
+      - 'tools/test_fixture.cjs'
+      - 'tools/verify_public.py'
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository_owner == 'georg1995105-hash' && github.repository == 'georg1995105-hash/Upravlenie' && github.ref == 'refs/heads/qa' && github.event.repository.private == false && github.event.deleted == false && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Review fixture boundaries
+        shell: bash
+        run: python3 -IB tools/verify_public.py
+      - name: Stage official SDK and verified registry input
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -IB tools/stage_sdk.py "$RUNNER_TEMP/public-qa-sdk"
+          python3 -IB tools/stage_npm.py "$RUNNER_TEMP/public-qa-node"
+      - name: Compile and verify test-signed APK without artifact upload
+        shell: bash
+        run: bash tools/build_qa.sh "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node"
+      - name: Remove disposable build input
+        if: always()
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node"
