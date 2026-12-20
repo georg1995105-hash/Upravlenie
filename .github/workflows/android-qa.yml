@@ -14,6 +14,8 @@ on:
       - 'app/src/index.tsx'
       - 'tools/build_qa.sh'
       - 'tools/npm-lock.json'
+      - 'tools/run_android_ui.py'
+      - 'tools/stage_android_runtime.py'
       - 'tools/stage_npm.py'
       - 'tools/stage_sdk.py'
       - 'tools/test_fixture.cjs'
@@ -24,7 +26,9 @@ jobs:
   build:
     if: github.repository_owner == 'georg1995105-hash' && github.repository == 'georg1995105-hash/Upravlenie' && github.ref == 'refs/heads/qa' && github.event.repository.private == false && github.event.deleted == false && github.run_attempt == '1'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
+    env:
+      QA_ANDROID_UI: ${{ contains(github.event.head_commit.message, '[qa-android-ui]') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -43,8 +47,33 @@ jobs:
           python3 -IB tools/stage_npm.py "$RUNNER_TEMP/public-qa-node/node_modules"
       - name: Compile and verify test-signed APK without artifact upload
         shell: bash
-        run: bash tools/build_qa.sh "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node/node_modules"
+        run: |
+          set -euo pipefail
+          if [[ "$QA_ANDROID_UI" == true ]]; then
+            bash tools/build_qa.sh "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node/node_modules" "$RUNNER_TEMP/public-qa-offline-fixture.apk"
+          else
+            bash tools/build_qa.sh "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node/node_modules"
+          fi
+      - name: Stage pinned official Android emulator and API36
+        if: env.QA_ANDROID_UI == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          test -c /dev/kvm && test ! -L /dev/kvm
+          test "$(stat -Lc '%t:%T' /dev/kvm)" = a:e8
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo -n chown -- "$(id -u):$(id -g)" /dev/kvm
+            sudo -n chmod -- u+rw /dev/kvm
+          fi
+          test -r /dev/kvm && test -w /dev/kvm
+          python3 -IB tools/stage_android_runtime.py "$RUNNER_TEMP/public-qa-android-runtime"
+      - name: Install fixture and verify a single real Android UI tap offline
+        if: env.QA_ANDROID_UI == 'true'
+        shell: bash
+        run: python3 -IB tools/run_android_ui.py "$RUNNER_TEMP/public-qa-android-runtime" "$RUNNER_TEMP/public-qa-offline-fixture.apk"
       - name: Remove disposable build input
         if: always()
         shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node"
+        run: rm -rf -- "$RUNNER_TEMP/public-qa-sdk" "$RUNNER_TEMP/public-qa-node" "$RUNNER_TEMP/public-qa-android-runtime" "$RUNNER_TEMP/public-qa-offline-fixture.apk"

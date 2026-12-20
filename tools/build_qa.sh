@@ -76,6 +76,20 @@ phase=apk_identity
 grep -q "^package: name='org.example.upravlenieqa' " "$work/badging"
 "$bin/aapt" dump permissions "$work/qa.apk" > "$work/permissions"
 if grep -q '^uses-permission' "$work/permissions"; then exit 6; fi
+if [ "$#" -eq 3 ]; then
+  phase=ephemeral_ui_handoff
+  test "${QA_ANDROID_UI:-}" = true
+  test -n "${RUNNER_TEMP:-}" && test -d "$RUNNER_TEMP" && test ! -L "$RUNNER_TEMP"
+  test "$3" = "$RUNNER_TEMP/public-qa-offline-fixture.apk"
+  python3 -IB - "$work/qa.apk" "$3" <<'PYINNER'
+import os, shutil, sys
+fd=os.open(sys.argv[2], os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd,"wb") as out, open(sys.argv[1],"rb") as src:
+    shutil.copyfileobj(src,out)
+PYINNER
+else
+  test "$#" -eq 2
+fi
 printf '%s\n' 'offline QA APK: compiled, ephemeral signer verified, zero declared permissions' \
-  'not installed, published, or delivered; runtime UI/production E2E not verified' >&3
+  'no release or artifact upload; any native UI proof is a separate opt-in check' >&3
 

@@ -5,7 +5,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 ROOT=Path(__file__).resolve().parent.parent
-FILES=frozenset([".github/workflows/android-qa.yml","README.md","app/AndroidManifest.xml","app/assets/index.html","app/assets/qa.css","app/java/QaActivity.java","app/src/WorkflowCard.tsx","app/src/fixture.ts","app/src/index.tsx","tools/build_qa.sh","tools/npm-lock.json","tools/stage_npm.py","tools/stage_sdk.py","tools/test_fixture.cjs","tools/verify_public.py"])
+FILES=frozenset([".github/workflows/android-qa.yml","README.md","app/AndroidManifest.xml","app/assets/index.html","app/assets/qa.css","app/java/QaActivity.java","app/src/WorkflowCard.tsx","app/src/fixture.ts","app/src/index.tsx","tools/build_qa.sh","tools/npm-lock.json","tools/run_android_ui.py","tools/stage_android_runtime.py","tools/stage_npm.py","tools/stage_sdk.py","tools/test_fixture.cjs","tools/verify_public.py"])
 KNOWN_HOSTS={"registry.npmjs.org", "schemas.android.com", "dl.google.com"}
 RULES={
     "private_key":r"-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----",
@@ -53,7 +53,7 @@ def check():
     wf=(ROOT/".github/workflows/android-qa.yml").read_text()
     trigger="on:\n  push:\n    branches:\n      - qa\n    paths:\n"+"".join(
         "      - '"+p+"'\n" for p in sorted(FILES-{"README.md"}))
-    requirements=("refs/heads/qa", "ubuntu-24.04", "persist-credentials: false", "timeout-minutes: 8",
+    requirements=("refs/heads/qa", "ubuntu-24.04", "persist-credentials: false", "timeout-minutes: 12", "[qa-android-ui]",
                   "github.run_attempt == '1'", "github.repository_owner == 'georg1995105-hash'",
                   "github.repository == 'georg1995105-hash/Upravlenie'",
                   "github.event.repository.private == false", "github.event.deleted == false",
@@ -61,6 +61,11 @@ def check():
     if trigger+"permissions:" not in wf or any(v not in wf for v in requirements) or (
         re.search(r"\b(?:workflow_dispatch|repository_dispatch|pull_request|schedule|upload-artifact|secrets)\s*:",wf)):
         raise Reject("workflow_boundary")
+    runner=(ROOT/"tools/run_android_ui.py").read_text()
+    if any(v not in runner for v in ("PrivateNetwork=yes","IPAddressDeny=any","-accel","socket.if_nameindex()", "screenshots_local_only")):
+        raise Reject("android_ui_boundary")
+    if wf.count("if: env.QA_ANDROID_UI == 'true'")!=2:
+        raise Reject("android_ui_opt_in")
     npm=json.loads((ROOT/"tools/npm-lock.json").read_text())
     if len(npm)!=6 or any(not re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==",v["integrity"]) for v in npm.values()):
         raise Reject("public_registry_pin_shape")
