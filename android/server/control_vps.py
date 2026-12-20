@@ -6,6 +6,7 @@ import re
 import socket
 import stat
 import struct
+import sys
 from pathlib import Path
 
 SELECT_ID = re.compile(r"[A-Za-z0-9._:-]{1,100}\Z")
@@ -196,6 +197,10 @@ def _safe_result(op, result, *, node_enabled=False):
 def dispatch_vps(op, method, params, *, env=None, call=fixed_worker_call):
     """Call only after the existing Android BFF has authorized the owner."""
     if op in ("vpsWorkflowStatus","vpsStartWorkflow","vpsRetryWorkflow"):
+        # The BFF loads this file directly under Python's isolated mode.
+        source_dir = str(Path(__file__).resolve().parent)
+        if sys.flags.isolated and source_dir not in sys.path:
+            sys.path.insert(0, source_dir)
         from vps_workflow_bridge import one_click_bff, VpsUnavailable as BridgeUnavailable
         try:
             return one_click_bff(op,method,params,env=env,call=call)
