@@ -1,8 +1,10 @@
 
 """No route installed. Runs the exact fresh preparation assembly only under reviewed local peer config."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import fcntl,os,socket,stat
 from pathlib import Path
+from threading import Event
 from command_gate import require
 from control_vps import VpsUnavailable
 from vps_workflow_bridge import ONE_CLICK_COMMANDS,one_click_worker
@@ -41,6 +43,11 @@ def worker_lock(path):
         fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
         yield
 
+def run_scheduler(stage, stop):
+    while not stop.is_set():
+        stage.tick_locked()
+        stop.wait(.22)
+
 def serve_fresh_private(stage,sockpath,*,caller_uid,shared_gid,reviewed=False):
     """Fixed two-op Unix peer endpoint. Configuration and service admission not part of this source."""
     own=os.geteuid()
@@ -61,11 +68,18 @@ def serve_fresh_private(stage,sockpath,*,caller_uid,shared_gid,reviewed=False):
             require(stat.S_ISSOCK(d.st_mode) and stat.S_IMODE(d.st_mode)==0o660 and d.st_gid==shared_gid,
                     "unprotected_fresh_worker_peer")
             server.listen(4);server.settimeout(.22)
-            while True:
-                stage.tick_locked()
-                try:conn,_=server.accept()
-                except TimeoutError:continue
-                with conn:
-                    handle_one(conn,stage=stage,caller_uid=caller_uid,public_prep_release=True)
+            # A bounded guest operation can outlast the BFF socket timeout.
+            stop=Event()
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                scheduler=executor.submit(run_scheduler,stage,stop)
+                try:
+                    while not scheduler.done():
+                        try:conn,_=server.accept()
+                        except TimeoutError:continue
+                        with conn:
+                            handle_one(conn,stage=stage,caller_uid=caller_uid,public_prep_release=True)
+                    scheduler.result()
+                finally:
+                    stop.set()
         finally:
             if dest.is_socket():dest.unlink()
