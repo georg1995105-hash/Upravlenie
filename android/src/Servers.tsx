@@ -19,6 +19,9 @@ type Vps = {
  candidateFingerprint?: string
  fingerprint?: string
  bootstrapCommand?: string
+ bootstrapTtlSeconds?: number
+ canRepairApt?: boolean
+ commandDeadline?: number
  rebootRequired?: boolean
  retryAvailable?: boolean
  canEdit?: boolean
@@ -49,6 +52,8 @@ const stageLabels = {
  done: 'Подготовка завершена',
 }
 const reasons = {
+ apt_repair_not_authorized: 'Подтвердите SSH-отпечаток и получите новую команду восстановления.',
+ apt_repair_verification_pending: 'CONTROL уже проверяет восстановление.',
  ownership_unverified: 'Доступ к VPS не подтверждён.',
  invalid_address: 'Укажите публичный IPv4 или IPv6.',
  invalid_name: 'Проверьте название сервера.',
@@ -108,7 +113,8 @@ function isIpLiteral(value: string) {
  }
 }
 function address(item: Vps) {
- const port = item.port ?? (['ready', 'installing', 'installed', 'prepared_restart_pending'].includes(item.state) ? item.newPort : item.currentPort)
+ const switched = item.stage === 'node' || ['ready', 'installing', 'installed', 'prepared_restart_pending'].includes(item.state)
+ const port = item.port ?? (switched ? item.newPort : item.currentPort)
  return port ? (item.ip.includes(':') ? '[' + item.ip + ']' : item.ip) + ':' + port : item.ip
 }
 function statusLabel(item: Vps) {
@@ -164,41 +170,54 @@ function Access({item, disabled, reload, act}: {
  const [entered, setEntered] = useState('')
  const [copied, setCopied] = useState(false)
  useEffect(() => { setCopied(false) }, [item.bootstrapCommand])
- const candidate = item.candidateFingerprint
+ const repair = item.state === 'review' && item.canRepairApt === true
+ const deadline = item.commandDeadline ?? 0
+ const [expired, setExpired] = useState(0)
+ useEffect(() => {
+  if (!deadline) return
+  const timer = setTimeout(() => setExpired(deadline), Math.max(0, deadline - performance.now()))
+  return () => clearTimeout(timer)
+ }, [deadline])
+ const command = !disabled && expired !== deadline && performance.now() < deadline && item.bootstrapCommand
+ const candidate = repair ? item.fingerprint : item.candidateFingerprint
  const verified = !!item.fingerprint && fingerprintPattern.test(item.fingerprint)
  const match = !!candidate && fingerprintPattern.test(candidate) && entered.trim() === candidate
- if (item.state === 'awaiting_fingerprint') return <form className="card stack serverForm" onSubmit={e => {
+ if (item.state === 'awaiting_fingerprint' || (repair && !command)) return <form className="card stack serverForm" onSubmit={e => {
   e.preventDefault()
-  if (match && !disabled) act('vpsConfirmFingerprint', {workflowId: item.id, fingerprint: entered.trim()})
+  if (match && !disabled) {
+   act('vpsConfirmFingerprint', {workflowId: item.id, fingerprint: entered.trim()})
+   if (repair) setEntered('')
+  }
  }}>
-  <h2>Подтвердите SSH-отпечаток</h2>
+  <h2>{repair ? 'Получить команду восстановления' : 'Подтвердите SSH-отпечаток'}</h2>
   <p>Откройте root-консоль VPS у хостинга. Выполните команду и вставьте значение SHA256 из вывода.</p>
   <pre className="serverCommand">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre>
   {candidate ? <div className="stack"><small>Отпечаток, который видит CONTROL</small><code className="serverFingerprint">{candidate}</code></div>
    : <p>CONTROL ещё не получил отпечаток. Проверьте IP и доступность текущего SSH-порта.</p>}
   <label className="field">Отпечаток из консоли<input value={entered} onChange={e => setEntered(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="SHA256:…" maxLength={64} required/></label>
   {fingerprintPattern.test(entered.trim()) && candidate && !match && <p className="error" role="alert">{reasons.fingerprint_mismatch}</p>}
-  <button className="action main" disabled={disabled || !match}>Подтвердить отпечаток</button>
-  <button className="small" type="button" disabled={disabled} onClick={() => act('vpsCheckAccess', {workflowId: item.id})}>
+  <button className="action main" disabled={disabled || !match}>{repair ? 'Получить новую команду' : 'Подтвердить отпечаток'}</button>
+  {!repair && <button className="small" type="button" disabled={disabled} onClick={() => act('vpsCheckAccess', {workflowId: item.id})}>
    Проверить SSH-отпечаток
-  </button>
+  </button>}
  </form>
  return <div className="card stack serverForm">
-  <h2>Предоставьте доступ</h2>
+  <h2>{repair ? 'Восстановление подготовки' : 'Предоставьте доступ'}</h2>
   {verified && <div className="stack"><small>Подтверждённый SSH-отпечаток</small><code className="serverFingerprint">{item.fingerprint}</code></div>}
-  {item.bootstrapCommand && verified && <>
+  {command && verified && <>
    <p>Выполните команду в root-консоли VPS. Затем проверьте доступ, чтобы CONTROL начал подготовку.</p>
-   <pre className="serverCommand">{item.bootstrapCommand}</pre>
+   <pre className="serverCommand">{command}</pre>
   </>}
-  {verified && !item.bootstrapCommand &&
+  {verified && !disabled && !command &&
    <div className="stack"><p className="error" role="alert">CONTROL не выдал команду для доступа.</p>
     <button className="small" type="button" disabled={disabled} onClick={reload}>Запросить команду снова</button></div>}
   <div className="serverPorts">
-   {item.bootstrapCommand && verified && <button className="small" type="button" disabled={disabled} onClick={() => {
-    window.Device.copy(item.bootstrapCommand)
+   {command && verified && <button className="small" type="button" disabled={disabled} onClick={() => {
+    if (performance.now() >= deadline) return
+    window.Device.copy(command)
     setCopied(true)
    }}><Copy size={17}/>{copied ? 'Скопировано' : 'Копировать'}</button>}
-   <button className="small serverEntry" type="button" disabled={disabled || !verified}
+   <button className="small serverEntry" type="button" disabled={disabled || !verified || (repair && !command)}
     onClick={() => act('vpsCheckAccess', {workflowId: item.id})}>Проверить доступ</button>
   </div>
  </div>
@@ -240,6 +259,7 @@ function ServerDetail({item, disabled, busy, reload, act}: {
  const canEdit = item.canEdit === true && item.state === 'awaiting_fingerprint'
  useEffect(() => { if (!canEdit) setEditing(false) }, [canEdit])
  const reason = item.reason || item.node?.reason
+ const repair = item.state === 'review' && item.canRepairApt === true
  const canInstall = item.state === 'ready' && item.canInstallNode === true && !!item.serverId
  const retryLabel = item.state === 'prepared_restart_pending' ? 'Проверить перезагрузку'
   : item.stage === 'node' ? 'Повторить установку ноды' : 'Возобновить подготовку'
@@ -253,12 +273,12 @@ function ServerDetail({item, disabled, busy, reload, act}: {
    save={async form => {
     if (await act('vpsStartWorkflow', {...form, workflowId: item.id})) setEditing(false)
    }}/>}
-  {(!canEdit || !editing) && ['awaiting_fingerprint', 'awaiting_access'].includes(item.state) &&
+  {(!canEdit || !editing) && (repair || ['awaiting_fingerprint', 'awaiting_access'].includes(item.state)) &&
    <Access key={item.id + ':' + item.state + ':' + (item.candidateFingerprint || item.fingerprint || '')}
     item={item} disabled={disabled} act={act} reload={reload}/>}
   {canEdit && !editing && <button className="action" disabled={disabled} onClick={() => setEditing(true)}>Изменить параметры</button>}
   <Progress item={item}/>
-  {item.retryAvailable && <button className="action" disabled={disabled} onClick={() => act('vpsRetryWorkflow', {workflowId: item.id})}>{retryLabel}</button>}
+  {item.retryAvailable && !repair && <button className="action" disabled={disabled} onClick={() => act('vpsRetryWorkflow', {workflowId: item.id})}>{retryLabel}</button>}
   {canInstall && <button className="action main" disabled={disabled} onClick={() => act('vpsInstallNode', {id: item.serverId})}>
     <Play size={16}/> Установить ноду
   </button>}
@@ -291,9 +311,17 @@ export function Servers({route}: {route?: string}) {
   const request = ++sequence.current
   polling.current = true
   try {
+   const started = performance.now()
    const next = await api('vpsWorkflowStatus', 'GET', requestedScope ? {workflowId: requestedScope} : null, 35000)
    if (typeof next?.enabled !== 'boolean' || (next.enabled && !Array.isArray(next.items))) throw new Error('invalid_reply')
    if (request !== sequence.current) return
+   if (next.enabled) for (const row of next.items) {
+    // Count transport time against the ticket. Legacy access commands last only until the next poll.
+    const ttl = row.bootstrapTtlSeconds
+    const legacy = ttl === undefined && row.state === 'awaiting_access'
+    row.commandDeadline = !row.bootstrapCommand ? 0 : legacy ? started + 10000
+     : Number.isFinite(ttl) && ttl > 0 ? started + Math.min(ttl, 1800) * 1000 : 0
+   }
    setSnapshot(next)
    setLoadedScope(requestedScope)
    setUnavailable(false)
@@ -350,7 +378,9 @@ export function Servers({route}: {route?: string}) {
    // A registered ID is a receipt. The next status request supplies all displayed state.
    if (op === 'vpsStartWorkflow' && initialRoute === 'new' && location.hash === '#servers/new' && idPattern.test(result?.id || '')) {
     location.hash = '#servers/' + result.id
-   } else if (result?.reason && initialRoute === latestRoute.current) {
+   } else if (result?.reason && initialRoute === latestRoute.current &&
+              !(op === 'vpsConfirmFingerprint' && result.canRepairApt && result.bootstrapCommand) &&
+              !(op === 'vpsCheckAccess' && item?.canRepairApt && result.state === 'awaiting_access' && result.reason === item.reason)) {
     setError(reasons[result.reason] || 'CONTROL вернул код ' + result.reason + '.')
     return false
    }
