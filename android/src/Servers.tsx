@@ -118,8 +118,9 @@ function AddVps({enabled, busy, add}: {
   const trimmedIp = ip.trim()
   if (!name.trim()) return setError('Укажите название для регистрации в CONTROL.')
   if (!isIpLiteral(trimmedIp)) return setError('Укажите IPv4 или IPv6 без имени хоста и номера порта.')
-  if (!/^\d{1,5}$/.test(current) || currentPort < 1 || currentPort > 65535) return setError('Текущий SSH-порт должен быть от 1 до 65535.')
- if (!/^\d{1,5}$/.test(target) || newPort < 1024 || newPort > 65535 || newPort === 2222 || window.Device.isReservedSshPort?.(newPort) === true) {
+ if (!/^\d{1,5}$/.test(current) || currentPort < 1 || currentPort > 65535) return setError('Текущий SSH-порт должен быть от 1 до 65535.')
+ if (currentPort === 2222) return setError('Порт 2222 зарезервирован для панели.')
+ if (!/^\d{1,5}$/.test(target) || newPort < 1024 || newPort > 65535 || newPort === 2222 || newPort === 443 || window.Device.isReservedSshPort?.(newPort) === true) {
    return setError('Укажите свободный SSH-порт от 1024 до 65535.')
   }
   setError('')
