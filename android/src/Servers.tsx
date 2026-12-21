@@ -43,30 +43,45 @@ const stageLabels = {
  enroll: 'Регистрация в CONTROL',
  prepare: 'Подготовка сервера',
  reboot: 'Проверка после перезагрузки',
+ node: 'Установка ноды',
  done: 'Подготовка завершена',
 }
 const reasons = {
  ownership_unverified: 'Доступ к VPS не подтверждён.',
  invalid_address: 'Укажите публичный IPv4 или IPv6.',
+ invalid_name: 'Проверьте название сервера.',
  invalid_port: 'Проверьте текущий и новый SSH-порты.',
+ service_port_reserved: 'Этот порт зарезервирован для служебного доступа.',
  invalid_policy: 'Настройки VPS не прошли проверку CONTROL.',
  another_run: 'Для этого VPS уже есть задача с другими параметрами.',
  conflict: 'Сервер с таким именем или адресом уже зарегистрирован.',
+ registration_conflict: 'Сервер с таким именем или адресом уже зарегистрирован с другими параметрами.',
+ registration_limit: 'В CONTROL достигнут предел заявок на добавление VPS.',
+ protected_address: 'Этот IP относится к действующей инфраструктуре.',
  existing_host: 'Сервер уже зарегистрирован.',
  identity_changed: 'SSH-отпечаток изменился. Проверьте его в консоли хостинга.',
  fingerprint_mismatch: 'Отпечаток не совпадает. Проверьте его в консоли хостинга.',
+ fingerprint_already_confirmed: 'Для сервера уже подтверждён другой отпечаток.',
+ ssh_host_key_unavailable: 'CONTROL пока не получил SSH-отпечаток сервера.',
+ ssh_access_not_granted: 'CONTROL пока не смог войти по SSH. Выполните команду в root-консоли и проверьте доступ.',
  ssh_not_verified: 'CONTROL не смог подтвердить вход по SSH.',
  first_contact_required: 'Для проверки выполните команду в root-консоли VPS.',
  enrollment_refused: 'Регистрация в CONTROL не подтверждена.',
  previous_result_unknown: 'Результат этапа неизвестен. Обновите состояние перед повтором.',
  prepare_failed: 'Подготовка не подтверждена.',
+ preparation_failed: 'Подготовка не подтверждена.',
  manual_restart_required: 'Перезагрузите VPS из консоли хостинга.',
  ssh_proof_missing: 'После подготовки не подтверждён вход по SSH.',
+ guest_verification_failed: 'VPS не прошёл итоговую проверку.',
+ guest_state_unexpected: 'Состояние VPS изменилось. Проверьте доступ.',
  authorization_changed: 'Доступ к этому VPS изменился.',
  rollback_verified: 'Смена порта отменена, старый SSH-порт проверен.',
  recovery_required: 'Не удалось подтвердить восстановление SSH.',
  temporary_unavailable: 'Операция временно недоступна на CONTROL.',
  panel_not_confirmed: 'Панель не подтвердила подключение ноды.',
+ node_not_confirmed: 'Нода не прошла проверку подключения.',
+ node_unavailable: 'Установка ноды сейчас недоступна на CONTROL.',
+ prepare_first: 'Сначала завершите подготовку VPS.',
  final_health_failed: 'Нода не прошла итоговую проверку.',
  feature_disabled: 'Управление серверами пока недоступно на CONTROL.',
  invalid_operation: 'CONTROL пока не поддерживает это действие.',
@@ -215,6 +230,8 @@ function ServerDetail({item, disabled, reload, act}: {
 }) {
  const reason = item.reason || item.node?.reason
  const canInstall = item.state === 'ready' && item.canInstallNode === true && !!item.serverId
+ const retryLabel = item.state === 'prepared_restart_pending' ? 'Проверить перезагрузку'
+  : item.stage === 'node' ? 'Повторить установку ноды' : 'Возобновить подготовку'
  return <div className="stack">
   <div className="card stack serverForm">
    <div className="row serverIdentity"><b>{item.name || item.ip}</b><small>{address(item)}</small></div>
@@ -225,7 +242,7 @@ function ServerDetail({item, disabled, reload, act}: {
    <Access key={item.id + ':' + item.state + ':' + (item.candidateFingerprint || item.fingerprint || '')}
     item={item} disabled={disabled} act={act} reload={reload}/>}
   <Progress item={item}/>
-  {item.retryAvailable && <button className="action" disabled={disabled} onClick={() => act('vpsRetryWorkflow', {workflowId: item.id})}>Возобновить подготовку</button>}
+  {item.retryAvailable && <button className="action" disabled={disabled} onClick={() => act('vpsRetryWorkflow', {workflowId: item.id})}>{retryLabel}</button>}
   {canInstall && <button className="action main" disabled={disabled} onClick={() => act('vpsInstallNode', {id: item.serverId})}>
     <Play size={16}/> Установить ноду
   </button>}
