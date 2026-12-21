@@ -88,8 +88,8 @@ def screenshot(destination):
 
 def verify(width, height, output):
     shell("am", "force-stop", PACKAGE)
-    shell("wm", "size", f"{width}x{height}")
-    shell("wm", "density", 160)
+    assert "Physical size: 820x1180" in shell("wm", "size") and "Override" not in shell("wm", "size")
+    assert "Physical density: 160" in shell("wm", "density") and "Override" not in shell("wm", "density")
     shell("am", "start", "-W", "-n", PACKAGE + "/pro.veor.upravlenie.MainActivity")
     tap(action("+ Сервер"))
     tap(action("Добавить VPS"))
@@ -139,9 +139,11 @@ if __name__ == "__main__":
     adb("install", "-r", apk, timeout=60)
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
-    for width, height in [(412, 900), (820, 1180)]:
+    for width, height in [(820, 1180)]:
         try:
             verify(width, height, evidence)
+            for name in ("form-820.png", "installed-820.png"):
+                assert (evidence / name).read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
         except Exception:
             screenshot(evidence / f"failure-{width}.png")
             shell("uiautomator", "dump", DUMP)

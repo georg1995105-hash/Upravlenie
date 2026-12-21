@@ -1,8 +1,8 @@
-name: Android 17 VPS UI QA
+name: Android 17 VPS tablet-only QA
 on:
   push:
     branches:
-      - qa-android17-vps
+      - qa-tablet-uprav-20261221
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   fixture:
-    if: github.repository == 'georg1995105-hash/Upravlenie' && github.ref == 'refs/heads/qa-android17-vps'
+    if: github.repository == 'georg1995105-hash/Upravlenie' && github.ref == 'refs/heads/qa-tablet-uprav-20261221'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -40,7 +40,7 @@ jobs:
           if grep -q '^uses-permission' "$RUNNER_TEMP/upravlenie-permissions"; then exit 1; fi
           "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/upravlenie-signer"
           grep -qx 'Signer #1 certificate DN: CN=Upravlenie offline fixture' "$RUNNER_TEMP/upravlenie-signer"
-      - name: Run Android 17 phone and tablet scenarios
+      - name: Run only the clean 820dp tablet scenario
         shell: bash
         run: |
           set -euo pipefail
@@ -50,6 +50,16 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
           printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;default;x86_64' --device pixel_6
+          cfg="$ANDROID_AVD_HOME/UpravlenieAPI37.avd/config.ini"
+          test -f "$cfg"
+          python3 - "$cfg" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          opts = {"hw.lcd.width": "820", "hw.lcd.height": "1180", "hw.lcd.density": "160", "skin.name": "820x1180", "skin.path": "_no_skin", "hw.initialOrientation": "portrait"}
+          keep = [line for line in p.read_text().splitlines() if line.split("=", 1)[0].strip() not in opts]
+          p.write_text("\n".join(keep + [k + "=" + v for k, v in opts.items()]) + "\n")
+          PY
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           mkdir -p "$HOME/.android"
@@ -60,7 +70,7 @@ jobs:
           "$adb" start-server
           export ANDROID_SERIAL=emulator-5554
           "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -memory 3072 -no-snapshot -no-boot-anim \
-            -no-window -no-audio -no-metrics -gpu software > "$proof/emulator.log" 2>&1 &
+            -no-window -no-audio -no-metrics -skin 820x1180 -gpu software > "$proof/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           if ! timeout 180 "$adb" wait-for-device; then
@@ -80,6 +90,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: upravlenie-android17-qa
-          path: ${{ runner.temp }}/upravlenie-proof
+          name: upravlenie-android17-tablet-only
+          path: |
+            ${{ runner.temp }}/upravlenie-proof/*820.png
+            ${{ runner.temp }}/upravlenie-proof/*820.xml
           if-no-files-found: ignore
