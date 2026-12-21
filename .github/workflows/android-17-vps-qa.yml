@@ -1,0 +1,69 @@
+name: Android 17 VPS UI QA
+on:
+  push:
+    branches:
+      - qa-android17-vps
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    if: github.repository == 'georg1995105-hash/Upravlenie' && github.ref == 'refs/heads/qa-android17-vps'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Android 17 emulator inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
+          npm --prefix management ci --ignore-scripts --no-audit --no-fund
+      - name: Build and verify offline fixture identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -IB android/tests/test_build_profiles.py
+          python3 -IB android/tests/build_emulator_fixture.py "$RUNNER_TEMP/upravlenie-fixture"
+          apk="$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/upravlenie-badging"
+          grep -q "^package: name='pro.veor.upravlenie.fixture'" "$RUNNER_TEMP/upravlenie-badging"
+          "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/upravlenie-permissions"
+          if grep -q '^uses-permission' "$RUNNER_TEMP/upravlenie-permissions"; then exit 1; fi
+          "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/upravlenie-signer"
+          grep -qx 'Signer #1 certificate DN: CN=Upravlenie offline fixture' "$RUNNER_TEMP/upravlenie-signer"
+      - name: Run Android 17 phone and tablet scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/upravlenie-proof"
+          mkdir -p "$proof"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/upravlenie-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;default;x86_64' --device pixel_6
+          if [[ -c /dev/kvm ]]; then sudo chmod a+rw /dev/kvm; fi
+          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -memory 4096 -no-snapshot -no-boot-anim \
+            -no-window -no-audio -no-metrics -gpu software > "$proof/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 420 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q "^1"; do sleep 3; done'
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          python3 -IB android/tests/run_emulator_vps.py "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" "$proof"
+      - name: Preserve emulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upravlenie-android17-qa
+          path: ${{ runner.temp }}/upravlenie-proof
+          if-no-files-found: ignore

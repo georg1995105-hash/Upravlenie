@@ -1,0 +1,78 @@
+"""Build a test-only Android APK with an in-process VPS API fixture."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+STUB = r"""
+    private JSONObject fixtureVps;
+    private static final String FIXTURE_FP = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    private Object vpsFixture(JSONObject request) throws JSONException {
+        String op = request.getString("op");
+        JSONObject body = request.optJSONObject("body");
+        switch (op) {
+            case "login": return new JSONObject().put("authorized",true);
+            case "nodes": return new JSONObject().put("nodes",new JSONArray());
+            case "vpsWorkflowStatus": {
+                JSONArray items = new JSONArray();
+                if (fixtureVps != null) {
+                    JSONObject row = new JSONObject(fixtureVps.toString());
+                    if (body == null) row.remove("bootstrapCommand");
+                    items.put(row);
+                }
+                return new JSONObject().put("enabled",true).put("canEnroll",true).put("items",items);
+            }
+            case "vpsStartWorkflow":
+                if (fixtureVps != null || !"VPS-FIXTURE".equals(body.optString("name"))
+                        || !"192.0.2.4".equals(body.optString("ip"))
+                        || body.optInt("currentPort") != 22 || body.optInt("newPort") != 6187)
+                    throw new JSONException("unexpected enrollment data");
+                fixtureVps = new JSONObject(body.toString()).put("id","server-fixture")
+                    .put("state","awaiting_fingerprint").put("candidateFingerprint",FIXTURE_FP);
+                return fixtureVps;
+            case "vpsConfirmFingerprint":
+                if (!FIXTURE_FP.equals(body.optString("fingerprint")) || !"server-fixture".equals(body.optString("workflowId")))
+                    throw new JSONException("unexpected fingerprint");
+                return fixtureVps.put("state","awaiting_access").put("fingerprint",FIXTURE_FP)
+                    .put("bootstrapCommand","printf 'CONTROL fixture only\\n'");
+            case "vpsCheckAccess":
+                if (!"server-fixture".equals(body.optString("workflowId")))
+                    throw new JSONException("unexpected server");
+                return fixtureVps.put("state","ready").put("serverId","node-fixture")
+                    .put("canInstallNode",true).put("rebootRequired",true)
+                    .put("steps",new JSONArray().put(new JSONObject().put("id","ssh")
+                        .put("label","Проверка SSH").put("state","done").put("detail","Новый порт проверен")));
+            case "vpsInstallNode":
+                if (!"node-fixture".equals(body.optString("id"))) throw new JSONException("unexpected node");
+                return fixtureVps.put("state","installed");
+            default: return new JSONObject().put("error","fixture_operation_unavailable");
+        }
+    }
+
+"""
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("Pass a directory for the fixture APK")
+    output = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(prefix="upravlenie-emulator-fixture-") as work:
+        staged = Path(work)
+        shutil.copytree(ROOT / "android", staged / "android", ignore=shutil.ignore_patterns("tests"))
+        shutil.copytree(ROOT / "management" / "app", staged / "management" / "app")
+        java = staged / "android" / "src" / "MainActivity.java"
+        marker = "    private Object execute(String request) throws Exception{\n"
+        guard = '        if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);'
+        source = java.read_text()
+        if source.count(marker + guard) != 1:
+            raise SystemExit("Native offline guard moved. Update the isolated fixture.")
+        source = source.replace(marker + guard, STUB + marker +
+            "        if(!BuildValues.ONLINE) return vpsFixture(new JSONObject(request));")
+        java.write_text(source)
+        env = dict(os.environ, UPRAVLENIE_OUTPUT_DIR=str(output),
+                   UPRAVLENIE_NODE_MODULES=str(ROOT / "management" / "node_modules"))
+        subprocess.run(["bash", "android/build.sh", "--fixture"], cwd=staged, env=env, check=True)
