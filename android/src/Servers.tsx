@@ -4,6 +4,7 @@ import {api} from './request'
 import {Chips} from './features'
 
 type Step = {id: string, label: string, state: string, detail?: string}
+type VpsForm = {name: string, ip: string, currentPort: number, newPort: number}
 type Vps = {
  id: string
  name?: string
@@ -20,6 +21,7 @@ type Vps = {
  bootstrapCommand?: string
  rebootRequired?: boolean
  retryAvailable?: boolean
+ canEdit?: boolean
  canInstallNode?: boolean
  serverId?: string
  node?: {state: string, reason?: string}
@@ -117,13 +119,13 @@ function actionError(error: unknown) {
  return reasons[message] || 'CONTROL не подтвердил действие. Проверьте состояние сервера перед повтором.'
 }
 
-function AddVps({enabled, busy, add}: {
- enabled: boolean, busy: boolean, add: (form: {name: string, ip: string, currentPort: number, newPort: number}) => void
+function VpsEditor({enabled, busy, server, save, cancel}: {
+ enabled: boolean, busy: boolean, server?: Vps, save: (form: VpsForm) => void, cancel?: () => void
 }) {
- const [name, setName] = useState('')
- const [ip, setIp] = useState('')
- const [current, setCurrent] = useState('22')
- const [target, setTarget] = useState('6187')
+ const [name, setName] = useState(server?.name || '')
+ const [ip, setIp] = useState(server?.ip || '')
+ const [current, setCurrent] = useState(String(server?.currentPort ?? 22))
+ const [target, setTarget] = useState(String(server?.newPort ?? 6187))
  const [error, setError] = useState('')
  function submit(event: React.FormEvent) {
   event.preventDefault()
@@ -139,7 +141,7 @@ function AddVps({enabled, busy, add}: {
    return setError('Укажите свободный SSH-порт от 1024 до 65535.')
   }
   setError('')
-  add({name: name.trim(), ip: trimmedIp, currentPort, newPort})
+  save({name: name.trim(), ip: trimmedIp, currentPort, newPort})
  }
  return <form className="card stack serverForm" onSubmit={submit}>
   <label className="field">Название в CONTROL<input value={name} onChange={e => setName(e.target.value)} maxLength={80} required placeholder="VPS-001"/></label>
@@ -149,7 +151,10 @@ function AddVps({enabled, busy, add}: {
    <label className="field">Новый SSH-порт<input inputMode="numeric" value={target} onChange={e => setTarget(e.target.value)} maxLength={5} required/></label>
   </div>
   {error && <p className="error" role="alert">{error}</p>}
-  <button className="action main" disabled={!enabled || busy}>{busy ? 'Регистрация…' : 'Добавить VPS'}</button>
+  <button className="action main" disabled={!enabled || busy}>
+   {busy ? 'Сохранение…' : server ? 'Сохранить параметры' : 'Добавить VPS'}
+  </button>
+  {cancel && <button className="action" type="button" disabled={busy} onClick={cancel}>Отмена</button>}
  </form>
 }
 
@@ -174,6 +179,9 @@ function Access({item, disabled, reload, act}: {
   <label className="field">Отпечаток из консоли<input value={entered} onChange={e => setEntered(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="SHA256:…" maxLength={64} required/></label>
   {fingerprintPattern.test(entered.trim()) && candidate && !match && <p className="error" role="alert">{reasons.fingerprint_mismatch}</p>}
   <button className="action main" disabled={disabled || !match}>Подтвердить отпечаток</button>
+  <button className="small" type="button" disabled={disabled} onClick={() => act('vpsCheckAccess', {workflowId: item.id})}>
+   Проверить SSH-отпечаток
+  </button>
  </form>
  return <div className="card stack serverForm">
   <h2>Предоставьте доступ</h2>
@@ -225,9 +233,12 @@ function Progress({item}: {item: Vps}) {
  </section>
 }
 
-function ServerDetail({item, disabled, reload, act}: {
- item: Vps, disabled: boolean, reload: () => void, act: (op: string, body: object) => void
+function ServerDetail({item, disabled, busy, reload, act}: {
+ item: Vps, disabled: boolean, busy: boolean, reload: () => void, act: (op: string, body: object) => Promise<boolean>
 }) {
+ const [editing, setEditing] = useState(false)
+ const canEdit = item.canEdit === true && item.state === 'awaiting_fingerprint'
+ useEffect(() => { if (!canEdit) setEditing(false) }, [canEdit])
  const reason = item.reason || item.node?.reason
  const canInstall = item.state === 'ready' && item.canInstallNode === true && !!item.serverId
  const retryLabel = item.state === 'prepared_restart_pending' ? 'Проверить перезагрузку'
@@ -238,9 +249,14 @@ function ServerDetail({item, disabled, reload, act}: {
    {reason && <p className="error" role="alert">{reasons[reason] || 'CONTROL вернул код ' + reason + '.'}</p>}
    {item.rebootRequired && reason !== 'manual_restart_required' && <p>После обновления системы требуется ручная перезагрузка.</p>}
   </div>
-  {['awaiting_fingerprint', 'awaiting_access'].includes(item.state) &&
+  {canEdit && editing && <VpsEditor enabled={!disabled} busy={busy} server={item} cancel={() => setEditing(false)}
+   save={async form => {
+    if (await act('vpsStartWorkflow', {...form, workflowId: item.id})) setEditing(false)
+   }}/>}
+  {(!canEdit || !editing) && ['awaiting_fingerprint', 'awaiting_access'].includes(item.state) &&
    <Access key={item.id + ':' + item.state + ':' + (item.candidateFingerprint || item.fingerprint || '')}
     item={item} disabled={disabled} act={act} reload={reload}/>}
+  {canEdit && !editing && <button className="action" disabled={disabled} onClick={() => setEditing(true)}>Изменить параметры</button>}
   <Progress item={item}/>
   {item.retryAvailable && <button className="action" disabled={disabled} onClick={() => act('vpsRetryWorkflow', {workflowId: item.id})}>{retryLabel}</button>}
   {canInstall && <button className="action main" disabled={disabled} onClick={() => act('vpsInstallNode', {id: item.serverId})}>
@@ -322,7 +338,7 @@ export function Servers({route}: {route?: string}) {
  const item = route && route !== 'new' ? rows?.find(row => row.id === route) : null
 
  async function act(op: string, body: object) {
-  if (mutation.current || !ready) return
+  if (mutation.current || !ready) return false
   mutation.current = true
   ++sequence.current
   setBusy(true)
@@ -336,9 +352,12 @@ export function Servers({route}: {route?: string}) {
     location.hash = '#servers/' + result.id
    } else if (result?.reason && initialRoute === latestRoute.current) {
     setError(reasons[result.reason] || 'CONTROL вернул код ' + result.reason + '.')
+    return false
    }
+   return true
   } catch (failure) {
    if (initialRoute === latestRoute.current) setError(actionError(failure))
+   return false
   } finally {
    mutation.current = false
    if (mounted.current && !document.hidden) await refresh()
@@ -371,9 +390,9 @@ export function Servers({route}: {route?: string}) {
   </div>}
   {error && <p className="error" role="alert">{error}</p>}
   {route === 'new' && currentSnapshot?.enabled && currentSnapshot.canEnroll === true &&
-   <AddVps enabled={canAdd} busy={busy} add={form => act('vpsStartWorkflow', form)}/>}
+   <VpsEditor enabled={canAdd} busy={busy} save={form => act('vpsStartWorkflow', form)}/>}
   {route === 'new' && ready && currentSnapshot.canEnroll !== true && <p>CONTROL пока не поддерживает добавление VPS из этой версии приложения.</p>}
-  {item && <ServerDetail key={item.id} item={item} disabled={!ready || busy} act={act} reload={refresh}/>}
+  {item && <ServerDetail key={item.id} item={item} disabled={!ready || busy} busy={busy} act={act} reload={refresh}/>}
   {route && route !== 'new' && !item && ready && <p>Сервер пока отсутствует в списке CONTROL.</p>}
   {!route && currentSnapshot?.enabled && <>
    {currentSnapshot.canEnroll !== true && <small>CONTROL пока не поддерживает добавление VPS из этой версии приложения.</small>}

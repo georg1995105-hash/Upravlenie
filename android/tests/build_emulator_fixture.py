@@ -28,21 +28,30 @@ STUB = r"""
                 return new JSONObject().put("enabled",true).put("canEnroll",true).put("items",items);
             }
             case "vpsStartWorkflow":
-                if (fixtureVps != null || !"VPS-FIXTURE".equals(body.optString("name"))
-                        || !"192.0.2.4".equals(body.optString("ip"))
+                if (!"192.0.2.4".equals(body.optString("ip"))
                         || body.optInt("currentPort") != 22 || body.optInt("newPort") != 6187)
                     throw new JSONException("unexpected enrollment data");
-                fixtureVps = new JSONObject(body.toString()).put("id","server-fixture")
-                    .put("state","awaiting_fingerprint").put("candidateFingerprint",FIXTURE_FP);
+                if (fixtureVps == null && !body.has("workflowId") && "VPS-DRAFT".equals(body.optString("name"))) {
+                    fixtureVps = new JSONObject(body.toString()).put("id","server-fixture")
+                        .put("state","awaiting_fingerprint").put("canEdit",true);
+                } else if (fixtureVps != null && fixtureVps.optBoolean("canEdit")
+                        && "server-fixture".equals(body.optString("workflowId"))
+                        && "VPS-FIXTURE".equals(body.optString("name"))) {
+                    fixtureVps.put("name",body.getString("name"));
+                } else {
+                    throw new JSONException("unexpected enrollment data");
+                }
                 return fixtureVps;
             case "vpsConfirmFingerprint":
                 if (!FIXTURE_FP.equals(body.optString("fingerprint")) || !"server-fixture".equals(body.optString("workflowId")))
                     throw new JSONException("unexpected fingerprint");
-                return fixtureVps.put("state","awaiting_access").put("fingerprint",FIXTURE_FP)
+                return fixtureVps.put("state","awaiting_access").put("canEdit",false).put("fingerprint",FIXTURE_FP)
                     .put("bootstrapCommand","printf 'CONTROL fixture only\\n'");
             case "vpsCheckAccess":
                 if (!"server-fixture".equals(body.optString("workflowId")))
                     throw new JSONException("unexpected server");
+                if ("awaiting_fingerprint".equals(fixtureVps.optString("state")))
+                    return fixtureVps.put("candidateFingerprint",FIXTURE_FP);
                 return fixtureVps.put("state","prepared_restart_pending").put("stage","reboot")
                     .put("reason","manual_restart_required").put("retryAvailable",true).put("rebootRequired",true)
                     .put("steps",new JSONArray().put(new JSONObject().put("id","ssh")
