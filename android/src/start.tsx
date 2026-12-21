@@ -10,7 +10,7 @@ window.goBack=()=>{
  const dialog=document.querySelector("dialog[open]");if(dialog){dialog.close();return true}
  const screen=location.hash
  if(!screen||screen==='#home')return false
- location.hash=screen.startsWith('#edit/')?'#'+(window.originTab||'search'):screen==='#history'?'#search':'#home'
+ location.hash=screen.startsWith('#servers/')?'#servers':screen.startsWith('#edit/')?'#'+(window.originTab||'search'):screen==='#history'?'#search':'#home'
  return true
 }
 function Root(){

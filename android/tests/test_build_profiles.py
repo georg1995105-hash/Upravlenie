@@ -69,9 +69,9 @@ class BuildProfiles(unittest.TestCase):
         self.assertIn("if(!BuildValues.ONLINE || !(response instanceof JSONObject))return;",src)
     def test_private_reserved_ports_checked_in_native_and_ui(self):
         java=(ROOT/"src/MainActivity.java").read_text()
-        ui=(ROOT/"src/features.tsx").read_text()
+        ui=(ROOT/"src/Servers.tsx").read_text()
         self.assertIn("return BuildValues.isReservedSshPort(port);",java)
-        self.assertIn("window.Device.isReservedSshPort?.(port)===true",ui)
+        self.assertIn("window.Device.isReservedSshPort?.(newPort) === true",ui)
     def test_release_requires_explicit_profile_fixture_rejects_profile(self):
         with self.assertRaises(ValueError):
             build.prepare("release",self.source,self.out)

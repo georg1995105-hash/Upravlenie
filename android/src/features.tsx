@@ -29,7 +29,7 @@ export function useLoad(path,interval=0){
 }
 function Wait({error,retry}){return <div className="card">{error||'Загрузка…'}{error&&<button type="button" className="small" onClick={retry}>Повторить</button>}</div>}
 export function Chrome({screen,theme}){
- const active=['edit','create','history'].includes(screen)?'search':screen==='settings'?'home':screen
+ const active=['edit','create','history'].includes(screen)?'search':['settings','servers'].includes(screen)?'home':screen
  return <><nav>{tabs.map(([id,text,Icon])=><a key={id} href={'#'+id} aria-current={active===id?'page':undefined}><Icon size={21}/>{text}</a>)}</nav>
  {screen==='home'&&<a href="#settings" className="gear" aria-label="Настройки"><Settings2 size={21}/></a>}</>
 }
@@ -49,7 +49,6 @@ export function Settings({theme,choose}){
  <div className="card stack"><div className="row"><b>Обновление</b><small>Версия {local.name}</small></div>
  {info?<>{info.code>local.code?<><p>Доступна версия {info.name}</p><button className="action main" onClick={()=>{tell('Загрузка…');window.Device.upgrade()}}>Скачать и установить</button></>:<small>Установлена последняя версия</small>}</>:<small>{err||'Проверка…'}</small>}
  {message&&<p className="result">{message}</p>}<button className="small" onClick={()=>{tell('');retry()}}>Проверить обновления</button></div>
- <VpsStageCard/>
  <a className="card row" href="#history">История действий <ChevronRight/></a></div>
 }
 function stamp(s){return Date.parse(s)||0}
@@ -323,130 +322,3 @@ export function Expenses(){
  {msg&&<small role="alert">{msg}</small>}</form>}</div>)}
  </div>
 }
-
-/* Internal staged screen. Call only from the already authenticated owner's app. */
-const ownerVpsStageLabel={
- enroll:'Добавление в CONTROL', prepare:'Подготовка сервера', reboot:'Проверка после перезапуска', done:'Подготовка завершена',
-}
-const ownerVpsReason={
- ownership_unverified:'VPS не подтверждён вашим доверенным подключением.',
- invalid_policy:'Для этого VPS нет разрешённой настройки.',
- another_run:'Для этого VPS уже есть задача с другими параметрами.',
- identity_changed:'Подтверждён другой VPS. Ничего дальше не запускалось.',
- enrollment_refused:'Добавление в CONTROL не подтверждено.',
- previous_result_unknown:'Ответ этапа потерян. Повторно изменения не запускаются.',
- prepare_failed:'Подготовка не подтверждена.',
- manual_restart_required:'Нужна перезагрузка. Сервер ещё не отмечен готовым.',
- preserve_port_driver_missing:'Подготовка без смены порта пока не подтверждена.',
- ssh_proof_missing:'Не подтверждён вход SSH после подготовки.',
- authorization_changed:'Разрешение этого VPS изменилось. Ничего дальше не запускалось.',
- rollback_verified:'Смена порта отменена, старый SSH проверен.',
- recovery_required:'Не удалось подтвердить восстановление SSH.',
- existing_host:'Выбран уже существующий сервер. Рабочие VPS не меняются.',
- temporary_unavailable:'Этап временно недоступен. Повторных изменений не было.',
-}
-function OwnerVpsWorkflowCard({api}){
- const configuredPort=window.Device.preferredSshPort?.()
- const defaultPort=configuredPort ? String(configuredPort) : ''
- const [snapshot,setSnapshot]=useState(null), [ip,setIp]=useState(''),[newPort,setNewPort]=useState(defaultPort)
- const [sending,busy]=useState(false),[note,setNote]=useState('')
- const [keep22,setKeep22]=useState(false)
- const [status,setStatus]=useState('unknown')
- const [request]=useState(()=>({generation:0}))
- const refresh=async()=>{
-  const generation=++request.generation
-  const timeout=setTimeout(()=>{
-   if(generation!==request.generation)return
-   request.generation++
-   setStatus('stale')
-  },6500)
-  try{
-   const next=await api('vpsWorkflowStatus')
-   if(generation!==request.generation)return
-   if(next?.enabled!==true){
-    setSnapshot(null)
-    setStatus('disabled')
-    return
-   }
-   if(!Array.isArray(next.items))throw new Error('invalid_owner_status')
-   setSnapshot(next)
-   setStatus('confirmed')
-  }catch{
-   if(generation===request.generation)setStatus('stale')
-  }finally{clearTimeout(timeout)}
- }
- const waiting=status==='confirmed'&&snapshot?.items?.some(x=>x.state==='queued'||x.state==='active')===true
- const details=React.useRef<HTMLDetailsElement>(null)
- const attention=!!snapshot&&status!=='disabled'&&(waiting||status!=='confirmed')
- useEffect(()=>{
-  if(attention&&details.current)details.current.open=true
- },[attention])
- useEffect(()=>{
-  const visible=()=>{
-   request.generation++
-   setStatus(s=>s==='confirmed'?'stale':s)
-   if(!document.hidden)void refresh()
-  }
-  if(!document.hidden)void refresh()
-  const i=setInterval(()=>{if(!document.hidden)void refresh()},10000)
-  document.addEventListener('visibilitychange',visible)
-  return ()=>{
-   request.generation++
-   clearInterval(i)
-   document.removeEventListener('visibilitychange',visible)
-  }
- },[])
- const submit=async e=>{
-  e.preventDefault()
-  if(sending||status!=='confirmed'||snapshot?.enabled!==true)return
-  const n=keep22?'':newPort.trim()
-  const port=n===''?null:Number(n)
-  if((n!==''&&(!/^\d{4,5}$/.test(n)||port<1024||port>65535||window.Device.isReservedSshPort?.(port)===true))||!ip.trim()){
-   setNote('Укажи IP и, если нужно, доступный порт SSH от 1024 до 65535.')
-   return
-  }
-  busy(true);setNote('')
-  try{
-   const r=await api('vpsStartWorkflow','POST',{ip:ip.trim(),...(port===null?{}:{newPort:port})})
-   setNote(ownerVpsReason[r.reason]||(r.state==='queued'?'Задача принята. Дальше всё выполняется автоматически.':'Смотри этап ниже.'))
-   if(r.id){setIp('');setNewPort(defaultPort);setKeep22(false)}
-   await refresh()
-  }catch{
-   setStatus('stale')
-   setNote('Связь с CONTROL прервалась. Проверь статус перед повторной отправкой.')
-   void refresh()
-  }finally{busy(false)}
- }
- if(!snapshot||status==='disabled')return null
- const confirmed=status==='confirmed'
- return <details className="card stack" ref={details}>
-  <summary><b>Новый VPS</b></summary>
-  {!confirmed&&<div className="stack" role="status" aria-live="polite">
-   <b>Статус не подтверждён</b>
-   <button className="small" type="button" onClick={()=>void refresh()}>Проверить статус</button>
-  </div>}
-  {confirmed&&<form className="stack" onSubmit={submit}>
-   <small>Первый вход SSH: порт 22. Нужен уже доверенный ключ. Добавляет сервер в CONTROL и подготавливает его.</small>
-   <label className="field">IP сервера<input value={ip} maxLength={46} placeholder="IP" required onChange={e=>setIp(e.target.value)}/></label>
-   <label className="field">Новый порт SSH<input value={keep22?'':newPort} disabled={keep22} maxLength={5} inputMode="numeric" placeholder={defaultPort || "Порт"} onChange={e=>setNewPort(e.target.value)}/></label>
-   <label className="row"><input type="checkbox" checked={keep22} onChange={e=>setKeep22(e.target.checked)}/> Оставить 22</label>
-   {!keep22&&newPort.trim()===''&&<small>Порт не указан: SSH останется на 22.</small>}
-   <button className="small" type="submit" disabled={sending}>Подключить и подготовить</button>
-  </form>}
-  {confirmed&&snapshot.items.map(x=>{
-   const ready=x.state==='ready'&&x.stage==='done'
-   const progress=x.state==='queued'||x.state==='active'
-   const tint=ready?'#65d596':progress?'#d8b15c':'#ee7979'
-   const label=ready?'Готов к установке ноды':progress?ownerVpsStageLabel[x.stage]:'Остановлено: '+ownerVpsStageLabel[x.stage]
-
-   return <div key={x.id} className="stack" role="status" aria-live="polite">
-    <div className="row"><small>{x.ip}</small><b style={{color:tint}}>{label}</b></div>
-    <div aria-hidden="true" style={{height:3,borderRadius:3,background:tint}}/>
-    {ownerVpsReason[x.reason]&&<small>{ownerVpsReason[x.reason]}</small>}
-   </div>
-  })}
-  {note&&<small role="status">{note}</small>}
- </details>
-}
-
-function VpsStageCard(){return <OwnerVpsWorkflowCard api={api}/>}

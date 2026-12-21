@@ -78,6 +78,32 @@ body,button,input,textarea,select{font-family:Onest,system-ui,sans-serif}
 .listHeader{margin:11px 1px 3px}
 .listHeader h2{margin:0;font-size:23px;font-weight:640}
 .listHeader span{font-size:13px;color:var(--quiet)}
+.small.serverEntry{background:var(--accent);color:var(--bg);min-height:44px}
+.serverScreen{gap:14px}
+.serverHeader{display:flex;align-items:center;gap:8px;min-height:48px;flex-wrap:wrap}
+.serverHeader .page-title{margin:0;flex:1;font-size:clamp(20px,5.7vw,32px);overflow-wrap:anywhere;line-height:1.13}
+.serverBack{width:44px;height:44px;padding:0}
+.serverForm :is(h2,p){margin:0}
+.serverPorts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.serverPorts .field{min-width:0}
+.serverPorts :only-child{grid-column:1/-1}
+.serverSearch{position:relative;margin:0}
+.serverSearch svg{position:absolute;top:16px;left:13px;color:var(--quiet);pointer-events:none}
+.serverSearch input{padding-left:38px}
+.serverList{padding:0 12px}
+.serverRow{display:grid;grid-template-columns:20px minmax(0,1fr) 17px;align-items:center;gap:10px;padding:13px 3px;overflow-wrap:anywhere}
+.serverRow+.serverRow{border-top:1px solid var(--line)}
+.serverIdentity{flex-wrap:wrap}
+.serverIdentity b{font-size:17px}
+.serverCommand,.serverFingerprint{overflow-wrap:anywhere;white-space:pre-wrap;user-select:text}
+.serverCommand{font:12px/1.5 monospace;padding:12px;max-height:34vh;overflow:auto;background:var(--input);border:1px solid var(--line);border-radius:13px;margin:0}
+.serverSteps{display:grid;gap:0;list-style:none;padding:0;margin:0}
+.serverSteps li{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:9px;padding:9px 3px;border-top:1px solid var(--line)}
+.serverSteps li[aria-current]{background:var(--wash);border-radius:8px}
+.serverSteps b{font-size:14px}
+.serverProgress{width:100%;height:8px;accent-color:var(--accent)}
+.serverScreen a.action{display:flex;align-items:center;justify-content:center;text-align:center}
+.serverScreen button:disabled{opacity:.55}
 .records{gap:14px}
 .panel{padding:18px;border:1px solid color-mix(in srgb,var(--accent) 25%,var(--panel));border-radius:24px;--glow:var(--mid);background:radial-gradient(ellipse at 2% 0%,color-mix(in srgb,var(--glow) 65%,var(--panel)),transparent 76%),linear-gradient(120deg,var(--panel) 30%,color-mix(in srgb,var(--panel),var(--bg) 35%));box-shadow:0 10px 24px #12182226;min-width:0}
 .panel.down{--glow:#814559;border-color:#ffc4b133}

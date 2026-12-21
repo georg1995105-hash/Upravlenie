@@ -12,21 +12,22 @@ if 'upravlenie:nodes-changed' not in s:
         line=f'document.{op}("visibilitychange", tick);'
         s=s.replace(line,line+f'\nwindow.{op}("upravlenie:nodes-changed", tick);')
 s=s[:s.index('function Search(')]+s[s.index('function Detail('):]
-s=s.replace('import { Subscription }','import {Chrome,Banner,People,Journal,Shop,Expenses,Settings} from "./features";\nimport { Subscription }')
+s=s.replace('import { Subscription }','import {Chrome,Banner,People,Journal,Shop,Expenses,Settings} from "./features";\nimport {Servers} from "./Servers";\nimport { Subscription }')
 s=s.replace('Дата из названия в панели','Из названия в панели')
 s=s.replace('export default function Mobile() {',"""export default function Mobile({theme,choose}) {
  const [filter,select]=useState('all')
  const [from,back]=useState('search')""")
 s=s.replace('const hash = location.hash.slice(1);',"""const hash = location.hash.slice(1);
  if(hash.startsWith('edit/'))back(window.originTab||'search')
- if(['history','shop','search'].includes(hash))window.originTab=hash""").replace('create|search|edit',r'create|history|settings|expenses(?:\/[a-f0-9-]+)?|shop|search|edit')
+ if(['history','shop','search'].includes(hash))window.originTab=hash""").replace('create|search|edit',r'create|history|settings|expenses(?:\/[a-f0-9-]+)?|servers(?:\/[A-Za-z0-9._:-]{1,100})?|shop|search|edit')
 s=s.replace('if (screen === "home")','''const chrome=<Chrome screen={screen} theme={theme}/>
+ if(screen==='servers')return <main className="screen">{chrome}<Servers route={key}/></main>
  const extra={settings:['Настройки',<Settings theme={theme} choose={choose}/>],history:['История действий',<Journal/>],shop:['Магазин',<Shop/>],expenses:['Расходы',<Expenses/>]}[screen]
  if(extra)return <main className="screen">{chrome}<div className="row heading"><h1 className="page-title">{extra[0]}</h1><a className="small" href={screen==='settings'?'#home':screen==='history'?'#search':'#settings'}>{screen==='settings'||screen==='history'?'Назад':'Настройки'}</a></div>{extra[1]}</main>
  if (screen === "home")''')
 s=s.replace('<Hero demo={data?.demo ?? null} />','{chrome}<Banner data={data} theme={theme}/>').replace('<div className="topbar">','{chrome}<div className="topbar">').replace('screen === "edit" ? "#search"','screen === "edit" ? "#"+from').replace(': "Изменить или продлить"',': screen==="search"?"Подписки":"Изменить или продлить"').replace('<Search q={q} change={change} />','<People q={q} change={change} filter={filter} select={select}/>')
 s='import {Panel} from "./Panel";\n'+s[:s.index('function Card(')]+'function Card({node,detail=false}){return <Panel n={node} detail={detail}/>}\n'+s[s.index('function Detail('):]
-s=s.replace('<h2 className="section-title">Ноды</h2>','<div className="row listHeader"><h2 className="section-title">Ноды</h2></div>')
+s=s.replace('<h2 className="section-title">Ноды</h2>','<div className="row listHeader"><h2 className="section-title">Ноды</h2><a href="#servers" className="small serverEntry">+ Сервер</a></div>')
 s=s.replace('className="topbar"','className="topbar brandbar"')
 p.write_text(s)
 p=Path('out/ui/subscription.tsx')
