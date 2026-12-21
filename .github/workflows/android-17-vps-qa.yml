@@ -50,12 +50,27 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
           printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;default;x86_64' --device pixel_6
-          if [[ -c /dev/kvm ]]; then sudo chmod a+rw /dev/kvm; fi
-          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -memory 4096 -no-snapshot -no-boot-anim \
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          mkdir -p "$HOME/.android"
+          chmod 700 "$HOME/.android"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" keygen "$HOME/.android/adbkey"
+          "$adb" start-server
+          export ANDROID_SERIAL=emulator-5554
+          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -memory 3072 -no-snapshot -no-boot-anim \
             -no-window -no-audio -no-metrics -gpu software > "$proof/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
-          timeout 420 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q "^1"; do sleep 3; done'
+          if ! timeout 180 "$adb" wait-for-device; then
+            "$adb" devices -l >&2
+            exit 1
+          fi
+          export QA_ADB="$adb"
+          timeout 240 bash -c 'until "$QA_ADB" shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 3; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put secure show_ime_with_hard_keyboard 1
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0

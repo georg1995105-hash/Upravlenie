@@ -43,10 +43,17 @@ STUB = r"""
             case "vpsCheckAccess":
                 if (!"server-fixture".equals(body.optString("workflowId")))
                     throw new JSONException("unexpected server");
-                return fixtureVps.put("state","ready").put("serverId","node-fixture")
-                    .put("canInstallNode",true).put("rebootRequired",true)
+                return fixtureVps.put("state","prepared_restart_pending").put("stage","reboot")
+                    .put("reason","manual_restart_required").put("retryAvailable",true).put("rebootRequired",true)
                     .put("steps",new JSONArray().put(new JSONObject().put("id","ssh")
                         .put("label","Проверка SSH").put("state","done").put("detail","Новый порт проверен")));
+            case "vpsRetryWorkflow":
+                if (!"server-fixture".equals(body.optString("workflowId"))
+                        || !"prepared_restart_pending".equals(fixtureVps.optString("state")))
+                    throw new JSONException("unexpected restart check");
+                fixtureVps.remove("reason");
+                return fixtureVps.put("state","ready").put("stage","done").put("serverId","node-fixture")
+                    .put("canInstallNode",true).put("retryAvailable",false).put("rebootRequired",false);
             case "vpsInstallNode":
                 if (!"node-fixture".equals(body.optString("id"))) throw new JSONException("unexpected node");
                 return fixtureVps.put("state","installed");

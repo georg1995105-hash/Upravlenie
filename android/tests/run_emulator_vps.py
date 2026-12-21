@@ -49,6 +49,11 @@ def named(text, enabled=None):
     return wait(lambda n: label(n) == text and (enabled is None or n.get("enabled") == enabled), text)
 
 
+def action(text):
+    return wait(lambda n: label(n) == text and n.get("enabled") == "true"
+                and n.get("clickable") == "true", text)
+
+
 def tap(node):
     x, y, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
     if x >= x2 or y >= y2:
@@ -56,9 +61,11 @@ def tap(node):
     shell("input", "tap", (x + x2) // 2, (y + y2) // 2)
 
 
-def field(placeholder, text):
-    node = wait(lambda n: n.get("class") == "android.widget.EditText" and label(n) == placeholder, placeholder)
+def field(previous, text, replace=False):
+    node = wait(lambda n: n.get("class") == "android.widget.EditText" and label(n) == previous, previous)
     tap(node)
+    if replace:
+        shell("input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * len(previous)))
     shell("input", "text", text)
     shell("input", "keyevent", "KEYCODE_BACK")
 
@@ -68,26 +75,33 @@ def verify(width, height, output):
     shell("wm", "size", f"{width}x{height}")
     shell("wm", "density", 160)
     shell("am", "start", "-W", "-n", PACKAGE + "/pro.veor.upravlenie.MainActivity")
-    tap(named("+ Сервер", "true"))
-    tap(named("Добавить VPS", "true"))
+    tap(action("+ Сервер"))
+    tap(action("Добавить VPS"))
     named("22")
     named("6187")
     field("VPS-001", "VPS-FIXTURE")
     field("IPv4 или IPv6", "192.0.2.4")
-    tap(named("Добавить VPS", "true"))
+    field("22", "443", replace=True)
+    tap(action("Добавить VPS"))
+    named("Порты 443 и 2222 зарезервированы для служб CONTROL.")
+    field("443", "22", replace=True)
+    tap(action("Добавить VPS"))
     named("Подтвердите SSH-отпечаток")
     named("Подтвердить отпечаток", "false")
     field("SHA256:…", FP)
-    tap(named("Подтвердить отпечаток", "true"))
+    tap(action("Подтвердить отпечаток"))
     named("Предоставьте доступ")
-    tap(named("Копировать", "true"))
+    tap(action("Копировать"))
     named("Скопировано")
-    tap(named("Проверить доступ", "true"))
-    named("Готов к установке ноды")
+    tap(action("Проверить доступ"))
+    named("Требуется перезагрузка")
     named("1 из 1 этапов завершено")
     named("Новый порт проверен")
-    named("После обновления системы требуется ручная перезагрузка.")
-    tap(named("Установить ноду", "true"))
+    named("Перезагрузите VPS из консоли хостинга.")
+    assert not any(label(node) == "Установить ноду" for node in ui())
+    tap(action("Проверить перезагрузку"))
+    named("Готов к установке ноды")
+    tap(action("Установить ноду"))
     named("Нода установлена")
     (output / f"installed-{width}.png").write_bytes(adb("exec-out", "screencap", "-p"))
     shell("input", "keyevent", "KEYCODE_BACK")
@@ -102,5 +116,11 @@ if __name__ == "__main__":
     adb("install", "-r", apk, timeout=60)
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
-    for dimensions in [(412, 900), (820, 1180)]:
-        verify(*dimensions, evidence)
+    for width, height in [(412, 900), (820, 1180)]:
+        try:
+            verify(width, height, evidence)
+        except Exception:
+            (evidence / f"failure-{width}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+            shell("uiautomator", "dump", DUMP)
+            (evidence / f"failure-{width}.xml").write_bytes(adb("exec-out", "cat", DUMP))
+            raise

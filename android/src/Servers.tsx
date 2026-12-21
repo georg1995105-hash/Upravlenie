@@ -133,9 +133,9 @@ function AddVps({enabled, busy, add}: {
   const trimmedIp = ip.trim()
   if (!name.trim()) return setError('Укажите название для регистрации в CONTROL.')
   if (!isIpLiteral(trimmedIp)) return setError('Укажите IPv4 или IPv6 без имени хоста и номера порта.')
- if (!/^\d{1,5}$/.test(current) || currentPort < 1 || currentPort > 65535) return setError('Текущий SSH-порт должен быть от 1 до 65535.')
- if (currentPort === 2222) return setError('Порт 2222 зарезервирован для панели.')
- if (!/^\d{1,5}$/.test(target) || newPort < 1024 || newPort > 65535 || newPort === 2222 || newPort === 443 || window.Device.isReservedSshPort?.(newPort) === true) {
+  if (!/^\d{1,5}$/.test(current) || currentPort < 1 || currentPort > 65535) return setError('Текущий SSH-порт должен быть от 1 до 65535.')
+  if (currentPort === 2222 || currentPort === 443) return setError('Порты 443 и 2222 зарезервированы для служб CONTROL.')
+  if (!/^\d{1,5}$/.test(target) || newPort < 1024 || newPort > 65535 || newPort === 2222 || newPort === 443 || window.Device.isReservedSshPort?.(newPort) === true) {
    return setError('Укажите свободный SSH-порт от 1024 до 65535.')
   }
   setError('')
@@ -294,6 +294,7 @@ export function Servers({route}: {route?: string}) {
   mounted.current = true
   const visible = () => {
    ++sequence.current
+   polling.current = false
    setStale(true)
    if (!document.hidden && !mutation.current) void refresh()
   }
@@ -339,9 +340,9 @@ export function Servers({route}: {route?: string}) {
   } catch (failure) {
    if (initialRoute === latestRoute.current) setError(actionError(failure))
   } finally {
-   if (mounted.current && !document.hidden) await refresh()
    mutation.current = false
-   setBusy(false)
+   if (mounted.current && !document.hidden) await refresh()
+   if (mounted.current) setBusy(false)
   }
  }
 
