@@ -54,6 +54,7 @@ jobs:
           sudo chmod a+rw /dev/kvm
           mkdir -p "$HOME/.android"
           chmod 700 "$HOME/.android"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb="$ANDROID_HOME/platform-tools/adb"
           "$adb" keygen "$HOME/.android/adbkey"
           "$adb" start-server
