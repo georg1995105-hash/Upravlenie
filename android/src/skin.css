@@ -259,3 +259,9 @@ dialog::backdrop{background:#060d1ba3}
 [data-color=iris] .gear{background:#472610a6}
 [data-color=iris] .panel.down{border-color:#ff9e74}
 [data-color=taiga] .gear{background:#072d24cd;border:1px solid #c1ffcf26}
+.serverEvents{margin:0;padding:0;list-style:none}
+.serverEvents li{border-left:2px solid var(--accent);padding:4px 12px 12px;overflow-wrap:anywhere}
+.serverEvents small{display:block;color:var(--quiet);margin-bottom:4px}
+.serverForm{overflow-wrap:anywhere}
+.serverShare>*+*{display:block;margin-top:12px}
+.serverShare summary{font-weight:600;cursor:pointer}

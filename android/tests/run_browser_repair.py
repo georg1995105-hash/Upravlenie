@@ -6,13 +6,14 @@ from playwright.sync_api import sync_playwright
 assets = Path(sys.argv[1])
 fixture = """
 const fingerprint = 'SHA256:' + 'A'.repeat(43)
-let item = {id:'lab', ip:'192.0.2.1', currentPort:22, newPort:6187,
+let item = window.fixtureItem = {id:'lab', ip:'192.0.2.1', currentPort:22, newPort:6187,
             state:'review', stage:'node', retryAvailable:true, fingerprint}
 window.update = fields => {
   Object.assign(item, fields)
   window.dispatchEvent(new Event('online'))
 }
 window.Device = {
+ shareDiagnosis: text => window.shared = text,
  theme: () => 'tide',
  copy: text => window.copied = text,
  request(id, raw) {
@@ -67,6 +68,31 @@ with sync_playwright() as pw:
         page.evaluate("window.failed=true;update({})")
         page.get_by_text('Связь с CONTROL потеряна.', exact=False).wait_for()
         assert not page.get_by_text('legacy', exact=True).count()
+        page.evaluate("window.failed=false;update({mode:'safe',state:'awaiting_access',updatedAt:Math.floor(Date.now()/1000)-180})")
+        page.get_by_text('Подготовить сервер',exact=True).wait_for()
+        page.get_by_text('3 мин назад',exact=False).wait_for()
+        page.get_by_text('Последний ответ CONTROL',exact=False).wait_for()
+        page.evaluate("update({state:'awaiting_owner',deadline:Math.floor(Date.now()/1000)+60,confirmCommand:'private-confirm'})")
+        page.get_by_text('private-confirm',exact=True).wait_for()
+        page.get_by_text('Копировать',exact=True).click()
+        assert page.evaluate('window.copied') == 'private-confirm'
+        page.evaluate("window.failed=true;update({})")
+        page.get_by_text('Связь с CONTROL потеряна.',exact=False).wait_for()
+        assert not page.get_by_text('private-confirm',exact=True).count()
+        page.evaluate("window.failed=false;Object.assign(window.fixtureItem,{state:'review',reason:'rollback_not_verified',port:22,steps:[{id:'cutover',state:'active',label:'Переход'}],events:[{at:1700000000,label:'Проверка SSH'}]})")
+        page.get_by_text('Обновить',exact=True).click()
+        page.get_by_text('Откат не подтверждён',exact=True).wait_for()
+        page.get_by_text('Проверка SSH',exact=False).wait_for()
+        for hidden in ['Выполняется','Возобновить подготовку','192.0.2.1:22']:
+            assert not page.get_by_text(hidden,exact=True).count()
+        page.get_by_text('Помощь с ошибкой').click()
+        assert page.evaluate('!window.shared')
+        page.get_by_text('Разобрать в ChatGPT').click()
+        page.get_by_text('Скопировать для ИИ').click()
+        assert page.evaluate("window.shared===window.copied && window.shared.includes('rollback_not_verified') && !/192|private|legacy|lab/.test(window.shared)")
+        page.evaluate("update({state:'ready',port:6187,reason:null,steps:[]})")
+        page.get_by_text('UFW закрыл порт 22.',exact=False).wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.close()
         print('OK',width)
     browser.close()
