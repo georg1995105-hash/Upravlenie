@@ -105,6 +105,15 @@ const reasons = {
 }
 const fingerprintPattern = /^SHA256:[A-Za-z0-9+/]{43}$/
 const idPattern = /^[A-Za-z0-9._:-]{1,100}$/
+const hostKeyCommand = 'ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub'
+// Accept one independent console result only. Never fill from the network candidate.
+function consoleFingerprint(raw: string): string {
+ if (raw.length > 1024) return ''
+ const text = raw.trim()
+ if (fingerprintPattern.test(text)) return text
+ if (/[\r\n\x00-\x08\x0b-\x1f\x7f]/.test(text) || (text.match(/SHA256:/g) || []).length !== 1) return ''
+ return /^256[ \t]+(SHA256:[A-Za-z0-9+/]{43})(?:[ \t]+[^\r\n]*)?[ \t]+\(ED25519\)$/.exec(text)?.[1] || ''
+}
 const preparation = new Set(['awaiting_owner', 'awaiting_fingerprint', 'awaiting_access', 'queued', 'active', 'review', 'blocked', 'stopped', 'prepared_restart_pending', 'installing'])
 const stepComplete = new Set(['done', 'complete', 'completed', 'passed', 'succeeded', 'success'])
 const stepCurrent = new Set(['active', 'running'])
@@ -186,6 +195,8 @@ function Access({item, disabled, reload, act}: {
  item: Vps, disabled: boolean, reload: () => void, act: (op: string, body: object) => void
 }) {
  const [entered, setEntered] = useState('')
+ const [pasteInvalid, setPasteInvalid] = useState(false)
+ const [copiedPublic, setCopiedPublic] = useState('')
  const [copied, setCopied] = useState(false)
  useEffect(() => { setCopied(false) }, [item.bootstrapCommand])
  const repair = item.state === 'review' && item.canRepairApt === true
@@ -199,21 +210,32 @@ function Access({item, disabled, reload, act}: {
  const command = !disabled && expired !== deadline && performance.now() < deadline && item.bootstrapCommand
  const candidate = repair ? item.fingerprint : item.candidateFingerprint
  const verified = !!item.fingerprint && fingerprintPattern.test(item.fingerprint)
- const match = !!candidate && fingerprintPattern.test(candidate) && entered.trim() === candidate
+ const independent = consoleFingerprint(entered)
+ const match = !!candidate && !!independent && independent === candidate
  if (item.state === 'awaiting_fingerprint' || (repair && !command)) return <form className="card stack serverForm" onSubmit={e => {
   e.preventDefault()
   if (match && !disabled) {
-   act('vpsConfirmFingerprint', {workflowId: item.id, fingerprint: entered.trim()})
+   act('vpsConfirmFingerprint', {workflowId: item.id, fingerprint: independent})
    if (repair) setEntered('')
   }
  }}>
   <h2>{repair ? 'Получить команду восстановления' : 'Подтвердите SSH-отпечаток'}</h2>
-  <p>Откройте root-консоль VPS у хостинга. Выполните команду и вставьте значение SHA256 из вывода.</p>
-  <pre className="serverCommand">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre>
+  <p>В консоли VPS у хостинга выполните команду. Скопируйте строку результата целиком и вставьте в поле ниже. Выделять SHA256 отдельно не нужно.</p>
+  <pre className="serverCommand">{hostKeyCommand}</pre>
+  <button className="small" type="button" onClick={() => { window.Device.copy(hostKeyCommand); setCopiedPublic('command') }}>
+   <Copy size={17}/>{copiedPublic === 'command' ? 'Команда проверки скопирована' : 'Копировать команду проверки'}
+  </button>
   {candidate ? <div className="stack"><small>Отпечаток, который видит CONTROL</small><code className="serverFingerprint">{candidate}</code></div>
    : <p>CONTROL ещё не получил отпечаток. Проверьте IP и доступность текущего SSH-порта.</p>}
-  <label className="field">Отпечаток из консоли<input value={entered} onChange={e => setEntered(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="SHA256:…" maxLength={64} required/></label>
-  {fingerprintPattern.test(entered.trim()) && candidate && !match && <p className="error" role="alert">{reasons.fingerprint_mismatch}</p>}
+  <label className="field">Отпечаток из консоли<input value={entered} onChange={e => { setEntered(e.target.value); setPasteInvalid(false) }} onPaste={e => {
+   const raw = e.clipboardData.getData('text/plain')
+   if (!raw) return
+   e.preventDefault()
+   const parsed = consoleFingerprint(raw)
+   setEntered(parsed); setPasteInvalid(!parsed)
+  }} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Результат ssh-keygen или SHA256:…" maxLength={1024} required/></label>
+  {pasteInvalid && <p className="error" role="alert">Вставьте одну строку результата ssh-keygen для ED25519 или сам отпечаток SHA256.</p>}
+  {independent && candidate && !match && <p className="error" role="alert">{reasons.fingerprint_mismatch}</p>}
   <button className="action main" disabled={disabled || !match}>{repair ? 'Получить новую команду' : 'Подтвердить отпечаток'}</button>
   {!repair && <button className="small" type="button" disabled={disabled} onClick={() => act('vpsCheckAccess', {workflowId: item.id})}>
    Проверить SSH-отпечаток
@@ -221,7 +243,9 @@ function Access({item, disabled, reload, act}: {
  </form>
  return <div className="card stack serverForm">
   <h2>{repair ? 'Восстановление подготовки' : 'Предоставьте доступ'}</h2>
-  {verified && <div className="stack"><small>Подтверждённый SSH-отпечаток</small><code className="serverFingerprint">{item.fingerprint}</code></div>}
+  {verified && <div className="stack"><small>Подтверждённый SSH-отпечаток</small><button type="button" className="small serverFingerprint" aria-label="Копировать подтверждённый отпечаток" onClick={() => { if (item.fingerprint) { window.Device.copy(item.fingerprint); setCopiedPublic('fingerprint') } }}>
+    <code className="serverFingerprint">{item.fingerprint}</code><Copy size={17}/>
+   </button>{copiedPublic === 'fingerprint' && <small role="status">Отпечаток скопирован</small>}</div>}
   {command && verified && <>
    {item.mode === 'safe' ? <>
     <p>Убедитесь, что вход по SSH на порт 22 работает стабильно, консоль хостинга доступна, а провайдер разрешает TCP на порту {item.newPort}.</p>
@@ -299,7 +323,7 @@ function OwnerCheck({item, disabled}: {item: Vps, disabled: boolean}) {
   <h2>SSH на порту {item.newPort}</h2>
   {command ? <>
    <p>Старый порт {item.currentPort} закроется только после подтверждения. Не закрывайте первый сеанс.</p>
-   <p>Войдите на новый порт тем же способом, что раньше. Из нового сеанса выполните команду</p>
+   <p>Откройте второй SSH-сеанс на порту {item.newPort} со своим обычным логином и ключом или паролем. В этом новом сеансе выполните скопированную команду. Не вводите пароль в приложение.</p>
    <pre className="serverCommand">{command}</pre>
    <button className="small" onClick={() => {
     if (Date.now() >= deadline) return

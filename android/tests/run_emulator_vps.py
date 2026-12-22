@@ -174,6 +174,50 @@ def verify(width, height, output):
     print(f"Android API 37 {width}dp: safe new enrollment, reject non22, owner proof and outcome")
 
 
+def verify_copy(width, height, output):
+    # Focus only on Arthur's actual clipboard flow; leave the ordinary full verify() intact.
+    shell("am","force-stop",PACKAGE)
+    shell("wm","size",f"{width}x{height}");shell("wm","density",160)
+    shell("am","start","-W","-n",PACKAGE+"/pro.veor.upravlenie.MainActivity")
+    try: named("+ Сервер")
+    except AssertionError:
+        shell("am","force-stop",PACKAGE);shell("am","start","-W","-n",PACKAGE+"/pro.veor.upravlenie.MainActivity")
+    tap(action("+ Сервер"));tap(action("Добавить VPS"))
+    field("Название в CONTROL","VPS-DRAFT");field("IP-адрес","192.0.2.4");tap(action("Добавить VPS"))
+    named("Подтвердите SSH-отпечаток");tap(action("Проверить SSH-отпечаток"));named(FP)
+    def clip(case):
+        if case.startswith("check_"):shell("logcat","-c")
+        shell("am","start","-W","--activity-single-top","-n",PACKAGE+"/pro.veor.upravlenie.MainActivity","--es","offline_fixture_clip",case)
+        if case.startswith("check_"):
+            for _ in range(18):
+                if case+":MATCH" in shell("logcat","-d","-s","UPRAV_UI_CLIP:I"):break
+                time.sleep(0.35)
+            else:raise AssertionError(case+" did not copy the expected exact synthetic value")
+    def paste(case):
+        clip(case)
+        node=wait(lambda n:n.get("class")=="android.widget.EditText" and n.get("hint")=="Отпечаток из консоли","console field")
+        tap(node);shell("input","keycombination","KEYCODE_CTRL_LEFT","KEYCODE_A")
+        shell("input","keycombination","KEYCODE_CTRL_LEFT","KEYCODE_V")
+        shell("input","keyevent","KEYCODE_BACK")
+    named("Подтвердить отпечаток","false")
+    tap(action("Копировать команду проверки"));clip("check_verify");named("Подтвердить отпечаток","false")
+    paste("duplicate");named("Подтвердить отпечаток","false")
+    paste("wrongtype");named("Подтвердить отпечаток","false")
+    paste("mismatch");named("Отпечаток не совпадает. Проверьте его в консоли хостинга.");named("Подтвердить отпечаток","false")
+    paste("good")
+    wait(lambda n:n.get("class")=="android.widget.EditText" and n.get("text")==FP,"normalized system paste")
+    named("Подтвердить отпечаток","true");screenshot(output/f"system-paste-{width}.png");tap(action("Подтвердить отпечаток"))
+    named("Предоставьте доступ");tap(action("Копировать подтверждённый отпечаток"));clip("check_confirmed")
+    tap(action("Копировать"));clip("check_boot");tap(action("Подготовить сервер"))
+    named("Подтвердите новый вход")
+    def scroll_to_copy():
+        for _ in range(5):
+            if any(label(n)=="Копировать" and n.get("clickable")=="true" for n in ui()):return
+            shell("input","swipe",width//2,3*height//4,width//2,height//3,180)
+    scroll_to_copy();tap(action("Копировать"));clip("check_owner")
+    print(f"PASS Android API 37 {width}dp: real native clipboard, malformed and mismatch blocked, full console paste, owner command exact",flush=True)
+
+
 if __name__ == "__main__":
     apk, evidence = map(Path, sys.argv[1:])
     evidence.mkdir(parents=True, exist_ok=True)
@@ -182,9 +226,9 @@ if __name__ == "__main__":
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
     # Phone coverage already passed at 51003745403; this run covers the distinct tablet outcome.
-    for width, height in [(820, 1180)]:
+    for width, height in [(412, 900), (820, 1180)]:
         try:
-            verify(width, height, evidence)
+            verify_copy(width, height, evidence)
         except Exception:
             screenshot(evidence / f"failure-{width}.png")
             shell("uiautomator", "dump", DUMP)

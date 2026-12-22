@@ -52,11 +52,35 @@ with sync_playwright() as pw:
         renew.wait_for()
         assert renew.is_disabled() and not page.get_by_text('expired-fixture').count()
         assert not page.get_by_text('Возобновить подготовку').count()
+        console_key = 'SHA256:' + 'A'*43
+        console_line = '256 ' + console_key + ' root@fixture.example (ED25519)'
+        fp = page.get_by_label('Отпечаток из консоли')
+        # Mirror an explicit Android paste event; no device clipboard permission or ambient read.
+        def paste(value):
+            fp.evaluate("""(input, value) => {
+              const data = new DataTransfer(); data.setData('text/plain', value);
+              input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+            }""",value)
+        fp.fill(console_line)
+        assert not renew.is_disabled(), 'full ssh-keygen console output should be accepted'
+        fp.fill('')
+        verify_command = 'ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub'
+        page.get_by_role('button',name='Копировать команду проверки').click()
+        assert page.evaluate('window.copied') == verify_command and renew.is_disabled()
+        for bad in [console_line+'\\n'+console_line,console_line+' extra',console_line.replace('ED25519','RSA'), console_line.replace('root@fixture.example',console_key)]:
+            paste(bad)
+            assert renew.is_disabled() and fp.input_value() == ''
+        paste('256 SHA256:'+'B'*43+' fixture (ED25519)')
+        page.get_by_text('Отпечаток не совпадает. Проверьте его в консоли хостинга.').wait_for()
+        assert renew.is_disabled()
         def issue():
-            page.get_by_label('Отпечаток из консоли').fill('SHA256:' + 'A'*43)
+            paste(console_line + '\\r\\n')
+            assert fp.input_value() == console_key and not renew.is_disabled()
             renew.click()
             page.get_by_text('fixture-repair').wait_for()
         issue()
+        page.get_by_role('button',name='Копировать подтверждённый отпечаток').click()
+        assert page.evaluate('window.copied') == console_key
         page.get_by_text('Копировать',exact=True).click()
         assert page.evaluate('window.copied') == 'fixture-repair'
         renew.wait_for()

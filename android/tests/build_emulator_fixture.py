@@ -12,6 +12,32 @@ STUB = r"""
     private JSONObject fixtureVps;
     private volatile String fixtureOutcome = "";
     private boolean consumeFixtureOutcome(Intent testIntent) {
+        // Fixture package only: clipboard values are synthetic, with no arbitrary intent inputs.
+        String clipCase = testIntent.getStringExtra("offline_fixture_clip");
+        if (clipCase != null) {
+            final String cmd="ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub";
+            final String good="256 "+FIXTURE_FP+" root@fixture.example (ED25519)";
+            final android.content.ClipboardManager cm=getSystemService(android.content.ClipboardManager.class);
+            String sample=null;
+            switch(clipCase) {
+                case "good": sample=good+"\r\n"; break;
+                case "mismatch": sample=good.replace('A','B').replace("SHB256","SHA256"); break;
+                case "duplicate": sample=good+"\n"+good; break;
+                case "wrongtype": sample=good.replace("ED25519","RSA"); break;
+                case "check_verify": case "check_confirmed": case "check_boot": case "check_owner": {
+                    final String want="check_verify".equals(clipCase)?cmd:"check_confirmed".equals(clipCase)?FIXTURE_FP:
+                        (fixtureVps==null?"":fixtureVps.optString("check_boot".equals(clipCase)?"bootstrapCommand":"confirmCommand"));
+                    getWindow().getDecorView().postDelayed(()->{
+                        android.content.ClipData actual=cm.getPrimaryClip();
+                        boolean match=actual!=null && actual.getItemCount()==1 && !want.isEmpty()
+                                 && want.contentEquals(String.valueOf(actual.getItemAt(0).getText()));
+                        android.util.Log.i("UPRAV_UI_CLIP",clipCase+":"+(match?"MATCH":"NO"));
+                    },400);return true;
+                }
+                default: return true;
+            }
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("fixture",sample));return true;
+        }
         String stage = testIntent.getStringExtra("offline_fixture_stage");
         if (!"rolled_back".equals(stage) && !"restart_pending".equals(stage) && !"ready".equals(stage)) return false;
         fixtureOutcome=stage; return true;
