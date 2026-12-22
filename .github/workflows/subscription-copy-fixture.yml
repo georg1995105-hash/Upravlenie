@@ -1,0 +1,32 @@
+name: Subscription copy UI fixture
+on:
+  push:
+    branches: [qa-subscription-copy-20261222]
+permissions:
+  contents: read
+jobs:
+  source-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pinned project dependencies and existing runner browser
+        run: |
+          set -eu
+          command -v chromedriver
+          command -v google-chrome
+          node --version
+          npm --prefix management ci --no-audit --fund=false
+      - name: Build old and candidate WebView assets only
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/copy-ui-base"
+          git archive cd3a905243d7f717e856c0b44a69863d966dd445 android management/app | tar -xf - -C "$RUNNER_TEMP/copy-ui-base"
+          export UPRAVLENIE_NODE_MODULES="$GITHUB_WORKSPACE/management/node_modules"
+          UPRAVLENIE_OUTPUT_DIR="$RUNNER_TEMP/copied-base" bash "$RUNNER_TEMP/copy-ui-base/android/build.sh" --bundle-only
+          UPRAVLENIE_OUTPUT_DIR="$RUNNER_TEMP/copied-next" bash android/build.sh --bundle-only
+      - name: Individual clipboard actions at 412 and 820 dp on synthetic users
+        run: python3 -IB android/tests/run_browser_subscription.py "$RUNNER_TEMP/copied-base/assets" "$RUNNER_TEMP/copied-next/assets"
