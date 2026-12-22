@@ -158,6 +158,7 @@ function VpsEditor({enabled, busy, server, save, cancel}: {
   if (!name.trim()) return setError('Укажите название для регистрации в CONTROL.')
   if (!isIpLiteral(trimmedIp)) return setError('Укажите IPv4 или IPv6 без имени хоста и номера порта.')
   if (!/^\d{1,5}$/.test(current) || currentPort < 1 || currentPort > 65535) return setError('Текущий SSH-порт должен быть от 1 до 65535.')
+  if ((!server || server.mode === 'safe') && currentPort !== 22) return setError('В этом режиме новый VPS должен принимать SSH на порту 22.')
   if (currentPort === 2222 || currentPort === 443) return setError('Порты 443 и 2222 зарезервированы для служб CONTROL.')
   if (!/^\d{1,5}$/.test(target) || newPort < 1024 || newPort > 65535 || newPort === 2222 || newPort === 443 || window.Device.isReservedSshPort?.(newPort) === true) {
    return setError('Укажите свободный SSH-порт от 1024 до 65535.')
@@ -293,7 +294,7 @@ function OwnerCheck({item, disabled}: {item: Vps, disabled: boolean}) {
   return () => clearInterval(timer)
  }, [])
  const deadline = (item.deadline || 0) * 1000
- const command = !disabled && now < deadline && item.confirmCommand
+ const command = !disabled && Number.isFinite(deadline) && now < deadline && item.confirmCommand === 'sudo /usr/bin/env SSH_CONNECTION="$SSH_CONNECTION" /usr/bin/python3 -I -S -B /usr/local/libexec/phantom-vps-enrollment/guest.pyz confirm' ? item.confirmCommand : ''
  return <section className="card stack serverForm">
   <h2>SSH на порту {item.newPort}</h2>
   {command ? <>
@@ -310,31 +311,11 @@ function OwnerCheck({item, disabled}: {item: Vps, disabled: boolean}) {
  </section>
 }
 
-function Diagnosis({item, disabled}: {item: Vps, disabled: boolean}) {
- const [copied, setCopied] = useState(false)
+function Diagnosis({item}: {item: Vps}) {
  const reason = item.reason || item.node?.reason || ''
- const hint = Object.hasOwn(reasons, reason) ? reasons[reason] : 'Проверьте журнал этапов и доступность VPS через консоль хостинга.'
- const known = ['access','preflight','packages','backup','network','new_ssh','cutover','verify']
- const step = item.steps?.find(s => stepFailed.has(s.state))?.id
- const phase = step && known.includes(step) ? step : 'unknown'
- const code = ['rollback_not_verified','rollback_verified','system_command_failed','ssh_proof_missing','ssh_access_not_granted','fingerprint_mismatch','unsupported_os','new_ssh_unreachable'].includes(reason) ? reason : 'unknown'
- const state = ['review','blocked','stopped','awaiting_access','awaiting_owner','active'].includes(item.state) ? item.state : 'unknown'
- const prompt = ['Как безопасно проверить ошибку подготовки VPS без потери SSH-доступа?',
-  'Статус ' + state, 'Этап ' + phase, 'Ошибка ' + code].join('\n')
- return <>
-  <p className="error" role="alert">{hint}</p>
-  <details className="serverShare">
-   <summary>Помощь с ошибкой</summary>
-   <small>Предпросмотр сообщения. Если ChatGPT не установлен, выберите приложение в Android.</small>
-   <pre className="serverCommand">{prompt}</pre>
-   {window.Device.shareDiagnosis && <button className="action" disabled={disabled}
-    onClick={() => window.Device.shareDiagnosis(prompt)}>Разобрать в ChatGPT</button>}
-   <button className="small" onClick={() => {
-    window.Device.copy(prompt)
-    setCopied(true)
-   }}>{copied ? 'Скопировано' : 'Скопировать для ИИ'}</button>
-  </details>
- </>
+ const hint = reason === 'safe_rolled_back' ? 'Переход отменён. CONTROL подтвердил откат на прежний SSH-порт.'
+  : Object.hasOwn(reasons, reason) ? reasons[reason] : 'Проверьте журнал этапов и доступность VPS через консоль хостинга.'
+ return <p className="error" role="alert">{hint}</p>
 }
 
 function ServerDetail({item, disabled, busy, reload, act}: {
@@ -345,14 +326,14 @@ function ServerDetail({item, disabled, busy, reload, act}: {
  useEffect(() => { if (!canEdit) setEditing(false) }, [canEdit])
  const reason = item.reason || item.node?.reason
  const repair = item.state === 'review' && item.canRepairApt === true
- const canInstall = !blocked(item) && item.state === 'ready' && item.canInstallNode === true && !!item.serverId
+ const canInstall = item.mode !== 'safe' && !blocked(item) && item.state === 'ready' && item.canInstallNode === true && !!item.serverId
  const retryLabel = item.state === 'prepared_restart_pending' ? 'Проверить перезагрузку'
   : item.stage === 'node' ? 'Повторить установку ноды' : 'Возобновить подготовку'
  return <div className="stack">
   <div className="card stack serverForm">
    <div className="row serverIdentity"><b>{item.name || item.ip}</b><small>{address(item)}</small></div>
    <small>Статус VPS обновлён в CONTROL — {age(item.updatedAt)}</small>
-   {reason && <Diagnosis key={item.id + reason + item.updatedAt} item={item} disabled={disabled}/>}
+   {reason && <Diagnosis item={item}/>}
    {!disabled && !reason && item.mode === 'safe' && item.state === 'ready' &&
     <p>UFW закрыл порт 22. Для входа с телефона используйте SSH на порту {item.newPort}. Способ авторизации сохранён.</p>}
    {item.rebootRequired && reason !== 'manual_restart_required' && <p>После обновления системы требуется ручная перезагрузка.</p>}
@@ -520,7 +501,7 @@ export function Servers({route}: {route?: string}) {
   {currentSnapshot?.enabled === false && !stale && <p>{reasons.feature_disabled}</p>}
   {error && <p className="error" role="alert">{error}</p>}
   {route === 'new' && currentSnapshot?.enabled && currentSnapshot.canEnroll === true &&
-   <VpsEditor enabled={canAdd} busy={busy} save={form => act('vpsStartWorkflow', form)}/>}
+   <VpsEditor enabled={canAdd} busy={busy} save={form => act('vpsStartWorkflow', {...form, mode:'safe'})}/>}
   {route === 'new' && ready && currentSnapshot.canEnroll !== true && <p>CONTROL пока не поддерживает добавление VPS из этой версии приложения.</p>}
   {item && <ServerDetail key={item.id} item={item} disabled={!ready || busy} busy={busy} act={act} reload={refresh}/>}
   {route && route !== 'new' && !item && ready && <p>Сервер пока отсутствует в списке CONTROL.</p>}

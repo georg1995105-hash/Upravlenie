@@ -91,6 +91,12 @@ def verify(width, height, output):
     shell("wm", "size", f"{width}x{height}")
     shell("wm", "density", 160)
     shell("am", "start", "-W", "-n", PACKAGE + "/pro.veor.upravlenie.MainActivity")
+    # Wait until WebView is attached after changing the emulated display size.
+    try:
+        named("+ Сервер")
+    except AssertionError:
+        shell("am","force-stop",PACKAGE)
+        shell("am","start","-W","-n",PACKAGE+"/pro.veor.upravlenie.MainActivity")
     tap(action("+ Сервер"))
     tap(action("Добавить VPS"))
     named("22")
@@ -100,7 +106,7 @@ def verify(width, height, output):
     field("IP-адрес", "192.0.2.4")
     field("Текущий SSH-порт", "443", previous="22")
     tap(action("Добавить VPS"))
-    named("Порты 443 и 2222 зарезервированы для служб CONTROL.")
+    named("В этом режиме новый VPS должен принимать SSH на порту 22.")
     field("Текущий SSH-порт", "22", previous="443")
     tap(action("Добавить VPS"))
     named("Подтвердите SSH-отпечаток")
@@ -116,20 +122,38 @@ def verify(width, height, output):
     named("Предоставьте доступ")
     tap(action("Копировать"))
     named("Скопировано")
-    tap(action("Проверить доступ"))
-    named("Требуется перезагрузка")
-    named("1 из 1 этапов завершено")
-    named("Новый порт проверен")
-    named("Перезагрузите VPS из консоли хостинга.")
-    assert not any(label(node) == "Установить ноду" for node in ui())
-    tap(action("Проверить перезагрузку"))
-    named("Готов к установке ноды")
-    tap(action("Установить ноду"))
-    named("Нода установлена")
-    screenshot(output / f"installed-{width}.png")
-    shell("input", "keyevent", "KEYCODE_BACK")
-    named("VPS-FIXTURE")
-    print(f"Android API 37 {width}dp: VPS screens, SSH fingerprint, clipboard, progress, node action")
+    tap(action("Подготовить сервер"))
+    named("Подтвердите новый вход")
+    def find_text(check, desc):
+        for delta in (0,1,1,-1,-1):
+            if delta:
+                y=(3*height//4,height//3) if delta>0 else (height//3,3*height//4)
+                shell("input","swipe",width//2,y[0],width//2,y[1],160)
+            if any(check(label(n)) for n in ui()):return
+        raise AssertionError(desc)
+    find_text(lambda value: "guest.pyz confirm" in value,"authorized owner confirmation")
+    assert not any(label(n) == "Установить ноду" for n in ui())
+    screenshot(output / f"awaiting-owner-{width}.png")
+    # Change only the offline fake's server response, independently of copying or pressing refresh.
+    def stage(value):
+        shell("am","start","-W","--activity-single-top","-n",PACKAGE+"/pro.veor.upravlenie.MainActivity","--es","offline_fixture_stage",value)
+        shell("input","swipe",width//2,height//4,width//2,3*height//4,140)
+        tap(action("Обновить"))
+    if width == 412:
+        stage("rolled_back")
+        find_text(lambda value: "CONTROL подтвердил откат" in value,"confirmed rollback")
+        assert not any("guest.pyz confirm" in label(n) or label(n) == "Установить ноду" for n in ui())
+        screenshot(output / f"rollback-{width}.png")
+    else:
+        stage("restart_pending")
+        named("Требуется перезагрузка")
+        assert not any(label(n) == "Установить ноду" for n in ui())
+        stage("ready")
+        named("Готов к установке ноды")
+        find_text(lambda value: "UFW закрыл порт 22." in value,"confirmed port")
+        assert not any(label(n) == "Установить ноду" for n in ui())
+        screenshot(output / f"ready-{width}.png")
+    print(f"Android API 37 {width}dp: safe new enrollment, reject non22, owner proof and outcome")
 
 
 if __name__ == "__main__":

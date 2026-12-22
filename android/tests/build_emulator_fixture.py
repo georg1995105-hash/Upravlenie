@@ -10,6 +10,12 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 STUB = r"""
     private JSONObject fixtureVps;
+    private volatile String fixtureOutcome = "";
+    private boolean consumeFixtureOutcome(Intent testIntent) {
+        String stage = testIntent.getStringExtra("offline_fixture_stage");
+        if (!"rolled_back".equals(stage) && !"restart_pending".equals(stage) && !"ready".equals(stage)) return false;
+        fixtureOutcome=stage; return true;
+    }
     private static final String FIXTURE_FP = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
     private Object vpsFixture(JSONObject request) throws JSONException {
@@ -21,6 +27,19 @@ STUB = r"""
             case "vpsWorkflowStatus": {
                 JSONArray items = new JSONArray();
                 if (fixtureVps != null) {
+                    if ("safe".equals(fixtureVps.optString("mode")) && !fixtureOutcome.isEmpty()) {
+                        fixtureVps.remove("confirmCommand"); fixtureVps.remove("deadline"); fixtureVps.remove("reason");
+                        fixtureVps.put("retryAvailable",false).put("rebootRequired",false).put("canInstallNode",false);
+                        if ("rolled_back".equals(fixtureOutcome)) {
+                            fixtureVps.put("state","review").put("reason","safe_rolled_back").put("port",22)
+                                .put("events",new JSONArray().put(new JSONObject().put("at",1700000000).put("label","Откат подтверждён")));
+                        } else if ("restart_pending".equals(fixtureOutcome)) {
+                            fixtureVps.put("state","prepared_restart_pending").put("rebootRequired",true);
+                        } else if ("ready".equals(fixtureOutcome)) {
+                            fixtureVps.put("state","ready").put("port",6187).put("serverId","node-fixture");
+                        }
+                        fixtureOutcome="";
+                    }
                     JSONObject row = new JSONObject(fixtureVps.toString());
                     if (body == null) row.remove("bootstrapCommand");
                     items.put(row);
@@ -31,10 +50,10 @@ STUB = r"""
                 if (!"192.0.2.4".equals(body.optString("ip"))
                         || body.optInt("currentPort") != 22 || body.optInt("newPort") != 6187)
                     throw new JSONException("unexpected enrollment data");
-                if (fixtureVps == null && !body.has("workflowId") && "VPS-DRAFT".equals(body.optString("name"))) {
+                if (fixtureVps == null && "safe".equals(body.optString("mode")) && !body.has("workflowId") && "VPS-DRAFT".equals(body.optString("name"))) {
                     fixtureVps = new JSONObject(body.toString()).put("id","server-fixture")
                         .put("state","awaiting_fingerprint").put("canEdit",true);
-                } else if (fixtureVps != null && fixtureVps.optBoolean("canEdit")
+                } else if (fixtureVps != null && !body.has("mode") && fixtureVps.optBoolean("canEdit")
                         && "server-fixture".equals(body.optString("workflowId"))
                         && "VPS-FIXTURE".equals(body.optString("name"))) {
                     fixtureVps.put("name",body.getString("name"));
@@ -52,6 +71,13 @@ STUB = r"""
                     throw new JSONException("unexpected server");
                 if ("awaiting_fingerprint".equals(fixtureVps.optString("state")))
                     return fixtureVps.put("candidateFingerprint",FIXTURE_FP);
+                if ("safe".equals(fixtureVps.optString("mode"))) {
+                    fixtureVps.remove("bootstrapCommand");
+                    return fixtureVps.put("state","awaiting_owner").put("stage","prepare").put("currentPort",22)
+                        .put("deadline",System.currentTimeMillis()/1000+900)
+                        .put("confirmCommand","sudo /usr/bin/env SSH_CONNECTION=\"$SSH_CONNECTION\" /usr/bin/python3 -I -S -B /usr/local/libexec/phantom-vps-enrollment/guest.pyz confirm")
+                        .put("canInstallNode",false);
+                }
                 return fixtureVps.put("state","prepared_restart_pending").put("stage","reboot")
                     .put("reason","manual_restart_required").put("retryAvailable",true).put("rebootRequired",true)
                     .put("steps",new JSONArray().put(new JSONObject().put("id","ssh")
@@ -84,6 +110,7 @@ if __name__ == "__main__":
         marker = "    private Object execute(String request) throws Exception{\n"
         guard = '        if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);'
         source = java.read_text()
+        source = source.replace('onNewIntent(Intent i){', 'onNewIntent(Intent i){ if(consumeFixtureOutcome(i)) {super.onNewIntent(i);return;} ', 1)
         if source.count(marker + guard) != 1:
             raise SystemExit("Native offline guard moved. Update the isolated fixture.")
         source = source.replace(marker + guard, STUB + marker +

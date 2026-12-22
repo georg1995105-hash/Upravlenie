@@ -284,23 +284,6 @@ public final class MainActivity extends Activity {
                 runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript("window.answer("+id+","+safe+")",null);});
             });
         }
-        @JavascriptInterface public void shareDiagnosis(String value){
-            if(value==null || value.length()>200 || !value.matches(
-                "Как безопасно проверить ошибку подготовки VPS без потери SSH-доступа[?]\n"+
-                "Статус (review|blocked|stopped|awaiting_access|awaiting_owner|active|unknown)\n"+
-                "Этап (access|preflight|packages|backup|network|new_ssh|cutover|verify|unknown)\n"+
-                "Ошибка (rollback_not_verified|rollback_verified|system_command_failed|ssh_proof_missing|ssh_access_not_granted|fingerprint_mismatch|unsupported_os|new_ssh_unreachable|unknown)"))return;
-            runOnUiThread(()->{
-                if(!unlocked || isDestroyed() || isFinishing())return;
-                Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,value);
-                try{startActivity(new Intent(send).setPackage("com.openai.chatgpt"));}
-                catch(android.content.ActivityNotFoundException | SecurityException unavailable){
-                    try{startActivity(Intent.createChooser(send,"Поделиться разбором VPS"));}
-                    catch(android.content.ActivityNotFoundException | SecurityException ignored){copy(value);}
-                }
-            });
-        }
-
         @JavascriptInterface public void copy(String value){
             if(unlocked)runOnUiThread(()->{
                 ClipData clip=ClipData.newPlainText("VPN",value);
