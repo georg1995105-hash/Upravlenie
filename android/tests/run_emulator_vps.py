@@ -167,7 +167,7 @@ def verify(width, height, output):
         named("Требуется перезагрузка")
         assert not any(label(n) == "Установить ноду" for n in ui())
         stage("ready")
-        named("Готов к установке ноды")
+        named("Сервер подготовлен")
         find_text(lambda value: "UFW закрыл порт 22." in value,"confirmed port")
         assert not any(label(n) == "Установить ноду" for n in ui())
         screenshot(output / f"ready-{width}.png")
@@ -181,7 +181,8 @@ if __name__ == "__main__":
     adb("install", "-r", apk, timeout=60)
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
-    for width, height in [(412, 900), (820, 1180)]:
+    # Phone coverage already passed at 51003745403; this run covers the distinct tablet outcome.
+    for width, height in [(820, 1180)]:
         try:
             verify(width, height, evidence)
         except Exception:

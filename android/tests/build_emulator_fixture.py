@@ -34,9 +34,9 @@ STUB = r"""
                             fixtureVps.put("state","review").put("reason","safe_rolled_back").put("port",22)
                                 .put("events",new JSONArray().put(new JSONObject().put("at",1700000000).put("label","Откат подтверждён")));
                         } else if ("restart_pending".equals(fixtureOutcome)) {
-                            fixtureVps.put("state","prepared_restart_pending").put("rebootRequired",true);
+                            fixtureVps.put("state","prepared_restart_pending").put("stage","prepare").put("rebootRequired",true);
                         } else if ("ready".equals(fixtureOutcome)) {
-                            fixtureVps.put("state","ready").put("port",6187).put("serverId","node-fixture");
+                            fixtureVps.put("state","ready").put("stage","done").put("port",6187).put("serverId","node-fixture");
                         }
                         fixtureOutcome="";
                     }
