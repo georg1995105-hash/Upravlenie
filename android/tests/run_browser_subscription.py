@@ -29,7 +29,7 @@ proc=subprocess.Popen([driver,'--port='+str(port),'--allowed-ips=127.0.0.1'],std
 opener=build_opener(ProxyHandler({}));endpoint='http://127.0.0.1:'+str(port)
 def command(method,path,data=None):
  req=Request(endpoint+path,data=None if data is None else json.dumps(data).encode(),headers={'Content-Type':'application/json'},method=method)
- with opener.open(req,timeout=12) as res:return json.load(res).get('value')
+ with opener.open(req,timeout=75 if path=='/session' and method=='POST' else 20) as res:return json.load(res).get('value')
 session=None
 def cmd(m,p,data=None):return command(m,'/session/'+session+p,data)
 def js(script,*args):return cmd('POST','/execute/sync',{'script':script,'args':list(args)})
