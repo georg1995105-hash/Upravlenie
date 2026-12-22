@@ -56,10 +56,28 @@ def action(text):
 
 
 def tap(node):
-    x, y, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
-    if x >= x2 or y >= y2:
-        raise AssertionError(f"Outside viewport: {label(node)}")
-    shell("input", "tap", (x + x2) // 2, (y + y2) // 2)
+    # The WebView exposes a bounding box even for an HTML control under the fixed tab bar.
+    # Refuse to tap on the covering nav; scroll exactly as a user would and re-read bounds.
+    key = (node.get("class"), label(node), node.get("hint", ""))
+    tabs = {"Главная", "Подписки", "Магазин", "Расходы"}
+    def rect(n):
+        return tuple(map(int, re.findall(r"-?\d+", n.get("bounds",""))))
+    for tries in range(4):
+        x, y, x2, y2 = rect(node)
+        entries=list(ui())
+        nav=[rect(n) for n in entries if n.get("class")=="android.view.View" and label(n) in tabs and n.get("clickable")=="true"]
+        view=next((rect(n) for n in entries if n.get("class")=="android.webkit.WebView"),None)
+        low=min((b[1] for b in nav), default=view[3] if view else y2) - 6
+        if key[1] in tabs or not view: low=y2
+        if x<x2 and y<y2 and y+3<low:
+            # Touch the centre of the unobscured part, not the centre of a clipped rectangle.
+            shell("input","tap",(x+x2)//2,(y+min(y2,low))//2)
+            return
+        if not view: break
+        left,top,right,bottom=view
+        shell("input","swipe",(left+right)//2,max(top+70,low-15),(left+right)//2,top+(bottom-top)//3,240)
+        node=wait(lambda n:(n.get("class"),label(n),n.get("hint",""))==key and n.get("enabled")=="true",key[1] or key[2])
+    raise AssertionError(f"Control remains occluded after scrolling: {key}")
 
 
 def field(caption, text, previous=""):
