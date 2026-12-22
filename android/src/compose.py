@@ -1,4 +1,5 @@
 from pathlib import Path
+Path("out/ui/subscriptionCopy.mjs").write_bytes(Path(__file__).with_name("subscriptionCopy.mjs").read_bytes())
 p=Path('out/ui/mobile.tsx')
 s=p.read_text()
 # Adapt the shared mobile screen to native expenses and local reminders.

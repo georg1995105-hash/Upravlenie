@@ -1,7 +1,8 @@
+import {nextCopy,copyChosen} from './subscriptionCopy.mjs'
 import React,{useEffect,useState} from 'react'
 import {api,dateText} from './request'
 import {Art,styles} from './Art'
-import {House,Users,Store,Wallet,Settings2,ChevronLeft,Clock3,Smartphone,ChevronRight,Plus,PenLine,Check,ArrowDownToLine,Search,Activity,History,Monitor,RefreshCw} from 'lucide-react'
+import {Copy,House,Users,Store,Wallet,Settings2,ChevronLeft,Clock3,Smartphone,ChevronRight,Plus,PenLine,Check,ArrowDownToLine,Search,Activity,History,Monitor,RefreshCw} from 'lucide-react'
 const day=86400000
 const tabs=[['home','Главная',House],['search','Подписки',Users],['shop','Магазин',Store],['expenses','Расходы',Wallet]]
 const states={ACTIVE:'Активна',EXPIRED:'Истекла',DISABLED:'Отключена',LIMITED:'Лимит исчерпан'}
@@ -65,6 +66,24 @@ function vpnTime(value,never=false){
  return 'Последний трафик · '+day+', '+date.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})
 }
 const preferences={peopleOrder:'last',clientOrder:'last',period:'month'}
+function SubscriptionCopy({id}){
+ const [state,setState]=useState('idle')
+ const alive=React.useRef(false),busy=React.useRef(false)
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
+ async function copy(){
+  if(busy.current)return
+  busy.current=true; const ticket=nextCopy()
+  setState('pending')
+  try{
+   const copied=await copyChosen(id,ticket,()=>alive.current&&document.visibilityState==='visible',api,v=>window.Device.copy(v))
+   if(alive.current)setState(copied?'copied':'idle')
+  }catch{if(alive.current)setState('failed')}
+  finally{busy.current=false}
+ }
+ return <div><button type="button" className="small" disabled={state==='pending'} onClick={copy} aria-label={'Скопировать ссылку на подписку №'+id}>
+  <Copy size={15} aria-hidden="true"/>{state==='pending'?'Копирую…':state==='copied'?'Скопировано':'Копировать ссылку'}
+ </button>{state==='failed'&&<small role="status">Не удалось скопировать ссылку</small>}</div>
+}
 export function People({q,change,filter,select}){
  const [rows,error,run]=useLoad('subscriptions',30000),[limit,more]=useState(40)
  const [sort,order]=useState(preferences.peopleOrder||'last')
@@ -85,7 +104,7 @@ export function People({q,change,filter,select}){
  <Ordering value={sort} set={v=>{preferences.peopleOrder=v;order(v)}}/>
  <small>{selected.length} из {rows.length} · {['7','14','30'].includes(filter)?'Действующие без активности за этот срок':'в списке'}</small>
  {error&&<p className="error">{error}</p>}
- {selected.slice(0,limit).map(p=><a key={p.id} className="card person" href={'#edit/'+p.id}><span className="avatar">{p.username.slice(0,2).toUpperCase()}</span><div><b>{p.username}</b><small>{sort==='new'?'Создана '+dateText(p.created,false):states[p.status]+' · до '+dateText(p.expireAt,false)}</small><small className="lastVPN">{vpnTime(p.online,!p.ever&&!p.first)}</small></div><ChevronRight size={17}/></a>)}
+ {selected.slice(0,limit).map(p=><div key={p.id} className="card stack"><a className="person" href={'#edit/'+p.id}><span className="avatar">{p.username.slice(0,2).toUpperCase()}</span><div><b>{p.username}</b><small>{sort==='new'?'Создана '+dateText(p.created,false):states[p.status]+' · до '+dateText(p.expireAt,false)}</small><small className="lastVPN">{vpnTime(p.online,!p.ever&&!p.first)}</small></div><ChevronRight size={17}/></a><SubscriptionCopy id={p.id}/></div>)}
  {!selected.length&&<p>Нет подписок по этому фильтру</p>}
  {limit<selected.length&&<button className="action" onClick={()=>more(limit+40)}>Показать ещё</button>}</div>
 }
@@ -194,7 +213,7 @@ export function Shop(){
  {tab==='issues'&&<small>Оплаты без подтверждения выдачи более 10 минут. Подарки и старые перенесённые платежи исключены.</small>}</>:<>
  <button className="small" onClick={()=>view(null)}>К списку</button>
  <div className="card stack"><b>{label(focus)}</b><small>Telegram ID · {focus.tg||'Не указан'}</small>
- {(focus.ids||[]).map(id=><a className="small" href={'#edit/'+id} key={id}>Подписка №{id} · устройства и срок <ChevronRight size={16}/></a>)}
+ {(focus.ids||[]).map(id=><div className="row" key={id}><a className="small" href={'#edit/'+id}>Подписка №{id} · устройства и срок <ChevronRight size={16}/></a><SubscriptionCopy id={id}/></div>)}
  {!focus.ids?.length&&<small>Связанных подписок нет</small>}</div><h2>Платежи клиента</h2></>}
  {!list.length&&<p className="card">{tab==='issues'&&!q?'Зависших оплат не найдено':'Нет записей'}</p>}
  {list.slice(0,max).map((x,i)=>{
