@@ -1,0 +1,85 @@
+name: Android 17 real-network WebView QA
+on:
+  push:
+    branches:
+      - qa-reconnect-android17-probe
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    if: github.repository == 'georg1995105-hash/Upravlenie' && github.ref == 'refs/heads/qa-reconnect-android17-probe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Android 17 emulator inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
+          npm --prefix management ci --ignore-scripts --no-audit --no-fund
+      - name: Build and verify offline fixture identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -IB android/tests/test_build_profiles.py
+          python3 -IB android/tests/build_emulator_fixture.py "$RUNNER_TEMP/upravlenie-fixture"
+          apk="$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/upravlenie-badging"
+          grep -q "^package: name='pro.veor.upravlenie.fixture'" "$RUNNER_TEMP/upravlenie-badging"
+          "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/upravlenie-permissions"
+          if grep -q '^uses-permission' "$RUNNER_TEMP/upravlenie-permissions"; then exit 1; fi
+          "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/upravlenie-signer"
+          grep -qx 'Signer #1 certificate DN: CN=Upravlenie offline fixture' "$RUNNER_TEMP/upravlenie-signer"
+      - name: Run Android 17 phone and tablet scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/upravlenie-proof"
+          mkdir -p "$proof"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/upravlenie-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;default;x86_64' --device pixel_6
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          mkdir -p "$HOME/.android"
+          chmod 700 "$HOME/.android"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" keygen "$HOME/.android/adbkey"
+          "$adb" start-server
+          export ANDROID_SERIAL=emulator-5554
+          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -memory 3072 -no-snapshot -no-boot-anim \
+            -no-window -no-audio -no-metrics -gpu software > "$proof/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          if ! timeout 180 "$adb" wait-for-device; then
+            "$adb" devices -l >&2
+            exit 1
+          fi
+          export QA_ADB="$adb"
+          timeout 240 bash -c 'until "$QA_ADB" shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 3; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          python3 -IB android/tests/run_real_network.py "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" "$proof"
+      - name: Preserve emulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upravlenie-android17-qa
+          path: ${{ runner.temp }}/upravlenie-proof
+          if-no-files-found: ignore
