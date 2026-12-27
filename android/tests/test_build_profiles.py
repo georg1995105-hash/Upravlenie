@@ -31,6 +31,9 @@ class BuildProfiles(unittest.TestCase):
         self.assertEqual(m.get("package"),build.RELEASE_ID)
         self.assertEqual(m.get(A+"versionName"),"1.1.17")
         self.assertEqual(m.get(A+"versionCode"),"21")
+        names={el.get(A+"name") for el in m.findall("uses-permission")}
+        self.assertIn("android.permission.ACCESS_NETWORK_STATE",names)
+        self.assertNotIn("android.permission.CHANGE_NETWORK_STATE",names)
         self.assertEqual(m.find("application/provider").get(A+"authorities"),build.RELEASE_ID+".update")
         self.assertEqual(m.find("application/activity/intent-filter/data").get(A+"scheme"),build.RELEASE_SCHEME)
         values=self.read("src/BuildValues.java")
