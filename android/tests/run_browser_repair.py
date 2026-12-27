@@ -75,14 +75,14 @@ with sync_playwright() as pw:
         verify_command = 'ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub'
         page.get_by_role('button',name='Копировать команду проверки').click()
         assert page.evaluate('window.copied') == verify_command and renew.is_disabled()
-        for bad in [console_line+'\\n'+console_line,console_line+' extra',console_line.replace('ED25519','RSA'), console_line.replace('root@fixture.example',console_key)]:
+        for bad in [console_line+'\n'+console_line,console_line+' extra',console_line.replace('ED25519','RSA'), console_line.replace('root@fixture.example',console_key)]:
             paste(bad)
             assert renew.is_disabled() and fp.input_value() == ''
         paste('256 SHA256:'+'B'*43+' fixture (ED25519)')
         page.get_by_text('Отпечаток не совпадает. Проверьте его в консоли хостинга.').wait_for()
         assert renew.is_disabled()
         def issue():
-            paste(console_line + '\\r\\n')
+            paste(console_line + '\r\n')
             expect(fp).to_have_value(console_key)
             expect(renew).to_be_enabled()
             renew.click()
