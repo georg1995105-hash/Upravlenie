@@ -1,16 +1,24 @@
 """Run against the --bundle-only assets with Playwright and an offline Device."""
 import sys
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 assets = Path(sys.argv[1])
 fixture = """
 const fingerprint = 'SHA256:' + 'A'.repeat(43)
 let item = window.fixtureItem = {id:'lab', ip:'192.0.2.1', currentPort:22, newPort:6187,
             state:'review', stage:'node', retryAvailable:true, fingerprint}
-window.update = fields => {
+window.update = async fields => {
   Object.assign(item, fields)
-  window.dispatchEvent(new Event('online'))
+  await new Promise((resolve,reject) => {
+    const end=Date.now()+4000
+    const click=()=>{
+      const button=document.querySelector('.serverIdentity button')
+      if (button && !button.disabled) {button.click();resolve();return}
+      if (Date.now()>=end) {reject(new Error('refresh button not available'));return}
+      setTimeout(click,20)
+    };click()
+  })
 }
 window.Device = {
  shareDiagnosis: text => window.shared = text,
@@ -67,15 +75,16 @@ with sync_playwright() as pw:
         verify_command = 'ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub'
         page.get_by_role('button',name='Копировать команду проверки').click()
         assert page.evaluate('window.copied') == verify_command and renew.is_disabled()
-        for bad in [console_line+'\\n'+console_line,console_line+' extra',console_line.replace('ED25519','RSA'), console_line.replace('root@fixture.example',console_key)]:
+        for bad in [console_line+'\n'+console_line,console_line+' extra',console_line.replace('ED25519','RSA'), console_line.replace('root@fixture.example',console_key)]:
             paste(bad)
             assert renew.is_disabled() and fp.input_value() == ''
         paste('256 SHA256:'+'B'*43+' fixture (ED25519)')
         page.get_by_text('Отпечаток не совпадает. Проверьте его в консоли хостинга.').wait_for()
         assert renew.is_disabled()
         def issue():
-            paste(console_line + '\\r\\n')
-            assert fp.input_value() == console_key and not renew.is_disabled()
+            paste(console_line + '\r\n')
+            expect(fp).to_have_value(console_key)
+            expect(renew).to_be_enabled()
             renew.click()
             page.get_by_text('fixture-repair').wait_for()
         issue()
