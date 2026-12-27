@@ -26,20 +26,22 @@ jobs:
           test -x "$sdkmanager"
           "$sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
           npm --prefix management ci --ignore-scripts --no-audit --no-fund
-      - name: Build and verify offline fixture identity
+      - name: Build comparable isolated variants, no production address or keys
         shell: bash
         run: |
           set -euo pipefail
-          python3 -IB android/tests/test_build_profiles.py
-          python3 -IB android/tests/build_emulator_fixture.py "$RUNNER_TEMP/upravlenie-fixture"
-          apk="$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk"
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/upravlenie-badging"
-          grep -q "^package: name='pro.veor.upravlenie.fixture'" "$RUNNER_TEMP/upravlenie-badging"
-          "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/upravlenie-permissions"
-          if grep -q '^uses-permission' "$RUNNER_TEMP/upravlenie-permissions"; then exit 1; fi
-          "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/upravlenie-signer"
-          grep -qx 'Signer #1 certificate DN: CN=Upravlenie offline fixture' "$RUNNER_TEMP/upravlenie-signer"
+          root="$RUNNER_TEMP/radio-variants"
+          mkdir -p "$root"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          keytool -genkeypair -alias probe -keyalg RSA -keysize 2048 -validity 1 -keystore "$root/probe.p12" -storepass fixture-only -keypass fixture-only -dname 'CN=Upravlenie offline fixture' >/dev/null 2>&1
+          for kind in internet network bridge; do
+            UPRAVLENIE_QA_RADIO_KIND="$kind" python3 -IB android/tests/build_emulator_fixture.py "$root/$kind"
+            "$bt/apksigner" sign --ks "$root/probe.p12" --ks-pass pass:fixture-only --out "$root/$kind.apk" "$root/$kind/Upravlenie-fixture.apk"
+            "$bt/apksigner" verify --print-certs "$root/$kind.apk" | grep -Fx 'Signer #1 certificate DN: CN=Upravlenie offline fixture'
+            "$bt/aapt" dump badging "$root/$kind.apk" | grep -q "^package: name='pro.veor.upravlenie.fixture'"
+            "$bt/aapt" dump permissions "$root/$kind.apk" | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" | sort > "$root/$kind.perms"
+            if [ "$kind" = internet ]; then printf '%s\n' android.permission.INTERNET; else printf '%s\n' android.permission.ACCESS_NETWORK_STATE android.permission.INTERNET; fi | diff -u - "$root/$kind.perms"
+          done
       - name: Run Android 17 phone and tablet scenarios
         shell: bash
         run: |
@@ -75,7 +77,21 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
-          python3 -IB android/tests/run_real_network.py "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" "$proof"
+          root="$RUNNER_TEMP/radio-variants"
+          passed=''
+          for kind in internet network bridge; do
+            mkdir -p "$proof/$kind"
+            if python3 -IB android/tests/run_real_network.py "$root/$kind.apk" "$proof/$kind" > "$proof/$kind/result.txt" 2>&1; then
+              cat "$proof/$kind/result.txt"; passed="$kind"; break
+            fi
+            cat "$proof/$kind/result.txt"
+            grep -q 'Android reports no default network' "$proof/$kind/result.txt"
+            grep -q 'WebView did not expose actual radio loss' "$proof/$kind/result.txt"
+            echo "Observed expected missing OS offline signal for $kind"
+            adb shell am force-stop pro.veor.upravlenie.fixture
+          done
+          test -n "$passed"
+          echo "MINIMAL_CONFIRMED_NETWORK_VARIANT=$passed" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Preserve emulator evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

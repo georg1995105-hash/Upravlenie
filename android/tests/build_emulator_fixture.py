@@ -106,7 +106,29 @@ if __name__ == "__main__":
         staged = Path(work)
         shutil.copytree(ROOT / "android", staged / "android", ignore=shutil.ignore_patterns("tests"))
         shutil.copytree(ROOT / "management" / "app", staged / "management" / "app")
+        kind=os.environ.get("UPRAVLENIE_QA_RADIO_KIND", "")
+        if kind not in ("internet", "network", "bridge"):
+            raise SystemExit("isolated network probe needs a named fixture variant")
+        gen=staged / "android" / "src" / "build_profile.py"
+        gx=gen.read_text()
+        anchor='        manifest=ET.tostring(tree,encoding="utf-8")'
+        assert gx.count(anchor)==1
+        names=["android.permission.INTERNET"] + ([] if kind=="internet" else ["android.permission.ACCESS_NETWORK_STATE"])
+        # Temporary fixture generator only: production endpoint stays absent; all calls remain in-process.
+        lines='\n'.join('        tree.insert(0, ET.Element("uses-permission",{"{http://schemas.android.com/apk/res/android}name":'+repr(v)+'}))' for v in names)
+        gen.write_text(gx.replace(anchor,lines+'\n'+anchor))
         java = staged / "android" / "src" / "MainActivity.java"
+        if kind=="bridge":
+            jx=java.read_text()
+            assert jx.count("    @Override protected void onResume(){")==1
+            jx=jx.replace("    @Override protected void onResume(){","    // Report the presence of the OS default network, not reachability of CONTROL.\n    // No pings, transport filtering, background polling, or active network request.\n    private android.net.ConnectivityManager netManager;\n    private android.net.ConnectivityManager.NetworkCallback netCallback;\n    private Boolean lastNetworkOnline;\n    private void publishNetwork() {\n        if (netManager == null || web == null || isDestroyed()) return;\n        final boolean online = netManager.getActiveNetwork() != null;\n        if (lastNetworkOnline == null || lastNetworkOnline != online) {\n            lastNetworkOnline = online;\n            web.setNetworkAvailable(online);\n        }\n    }\n    private void watchNetwork() {\n        if (checkSelfPermission(android.Manifest.permission.ACCESS_NETWORK_STATE)\n                != android.content.pm.PackageManager.PERMISSION_GRANTED) return;\n        netManager = getSystemService(android.net.ConnectivityManager.class);\n        if (netManager == null || netCallback != null) return;\n        netCallback = new android.net.ConnectivityManager.NetworkCallback() {\n            @Override public void onAvailable(android.net.Network network) { publishNetwork(); }\n            @Override public void onLost(android.net.Network network) { publishNetwork(); }\n        };\n        netManager.registerDefaultNetworkCallback(netCallback, new Handler(Looper.getMainLooper()));\n        publishNetwork();\n    }\n    private void unwatchNetwork() {\n        if (netManager != null && netCallback != null) netManager.unregisterNetworkCallback(netCallback);\n        netCallback = null;\n        netManager = null;\n        lastNetworkOnline = null;\n    }\n"+"    @Override protected void onResume(){\n        watchNetwork();")
+            anchor="super.onStop();"
+            if anchor in jx:
+                assert jx.count(anchor)==1
+                jx=jx.replace(anchor,"unwatchNetwork();super.onStop();")
+            else:
+                jx=jx.replace("    @Override protected void onDestroy(){","    @Override protected void onStop(){unwatchNetwork();super.onStop();}\n    @Override protected void onDestroy(){")
+            java.write_text(jx)
         marker = "    private Object execute(String request) throws Exception{\n"
         guard = '        if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);'
         source = java.read_text()
