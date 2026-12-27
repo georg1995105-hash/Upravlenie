@@ -399,17 +399,31 @@ export function Servers({route}: {route?: string}) {
  const [filter, setFilter] = useState('all')
  const sequence = useRef(0)
  const polling = useRef(false)
+ const inFlightScope = useRef<string | null>(null)
+ const interruptedMutation = useRef(false)
  const mutation = useRef(false)
  const mounted = useRef(false)
  const latestRoute = useRef(route)
  latestRoute.current = route
  const scope = route && route !== 'new' ? route : null
  const currentSnapshot = loadedScope === scope ? snapshot : null
- const ready = !!currentSnapshot?.enabled && !stale
+ const offline = navigator.onLine === false
+ const ready = !!currentSnapshot?.enabled && !stale && !offline
+ function invalidate() {
+  ++sequence.current
+  polling.current = false
+  setLoading(false)
+  setStale(true)
+ }
 
  async function refresh() {
+  if (!mounted.current || navigator.onLine === false || document.hidden) return
+  // A read can reconcile an interrupted write; it never replays the write.
+  if (mutation.current && !interruptedMutation.current) return
   const hashRoute = location.hash.split('/')[1]
   const requestedScope = hashRoute && hashRoute !== 'new' ? hashRoute : null
+  if (polling.current && requestedScope === inFlightScope.current) return
+  inFlightScope.current = requestedScope
   const request = ++sequence.current
   polling.current = true
   setLoading(true)
@@ -443,24 +457,35 @@ export function Servers({route}: {route?: string}) {
  }
  useEffect(() => {
   mounted.current = true
-  const visible = () => {
-   ++sequence.current
-   polling.current = false
-   setStale(true)
-   if (!document.hidden && !mutation.current) void refresh()
+  let timer: ReturnType<typeof setInterval> | undefined
+  let mode: 'offline' | 'hidden' | 'visible' | undefined
+  const lifecycle = () => {
+   const next = navigator.onLine === false ? 'offline' : document.hidden ? 'hidden' : 'visible'
+   if (mode === next) return
+   mode = next
+   if (timer !== undefined) { clearInterval(timer); timer = undefined }
+   invalidate()
+   if (next === 'offline') {
+    if (mutation.current) interruptedMutation.current = true
+    setUnavailable('Нет связи с CONTROL.')
+   }
+   if (next === 'visible') {
+    void refresh()
+    timer = setInterval(() => { void refresh() }, 10000)
+   }
   }
-  const tick = () => { if (!document.hidden && !mutation.current && !polling.current) void refresh() }
-  const timer = setInterval(tick, 10000)
-  document.addEventListener('visibilitychange', visible)
-  window.addEventListener('online', visible)
-  window.addEventListener('offline', visible)
+  document.addEventListener('visibilitychange', lifecycle)
+  window.addEventListener('online', lifecycle)
+  window.addEventListener('offline', lifecycle)
+  lifecycle()
   return () => {
    mounted.current = false
    ++sequence.current
-   clearInterval(timer)
-   document.removeEventListener('visibilitychange', visible)
-   window.removeEventListener('online', visible)
-   window.removeEventListener('offline', visible)
+   polling.current = false
+   if (timer !== undefined) clearInterval(timer)
+   document.removeEventListener('visibilitychange', lifecycle)
+   window.removeEventListener('online', lifecycle)
+   window.removeEventListener('offline', lifecycle)
   }
  }, [])
  useEffect(() => {
@@ -473,9 +498,10 @@ export function Servers({route}: {route?: string}) {
  const item = route && route !== 'new' ? rows?.find(row => row.id === route) : null
 
  async function act(op: string, body: object) {
-  if (mutation.current || !ready) return false
+  if (mutation.current || !ready || navigator.onLine === false) return false
   mutation.current = true
-  ++sequence.current
+  interruptedMutation.current = false
+  invalidate()
   setBusy(true)
   setStale(true)
   setError('')
@@ -497,6 +523,7 @@ export function Servers({route}: {route?: string}) {
    return false
   } finally {
    mutation.current = false
+   interruptedMutation.current = false
    if (mounted.current && !document.hidden) await refresh()
    if (mounted.current) setBusy(false)
   }
@@ -519,7 +546,7 @@ export function Servers({route}: {route?: string}) {
   </header>
   <div className="row serverIdentity">
    <small>{currentSnapshot ? 'Последний ответ CONTROL — ' + timestamp(received) : 'Ожидание ответа CONTROL'}</small>
-   <button className="small" disabled={busy || loading} onClick={refresh}>{loading ? 'Обновление…' : 'Обновить'}</button>
+   <button className="small" disabled={busy || loading || offline} onClick={refresh}>{loading ? 'Обновление…' : 'Обновить'}</button>
   </div>
   {unavailable && <p className="error" role="alert">{unavailable} {currentSnapshot && 'Показаны последние данные.'}</p>}
   {currentSnapshot?.enabled === false && !stale && <p>{reasons.feature_disabled}</p>}

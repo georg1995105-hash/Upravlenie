@@ -1,0 +1,31 @@
+name: Servers reconnect UI (manual candidate)
+on:
+  push:
+    branches:
+      - qa-reconnect-1.1.17
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-reconnect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build shipped UI with locked project dependencies
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          npm --prefix management ci --ignore-scripts --no-audit --no-fund
+          bash android/build.sh --bundle-only
+      - name: Exercise screen using a local native-bridge fixture (no production access)
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/qa-python"
+          "$RUNNER_TEMP/qa-python/bin/pip" -q install playwright==1.56.0
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          "$RUNNER_TEMP/qa-python/bin/python" android/tests/run_reconnect_ui.py dist/assets
+          "$RUNNER_TEMP/qa-python/bin/python" android/tests/run_browser_repair.py dist/assets "$CHROME_BIN"

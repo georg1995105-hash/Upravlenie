@@ -10,7 +10,7 @@ let item = window.fixtureItem = {id:'lab', ip:'192.0.2.1', currentPort:22, newPo
             state:'review', stage:'node', retryAvailable:true, fingerprint}
 window.update = fields => {
   Object.assign(item, fields)
-  window.dispatchEvent(new Event('online'))
+  Array.from(document.querySelectorAll('.serverIdentity button')).find(b => !b.disabled)?.click()
 }
 window.Device = {
  shareDiagnosis: text => window.shared = text,
