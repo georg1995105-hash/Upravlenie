@@ -1,16 +1,24 @@
 """Run against the --bundle-only assets with Playwright and an offline Device."""
 import sys
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 assets = Path(sys.argv[1])
 fixture = """
 const fingerprint = 'SHA256:' + 'A'.repeat(43)
 let item = window.fixtureItem = {id:'lab', ip:'192.0.2.1', currentPort:22, newPort:6187,
             state:'review', stage:'node', retryAvailable:true, fingerprint}
-window.update = fields => {
+window.update = async fields => {
   Object.assign(item, fields)
-  Array.from(document.querySelectorAll('.serverIdentity button')).find(b => !b.disabled)?.click()
+  await new Promise((resolve,reject) => {
+    const end=Date.now()+4000
+    const click=()=>{
+      const button=document.querySelector('.serverIdentity button')
+      if (button && !button.disabled) {button.click();resolve();return}
+      if (Date.now()>=end) {reject(new Error('refresh button not available'));return}
+      setTimeout(click,20)
+    };click()
+  })
 }
 window.Device = {
  shareDiagnosis: text => window.shared = text,
@@ -75,7 +83,8 @@ with sync_playwright() as pw:
         assert renew.is_disabled()
         def issue():
             paste(console_line + '\\r\\n')
-            assert fp.input_value() == console_key and not renew.is_disabled()
+            expect(fp).to_have_value(console_key)
+            expect(renew).to_be_enabled()
             renew.click()
             page.get_by_text('fixture-repair').wait_for()
         issue()
