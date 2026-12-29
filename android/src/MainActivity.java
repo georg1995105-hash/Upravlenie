@@ -112,8 +112,8 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed(){web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
     @Override protected void onDestroy(){queue.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
     private static String base(byte[] data){return Base64.encodeToString(data,Base64.NO_WRAP);}
-    private Object execute(String request) throws Exception{
-        if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);
+    private HttpsURLConnection signedRequest(String request) throws Exception{
+        if(!BuildValues.ONLINE) throw new IOException(OFFLINE);
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         if(!ks.containsAlias(ALIAS)){
             KeyPairGenerator gen=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
@@ -134,6 +134,17 @@ public final class MainActivity extends Activity {
         c.setFixedLengthStreamingMode(body.length);
         try{
             try(OutputStream out=c.getOutputStream()){out.write(body);}
+            return c;
+        }catch(Exception e){c.disconnect();throw e;}
+    }
+    private Object execute(String request) throws Exception{
+        if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);
+        JSONObject op=new JSONObject(request);
+        if("version".equals(op.optString("op"))&&"GET".equals(op.optString("method"))&&op.isNull("body")){
+            op.put("op","version-v2");request=op.toString();
+        }
+        HttpsURLConnection c=signedRequest(request);
+        try{
             int code=c.getResponseCode();
             try(InputStream in=code>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;
@@ -247,17 +258,38 @@ public final class MainActivity extends Activity {
             }
             queue.execute(()->{
                 try{
-                    JSONObject pkg=(JSONObject)execute("{\"op\":\"package\",\"method\":\"GET\",\"body\":null}");
-                    byte[] data=Base64.decode(pkg.getString("apk"),Base64.DEFAULT);
-                    StringBuilder hash=new StringBuilder();
-                    for(byte b:MessageDigest.getInstance("SHA-256").digest(data))hash.append(String.format("%02x",b&255));
-                    if(!hash.toString().equals(pkg.getString("sha")))throw new IOException();
-                    File file=new File(getCacheDir(),"update.apk");
-                    try(FileOutputStream f=new FileOutputStream(file)){f.write(data);}
+                    JSONObject pkg=(JSONObject)execute("{\"op\":\"version-v2\",\"method\":\"GET\",\"body\":null}");
+                    long size=pkg.getLong("size");
+                    String sha=pkg.getString("sha"),name=pkg.getString("name");
+                    int expectedCode=pkg.getInt("code");
+                    if(!VerifiedApkStream.size(size)||!VerifiedApkStream.identity(sha)||
+                       !name.matches("[0-9]+(?:[.][0-9]+){1,4}")||
+                       !VerifiedApkStream.space(getCacheDir().getUsableSpace(),size))throw new IOException();
                     android.content.pm.PackageManager pm=getPackageManager();
                     android.content.pm.PackageInfo self=pm.getPackageInfo(getPackageName(),64);
-                    android.content.pm.PackageInfo next=pm.getPackageArchiveInfo(file.getPath(),64);
-                    if(next==null||!self.packageName.equals(next.packageName)||next.versionCode<=self.versionCode||next.versionCode!=pkg.getInt("code")||next.signatures==null||next.signatures.length!=1||!java.util.Arrays.equals(self.signatures,next.signatures))throw new IOException();
+                    if(expectedCode<=self.versionCode)throw new IOException();
+                    JSONObject exact=new JSONObject().put("code",expectedCode).put("name",name).put("sha",sha).put("size",size);
+                    JSONObject request=new JSONObject().put("op","package-v2").put("method","GET").put("body",exact);
+                    File temp=File.createTempFile("update-",".part.apk",getCacheDir());
+                    File file=new File(getCacheDir(),"update.apk");
+                    try{
+                        HttpsURLConnection download=signedRequest(request.toString());
+                        try{
+                            if(download.getResponseCode()!=200||
+                               !"application/vnd.android.package-archive".equals(download.getContentType())||
+                               download.getContentLengthLong()!=size)throw new IOException();
+                            final long started=System.nanoTime();
+                            try(InputStream in=download.getInputStream();FileOutputStream out=new FileOutputStream(temp)){
+                                VerifiedApkStream.copy(in,out,size,sha,()->unlocked&&!Thread.currentThread().isInterrupted()&&System.nanoTime()-started<3600_000_000_000L);
+                                out.flush();out.getFD().sync();
+                            }
+                        }finally{download.disconnect();}
+                        android.content.pm.PackageInfo next=pm.getPackageArchiveInfo(temp.getPath(),64);
+                        if(next==null||!self.packageName.equals(next.packageName)||next.versionCode<=self.versionCode||
+                           next.versionCode!=expectedCode||!name.equals(next.versionName)||next.signatures==null||
+                           next.signatures.length!=1||!java.util.Arrays.equals(self.signatures,next.signatures)||!unlocked)throw new IOException();
+                        java.nio.file.Files.move(temp.toPath(),file.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }finally{temp.delete();}
                     runOnUiThread(()->{
                         if(!unlocked)return;
                         try{
