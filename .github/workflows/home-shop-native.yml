@@ -26,7 +26,7 @@ jobs:
       - name: Compile QA before provisioning any Android tools or emulator
         run: |
           set -euo pipefail
-          python3 -m py_compile android/tests/combined_home_shop.py android/tests/combined_fixture.py android/tests/combined_sign.py
+          python3 -m py_compile android/tests/combined_home_shop.py android/tests/combined_shop_timer_diagnostic.py android/tests/combined_fixture.py android/tests/combined_sign.py
           bash -n android/build.sh
           python3 - <<'PY'
           import subprocess,yaml
@@ -95,7 +95,7 @@ jobs:
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
           rc=0
-          "$RUNNER_TEMP/nodes-qa/bin/python" -IB android/tests/combined_home_shop.py "$RUNNER_TEMP/fixture-pair/candidate.apk" "$proof" "$RUNNER_TEMP/fixture-pair/previous.apk" || rc=$?
+          "$RUNNER_TEMP/nodes-qa/bin/python" -IB android/tests/combined_shop_timer_diagnostic.py "$RUNNER_TEMP/fixture-pair/candidate.apk" "$proof" "$RUNNER_TEMP/fixture-pair/previous.apk" || rc=$?
           adb shell dumpsys window | grep -m2 -E 'mCurrentFocus|mFocusedApp' > "$proof/final-focus.txt" || true
           adb logcat -d -b crash -t 300 > "$proof/fixture-crash.txt" || true
           adb logcat -d -t 3000 | grep -E 'AndroidRuntime|chromium|ActivityTaskManager|pro.veor.upravlenie.fixture|RenderProcessGone' | tail -250 > "$proof/fixture-lifecycle.txt" || true
@@ -104,7 +104,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Upravlenie-home-shop-integrated-evidence
+          name: Upravlenie-shop-timer-diagnosis
           path: |
             ${{ runner.temp }}/upravlenie-proof/*.png
             ${{ runner.temp }}/upravlenie-proof/*.txt
