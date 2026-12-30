@@ -35,8 +35,10 @@ jobs:
           gh api repos/georg1995105-hash/Upravlenie/actions/artifacts/18254677292/zip > "$RUNNER_TEMP/home-fixture.zip"
           unzip -p "$RUNNER_TEMP/home-fixture.zip" Upravlenie-fixture.apk > "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk"
           printf '%s  %s\n' c237706fdcd96a6aa3baf24488197648e5b6b6a222ffd4378e8d9d668a54fe3a "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" | sha256sum -c -
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator platform-tools 'system-images;android-35;google_apis;x86_64'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator platform-tools 'system-images;android-37.0;default;x86_64'
           df -h "$RUNNER_TEMP" "$ANDROID_HOME"
+          python3 -m venv "$RUNNER_TEMP/nodes-qa"
+          "$RUNNER_TEMP/nodes-qa/bin/pip" -q install websocket-client==1.8.0
       - name: Exercise actual Android touch, persistence, refresh and collect synthetic screenshots
         shell: bash
         run: |
@@ -46,8 +48,8 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/upravlenie-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
-          printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI35 --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
-          config="$ANDROID_AVD_HOME/UpravlenieAPI35.avd/config.ini"
+          printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;default;x86_64' --device pixel_6
+          config="$ANDROID_AVD_HOME/UpravlenieAPI37.avd/config.ini"
           sed -i '/^disk.dataPartition.size[[:space:]]*=/d' "$config"
           printf '%s\n' 'disk.dataPartition.size = 4G' >> "$config"
           test -c /dev/kvm
@@ -59,8 +61,8 @@ jobs:
           "$adb" keygen "$HOME/.android/adbkey"
           "$adb" start-server
           export ANDROID_SERIAL=emulator-5554
-          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI35 -port 5554 -accel on -partition-size 4096 -memory 3072 -no-snapshot -no-boot-anim \
-            -no-window -no-audio -no-metrics -gpu swiftshader_indirect > "$proof/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -partition-size 4096 -memory 3072 -no-snapshot -no-boot-anim \
+            -no-window -no-audio -no-metrics -gpu software > "$proof/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           if ! timeout 180 "$adb" wait-for-device; then
@@ -78,7 +80,7 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
-          python3 -IB android/tests/run_home_nodes.py "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" "$proof"
+          "$RUNNER_TEMP/nodes-qa/bin/python" -IB android/tests/run_home_nodes.py "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" "$proof"
       - name: Preserve emulator evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
