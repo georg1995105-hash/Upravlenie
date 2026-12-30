@@ -73,15 +73,19 @@ export function archiveReadback(snapshot,receipt,nowSec){
 }
 
 /** Owner-signed CONTROL root registry schema 1. This is not a panel roster.
- * Current source has no endpoint-bound reachability proof or native mutation
- * capability: reject unsupported online/offline or action claims rather than
- * upgrading alias observations into live status. */
+ * Current source has no endpoint-bound reachability proof. Optional root
+ * action capabilities require a complete fresh explicit overlay; do not
+ * upgrade alias observations into live status or infer actions from names. */
 export const CONTROL_ROSTER_SOURCE='control-ssh-registry-v1'
 const controlRosterLifetime=1200
 const validEpoch=v=>Number.isSafeInteger(v)&&v>0
 const observationKinds=new Set(['ok','failed','unknown'])
 const admissionKinds=new Set(['allowed','not_admitted','unknown'])
 const routeKinds=new Set(['direct','proxy_declared'])
+const protectedAliases=new Set(['control','remnawave','remnashop','pl-alterra','nl-cdn','github-kb'])
+const newAliasPattern=/^[a-z0-9][a-z0-9-]{0,62}$/
+const validNewAlias=v=>typeof v==='string'&&newAliasPattern.test(v)&&!protectedAliases.has(v)
+const nativeActions={add:'REGISTER_CONTROL_SERVER',detach:'DETACH_CONTROL_REGISTRATION_ONLY'}
 const literalAlias=v=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=160&&!/[\u0000-\u001f\u007f]/.test(v)
 function literalIp(v){
  if(typeof v!=='string'||!v||v.length>46)return false
@@ -98,7 +102,7 @@ export function normalizeControlRoster(raw,nowSec){
     !revision(raw.sourceRevision)||!validEpoch(nowSec)||!validEpoch(raw.generatedAt)||
     !validEpoch(raw.expiresAt)||raw.generatedAt>nowSec||raw.expiresAt<=nowSec||
     raw.expiresAt-raw.generatedAt!==controlRosterLifetime||
-    raw.canRegister!==false||raw.canDetach!==false||!Array.isArray(raw.items)||raw.items.length>256)return null
+    typeof raw.canRegister!=='boolean'||typeof raw.canDetach!=='boolean'||!Array.isArray(raw.items)||raw.items.length>256)return null
  const c=raw.control
  if(!c||c.id!=='CONTROL'||c.alias!=='CONTROL'||c.registered!==true||c.managementAdmission!=='self'||
     c.reachability!=='unknown'||!validObservation(c,raw.generatedAt))return null
@@ -107,16 +111,31 @@ export function normalizeControlRoster(raw,nowSec){
   if(!row||!revision(row.id)||ids.has(row.id)||!literalAlias(row.alias)||aliases.has(row.alias.toLowerCase())||
      !literalIp(row.address)||!Number.isInteger(row.port)||row.port<1||row.port>65535||
      row.registered!==true||!admissionKinds.has(row.managementAdmission)||!routeKinds.has(row.routeKind)||
-     row.reachability!=='unknown'||!validObservation(row,raw.generatedAt)||row.canDetach!==false)return null
+     row.reachability!=='unknown'||!validObservation(row,raw.generatedAt)||typeof row.canDetach!=='boolean')return null
   ids.add(row.id);aliases.add(row.alias.toLowerCase())
   items.push({id:row.id,alias:row.alias,address:row.address,port:row.port,registered:true,
    managementAdmission:row.managementAdmission,routeKind:row.routeKind,reachability:'unknown',
-   observedStatus:row.observedStatus,observedAt:row.observedAt,canDetach:false})
+   observedStatus:row.observedStatus,observedAt:row.observedAt,canDetach:row.canDetach})
  }
+ const registerIds=raw.registerableWorkflowIds,detach=items.filter(row=>row.canDetach)
+ // Optional root capability overlay: source-bound at the signed BFF; fail closed
+ // locally if any field, time, identity or global/per-row capability disagrees.
+ const capable=revision(raw.capabilityProofRevision)&&validEpoch(raw.capabilityGeneratedAt)&&
+  validEpoch(raw.capabilityExpiresAt)&&raw.generatedAt<=raw.capabilityGeneratedAt&&
+  raw.capabilityGeneratedAt<=nowSec&&nowSec<raw.capabilityExpiresAt&&
+  raw.capabilityExpiresAt<=raw.capabilityGeneratedAt+120&&raw.capabilityExpiresAt<=raw.expiresAt&&
+  Array.isArray(registerIds)&&registerIds.every(workflowId)&&new Set(registerIds).size===registerIds.length&&
+  registerIds.length+detach.length<=4&&(registerIds.length+detach.length)>0&&
+  raw.canRegister===(registerIds.length>0)&&raw.canDetach===(detach.length>0)&&
+  detach.every(row=>row.routeKind==='direct'&&row.managementAdmission==='not_admitted'&&!protectedAliases.has(row.alias.toLowerCase()))
+ const overlay=capable?{capabilityProofRevision:raw.capabilityProofRevision,
+  capabilityGeneratedAt:raw.capabilityGeneratedAt,capabilityExpiresAt:raw.capabilityExpiresAt,
+  registerableWorkflowIds:[...registerIds]}:{}
  return {schema:1,source:CONTROL_ROSTER_SOURCE,sourceRevision:raw.sourceRevision,generatedAt:raw.generatedAt,
   expiresAt:raw.expiresAt,complete:true,control:{id:'CONTROL',alias:'CONTROL',registered:true,
    managementAdmission:'self',reachability:'unknown',observedStatus:c.observedStatus,observedAt:c.observedAt},
-  items,canRegister:false,canDetach:false}
+  items:items.map(row=>({...row,canDetach:!!capable&&row.canDetach})),
+  canRegister:!!capable&&raw.canRegister,canDetach:!!capable&&raw.canDetach,...overlay}
 }
 export function controlRosterProblem(raw,nowSec){
  if(raw?.schema===1&&raw.source===CONTROL_ROSTER_SOURCE){
@@ -141,4 +160,108 @@ export function controlArchiveRequest(snapshot,item,ready,nowSec,roster){
  // The root registry must be fresh as well as the separate 120-second exact
  // server-issued archive proof. Do not infer identity or eligibility by alias/IP.
  return normalizeControlRoster(roster,nowSec)?archiveRequest(snapshot,item,ready,nowSec):null
+}
+
+function sameIp(a,b){
+ if(!literalIp(a)||!literalIp(b))return false
+ if(a.includes(':')&&b.includes(':')){
+  return new URL('http://['+a+']').hostname===new URL('http://['+b+']').hostname
+ }
+ return a===b
+}
+function sameTarget(a,b){return !!a&&!!b&&a.operation===b.operation&&a.serverId===b.serverId&&a.enrollmentId===b.enrollmentId&&
+ a.rosterRevision===b.rosterRevision&&a.alias===b.alias&&sameIp(a.address,b.address)&&a.port===b.port}
+export function controlRegisterTarget(snapshot,item,ready,nowSec,roster){
+ const root=normalizeControlRoster(roster,nowSec)
+ if(!ready||snapshot?.enabled!==true||!root?.canRegister||!Array.isArray(root.registerableWorkflowIds)||
+    !item||item.archived===true||item.state!=='ready'||item.mode!=='safe'||!workflowId(item.id)||
+    !root.registerableWorkflowIds.includes(item.id)||!Array.isArray(snapshot.items)||
+    snapshot.items.filter(x=>x?.id===item.id).length!==1||snapshot.items.find(x=>x?.id===item.id)!==item)return null
+ const port=item.port??item.newPort
+ if(!literalIp(item.ip)||!Number.isInteger(port)||port<1||port>65535||
+    root.items.some(row=>sameIp(row.address,item.ip)))return null
+ return {operation:'add',enrollmentId:item.id,serverId:'',alias:'',address:item.ip,port,rosterRevision:root.sourceRevision}
+}
+export function controlDetachTarget(roster,serverId,nowSec){
+ const root=normalizeControlRoster(roster,nowSec)
+ if(!root?.canDetach||!revision(serverId))return null
+ const item=root.items.find(x=>x.id===serverId)
+ if(!item?.canDetach||item.routeKind!=='direct'||item.managementAdmission!=='not_admitted'||
+    protectedAliases.has(item.alias.toLowerCase()))return null
+ return {operation:'detach',enrollmentId:'',serverId:item.id,alias:item.alias,address:item.address,port:item.port,rosterRevision:root.sourceRevision}
+}
+export function controlPlanRequest(target,alias,roster,nowSec){
+ const root=normalizeControlRoster(roster,nowSec)
+ if(!root||!target||target.rosterRevision!==root.sourceRevision)return null
+ if(target.operation==='add'){
+  if(!root.canRegister||!root.registerableWorkflowIds?.includes(target.enrollmentId)||
+     !workflowId(target.enrollmentId)||!literalIp(target.address)||!Number.isInteger(target.port)||
+     !validNewAlias(alias)||root.items.some(row=>row.alias.toLowerCase()===alias||sameIp(row.address,target.address)))return null
+  return {op:'controlServerPlanAdd',body:{enrollmentId:target.enrollmentId,alias,expectedRosterRevision:root.sourceRevision}}
+ }
+ if(target.operation==='detach'&&sameTarget(target,controlDetachTarget(root,target.serverId,nowSec)))
+  return {op:'controlServerPlanDetach',body:{serverId:target.serverId,expectedRosterRevision:root.sourceRevision}}
+ return null
+}
+const planFields=['schema','operation','confirmAction','alias','address','port','rosterRevision','dependencyRevision',
+ 'configPreimage','configAfterimage','issuedAt','expiresAt','providerDeletion','panelDeletion','remoteMutation','authorityExpansion','planHash']
+const exactFields=(value,fields)=>!!value&&typeof value==='object'&&!Array.isArray(value)&&
+ Object.keys(value).length===fields.length&&fields.every(k=>Object.prototype.hasOwnProperty.call(value,k))
+export function normalizeControlPlan(reply,target,alias,nowSec){
+ if(!exactFields(reply,['status','plan'])||reply.status!=='PREPARED'||!target||!validEpoch(nowSec))return null
+ const p=reply.plan,operation=target.operation,want=operation==='add'?alias:target.alias
+ if(!exactFields(p,planFields)||p.schema!==1||!nativeActions[operation]||p.operation!==operation||
+    p.confirmAction!==nativeActions[operation]||p.alias!==want||
+    (operation==='add'?!validNewAlias(p.alias):!literalAlias(p.alias))||
+    !sameIp(p.address,target.address)||p.port!==target.port||
+    p.rosterRevision!==target.rosterRevision||
+    ![p.rosterRevision,p.dependencyRevision,p.configPreimage,p.configAfterimage,p.planHash].every(revision)||
+    p.configPreimage===p.configAfterimage||!validEpoch(p.issuedAt)||!validEpoch(p.expiresAt)||
+    p.issuedAt>nowSec||nowSec>=p.expiresAt||p.expiresAt-p.issuedAt>120||
+    p.providerDeletion!==false||p.panelDeletion!==false||p.remoteMutation!==false||p.authorityExpansion!==false)return null
+ return {...p}
+}
+const pendingFields=['schema','operation','confirmAction','planHash','nonce','alias','address','port',
+ 'rosterRevision','enrollmentId','serverId','outcome']
+const pendingOutcomes=new Set(['UNKNOWN','HOLD','COMMITTED','ROLLED_BACK'])
+export function normalizeControlPending(value){
+ let v=value
+ try{if(typeof value==='string')v=JSON.parse(value)}catch{return null}
+ if(!exactFields(v,pendingFields)||v.schema!==1||!Object.prototype.hasOwnProperty.call(nativeActions,v.operation)||
+    v.confirmAction!==nativeActions[v.operation]||!revision(v.planHash)||!workflowId(v.nonce)||
+    !revision(v.rosterRevision)||!literalIp(v.address)||!Number.isInteger(v.port)||v.port<1||v.port>65535||
+    !pendingOutcomes.has(v.outcome))return null
+ if(v.operation==='add'){
+  if(!validNewAlias(v.alias)||!workflowId(v.enrollmentId)||v.serverId!=='')return null
+ }else if(!literalAlias(v.alias)||protectedAliases.has(v.alias.toLowerCase())||!revision(v.serverId)||v.enrollmentId!=='')return null
+ return {...v}
+}
+export function makeControlPending(plan,target,nonce){
+ if(!plan||!target||plan.operation!==target.operation||plan.rosterRevision!==target.rosterRevision||
+    !sameIp(plan.address,target.address)||plan.port!==target.port)return null
+ return normalizeControlPending({schema:1,operation:plan.operation,confirmAction:plan.confirmAction,
+  planHash:plan.planHash,nonce,alias:plan.alias,address:plan.address,port:plan.port,
+  rosterRevision:plan.rosterRevision,enrollmentId:target.enrollmentId,serverId:target.serverId,outcome:'UNKNOWN'})
+}
+export function controlCommitRequest(plan,target,roster,nowSec,nonce){
+ if(!controlPlanRequest(target,plan?.alias,roster,nowSec)||!normalizeControlPlan({status:'PREPARED',plan},target,plan?.alias,nowSec))return null
+ const pending=makeControlPending(plan,target,nonce)
+ return pending?{body:{planHash:pending.planHash,nonce:pending.nonce,confirmAction:pending.confirmAction},pending}:null
+}
+export function normalizeControlOutcome(response){
+ if(!response||!['COMMITTED','ROLLED_BACK','HOLD'].includes(response.status))return null
+ if(!exactFields(response,['status'])&&!exactFields(response,['status','replayed']))return null
+ if('replayed' in response&&typeof response.replayed!=='boolean')return null
+ return response.status
+}
+export function controlStatusRequest(pending){
+ const value=normalizeControlPending(pending)
+ return value&&value.outcome!=='COMMITTED'&&value.outcome!=='ROLLED_BACK'?{planHash:value.planHash,nonce:value.nonce}:null
+}
+export function controlRosterReadback(pending,raw,nowSec){
+ const v=normalizeControlPending(pending),roster=normalizeControlRoster(raw,nowSec)
+ if(!v||v.outcome!=='COMMITTED'||!roster||roster.sourceRevision===v.rosterRevision)return false
+ const match=row=>row.alias===v.alias&&sameIp(row.address,v.address)&&row.port===v.port&&row.registered===true
+ return v.operation==='add'?roster.items.filter(row=>match(row)&&row.managementAdmission==='not_admitted'&&row.routeKind==='direct').length===1:
+  !roster.items.some(row=>row.id===v.serverId||match(row))
 }

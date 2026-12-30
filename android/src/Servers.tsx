@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
-import {normalizeControlRoster,controlRosterProblem,controlEndpoint,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archivedRows,archiveReadback} from './serverInventory.mjs'
+import {normalizeControlRoster,controlRosterProblem,controlEndpoint,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archivedRows,archiveReadback,controlRegisterTarget,controlDetachTarget,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
 type VpsForm = {name: string, ip: string, currentPort: number, newPort: number}
@@ -351,9 +351,9 @@ function Diagnosis({item}: {item: Vps}) {
  return <p className="error" role="alert">{hint}</p>
 }
 
-function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archive}: {
+function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archive, registerAllowed, register}: {
  item: Vps, disabled: boolean, busy: boolean, reload: () => void, act: (op: string, body: object) => Promise<boolean>,
- archiveAllowed:boolean, archive:()=>Promise<void>
+ archiveAllowed:boolean, archive:()=>Promise<void>, registerAllowed:boolean, register:()=>void
 }) {
  const [editing, setEditing] = useState(false)
  const [confirmArchive,setConfirmArchive]=useState(false)
@@ -394,6 +394,7 @@ function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archiv
   {canInstall && <button className="action main" disabled={disabled} onClick={() => act('vpsInstallNode', {id: item.serverId})}>
     <Play size={16}/> Установить ноду
   </button>}
+   {registerAllowed&&<button type="button" className="action" disabled={disabled||busy} onClick={register}>Зарегистрировать в CONTROL</button>}
    {archiveAllowed&&<section className="serverRecordActions" aria-label="Действия с записью подготовки">
     {confirmArchive?<><small>Архивируется только сохранённая запись. VPS у хостинга, нода в панели и DNS не изменяются.</small>
      <div className="row"><button type="button" className="small" disabled={disabled||busy} onClick={archive}>Архивировать запись</button><button type="button" className="small" disabled={busy} onClick={()=>setConfirmArchive(false)}>Отмена</button></div></>:
@@ -410,12 +411,28 @@ function useControlRoster(){
  const [phase,setPhase]=useState('loading')
  const [loading,setLoading]=useState(false)
  const reload=useRef(()=>{})
+ const adopt=useRef<(reply:unknown)=>ReturnType<typeof normalizeControlRoster>>(()=>null)
  useEffect(()=>{
   let alive=true,pending=false,rerun=false,generation=0,last=0,mode=''
   let expiry:ReturnType<typeof setTimeout>|undefined
   const visible=()=>navigator.onLine!==false&&!document.hidden
   const clearExpiry=()=>{if(expiry!==undefined){clearTimeout(expiry);expiry=undefined}}
   const unavailable=(why:string)=>{clearExpiry();setRaw(null);setPhase(why)}
+  const publish=(reply:unknown)=>{
+   const now=Math.floor(Date.now()/1000),inventory=normalizeControlRoster(reply,now)
+   last=performance.now()
+   if(!inventory){unavailable(controlRosterProblem(reply,now));return null}
+   clearExpiry();setRaw(inventory);setPhase('ready')
+   const deadline=Math.min(inventory.expiresAt,inventory.capabilityExpiresAt??inventory.expiresAt)
+   expiry=setTimeout(()=>{
+    if(!alive)return
+    const still=normalizeControlRoster(inventory,Math.floor(Date.now()/1000))
+    if(still){setRaw(still);setPhase('ready')}else unavailable('stale')
+    if(visible())void load(true)
+   },Math.max(0,deadline*1000-Date.now()))
+   return inventory
+  }
+  adopt.current=reply=>{if(!alive||!visible())return null;++generation;rerun=false;return publish(reply)}
   async function load(force=false){
    if(!alive||!visible())return
    if(pending){if(force)rerun=true;return}
@@ -425,11 +442,7 @@ function useControlRoster(){
    try{
     const reply=force?await readFresh('controlServerRoster',null,35000):await api('controlServerRoster','GET',null,35000)
     if(!alive||ticket!==generation||!visible())return
-    const now=Math.floor(Date.now()/1000),inventory=normalizeControlRoster(reply,now)
-    last=performance.now()
-    if(!inventory){unavailable(controlRosterProblem(reply,now));return}
-    clearExpiry();setRaw(inventory);setPhase('ready')
-    expiry=setTimeout(()=>{if(alive){unavailable('stale');if(visible())void load(true)}},Math.max(0,inventory.expiresAt*1000-Date.now()))
+    publish(reply)
    }catch{
     if(alive&&ticket===generation){last=performance.now();unavailable('unavailable')}
    }finally{
@@ -449,10 +462,10 @@ function useControlRoster(){
   const timer=setInterval(()=>void load(),60000)
   document.addEventListener('visibilitychange',lifecycle)
   window.addEventListener('online',lifecycle);window.addEventListener('offline',lifecycle)
-  return ()=>{alive=false;++generation;clearExpiry();clearInterval(timer);document.removeEventListener('visibilitychange',lifecycle);window.removeEventListener('online',lifecycle);window.removeEventListener('offline',lifecycle);reload.current=()=>{}}
+  return ()=>{alive=false;++generation;clearExpiry();clearInterval(timer);document.removeEventListener('visibilitychange',lifecycle);window.removeEventListener('online',lifecycle);window.removeEventListener('offline',lifecycle);reload.current=()=>{};adopt.current=()=>null}
  },[])
  const roster=normalizeControlRoster(raw,Math.floor(Date.now()/1000))
- return {raw:roster,phase:raw&&!roster?'stale':phase,loading,refresh:()=>reload.current()}
+ return {raw:roster,phase:raw&&!roster?'stale':phase,loading,refresh:()=>reload.current(),accept:(reply:unknown)=>adopt.current(reply)}
 }
 const controlProblems={
  loading:'Загружаем реестр CONTROL…',
@@ -467,7 +480,7 @@ function observationText(row){
  return observation.label+(observation.at?' · '+timestamp(observation.at):'')
 }
 type ControlRead=ReturnType<typeof useControlRoster>
-function ControlInventory({needle,control}: {needle:string,control:ControlRead}){
+function ControlInventory({needle,control,detachEnabled,onDetach}: {needle:string,control:ControlRead,detachEnabled:boolean,onDetach:(id:string)=>void}){
  const roster=control.raw
  const shown=roster?.items.filter(row=>matchesSearch([row.alias,row.address,String(row.port),controlServerPresentation(row).admission],needle))
  return <section className="serverGroup stack" aria-label="Серверы CONTROL">
@@ -475,10 +488,12 @@ function ControlInventory({needle,control}: {needle:string,control:ControlRead})
   {!roster?<small role="status">{control.loading?'Загружаем реестр CONTROL…':controlProblems[control.phase]||controlProblems.unavailable}</small>:shown?.length?
    <div className="card serverList" role="list">{shown.map(row=>{
     const presentation=controlServerPresentation(row)
+    const allowed=detachEnabled&&!!controlDetachTarget(roster,row.id,Math.floor(Date.now()/1000))
     return <div key={row.id} className="serverRow controlRosterRow" role="listitem">
      <Server size={19} aria-hidden="true"/>
      <span><b>{row.alias}</b><small>{controlEndpoint(row)}{presentation.route?' · '+presentation.route:''}</small>
-      <small>{presentation.admission}</small><small>{presentation.reachability} · {observationText(row)}</small>
+      <small>{presentation.admission}{row.managementAdmission==='allowed'?' · Отвязка требует снять допуск':''}</small><small>{presentation.reachability} · {observationText(row)}</small>
+      {allowed&&<button type="button" className="small controlDetach" onClick={()=>onDetach(row.id)}>Убрать регистрацию</button>}
      </span>
     </div>
    })}</div>:<small>{roster.items.length?'Серверы по этому запросу не найдены.':'В реестре CONTROL нет зарегистрированных VPS.'}</small>}
@@ -497,6 +512,89 @@ function ControlSummary({control,disabled,refresh}: {control:ControlRead,disable
  </section>
 }
 
+
+type ControlTarget=NonNullable<ReturnType<typeof controlRegisterTarget>>
+type ControlPlan=NonNullable<ReturnType<typeof normalizeControlPlan>>
+type ControlPending=NonNullable<ReturnType<typeof normalizeControlPending>>
+function nativeControlPending(){
+ try{
+  const d=window.Device
+  if(typeof d?.controlRegistryPending!=='function'||typeof d?.saveControlRegistryPending!=='function'||typeof d?.clearControlRegistryPending!=='function')
+   return {value:null,available:false,invalid:false}
+  const raw=d.controlRegistryPending()
+  if(raw==='')return {value:null,available:true,invalid:false}
+  const value=normalizeControlPending(raw)
+  return {value,available:true,invalid:!value}
+ }catch{return {value:null,available:false,invalid:true}}
+}
+function newControlNonce(){
+ const bytes=new Uint8Array(16)
+ crypto.getRandomValues(bytes)
+ return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+}
+function endpointText(address:string,port:number){
+ return (address.includes(':')?'['+address+']':address)+':'+port
+}
+function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPlan,commit,cancel}:{
+ kind:'add'|'detach',target:ControlTarget|null,suggestedAlias:string,control:ControlRead,busy:boolean,
+ runPlan:(op:string,body:object)=>Promise<unknown>,commit:(plan:ControlPlan,target:ControlTarget)=>Promise<void>,cancel:()=>void
+}){
+ const initial=suggestedAlias.trim().toLowerCase()
+ const [alias,setAlias]=useState(/^[a-z0-9][a-z0-9-]{0,62}$/.test(initial)?initial:'')
+ const [plan,setPlan]=useState<ControlPlan|null>(null),[error,setError]=useState('')
+ const [clock,setClock]=useState(()=>Math.floor(Date.now()/1000))
+ useEffect(()=>{setPlan(null);setError('')},[target?.rosterRevision,target?.serverId,target?.enrollmentId])
+ useEffect(()=>{
+  if(!plan)return
+  const timer=setInterval(()=>setClock(Math.floor(Date.now()/1000)),1000)
+  return ()=>clearInterval(timer)
+ },[plan])
+ const name=kind==='add'?alias:target?.alias||''
+ const checked=target&&plan?normalizeControlPlan({status:'PREPARED',plan},target,name,clock):null
+ async function prepare(){
+  if(!target||busy)return
+  const request=controlPlanRequest(target,name,control.raw,Math.floor(Date.now()/1000))
+  if(!request){setError(kind==='add'?'Проверьте имя и актуальность разрешения CONTROL.':'CONTROL не подтвердил возможность убрать регистрацию.');return}
+  setError('');setPlan(null)
+  try{
+   const result=await runPlan(request.op,request.body)
+   const next=normalizeControlPlan(result,target,name,Math.floor(Date.now()/1000))
+   if(!next){setError('CONTROL не подтвердил точный план. Обновите реестр.');return}
+   setClock(Math.floor(Date.now()/1000));setPlan(next)
+  }catch{setError('Не удалось получить подтверждённый план. Автоматический повтор не выполнялся.')}
+ }
+ return <section className="card stack serverForm controlRegistrationPanel" aria-label={kind==='add'?'Регистрация в CONTROL':'Удаление регистрации CONTROL'}>
+  <h2>{kind==='add'?'Регистрация в CONTROL':'Отвязка от CONTROL'}</h2>
+  {!target?<small role="status">Разрешение CONTROL устарело или больше недоступно. Обновите реестр.</small>:<>
+   <small>{endpointText(target.address,target.port)}</small>
+   {kind==='add'&&!plan&&<label className="field">Имя SSH-регистрации<input autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={63} placeholder="vps-001" value={alias} disabled={busy} onChange={e=>{setAlias(e.target.value);setError('')}}/></label>}
+   {kind==='detach'&&<b>{target.alias}</b>}
+   <small>{kind==='add'?'Добавляется только запись CONTROL. Новые права управления не выдаются.':'Удаляется только регистрация CONTROL. VPS у хостинга и нода в панели остаются.'} Изменений у провайдера и на удалённом сервере не будет.</small>
+   {plan&&<div className="controlPlanExact"><b>{plan.alias} · {endpointText(plan.address,plan.port)}</b><small>Точный план CONTROL · действует до {timestamp(plan.expiresAt)}</small></div>}
+   {plan&&!checked&&<small role="status">План устарел. Получите свежий план.</small>}
+  </>}
+  {error&&<p className="error" role="alert">{error}</p>}
+  <div className="row">
+   {checked?<button type="button" className="action main" disabled={busy||!target} onClick={()=>{if(target)void commit(checked,target)}}>{kind==='add'?'Подтвердить регистрацию':'Подтвердить отвязку'}</button>:
+    target&&<button type="button" className="small" disabled={busy} onClick={()=>void prepare()}>{busy?'Подготовка…':'Получить план'}</button>}
+   <button type="button" className="small" disabled={busy} onClick={cancel}>Отмена</button>
+  </div>
+ </section>
+}
+function PendingControlPanel({pending,invalid,busy,check}: {pending:ControlPending|null,invalid:boolean,busy:boolean,check:()=>void}){
+ if(invalid)return <section className="card stack"><small role="alert">Сохранённая локальная запись операции не подтверждена. Новая регистрация или отвязка заблокирована.</small></section>
+ if(!pending)return null
+ const state=pending.outcome==='COMMITTED'?'CONTROL подтвердил операцию. Ожидается новый реестр.':
+  pending.outcome==='ROLLED_BACK'?'CONTROL отменил изменения.':
+  pending.outcome==='HOLD'?'CONTROL остановил операцию: требуется подтверждение состояния.':'Результат операции пока неизвестен.'
+ return <section className="card stack controlRegistrationPanel" aria-label="Незавершённая проверка операции CONTROL">
+  <h2>{pending.operation==='add'?'Регистрация CONTROL':'Отвязка CONTROL'}</h2>
+  <b>{pending.alias} · {endpointText(pending.address,pending.port)}</b>
+  <small role="status">{state} Запись операции сохранена. Повтор записи не выполняется.</small>
+  <button type="button" className="small" disabled={busy} onClick={check}>{pending.outcome==='COMMITTED'?'Проверить реестр':pending.outcome==='ROLLED_BACK'?'Завершить проверку':'Проверить состояние'}</button>
+ </section>
+}
+
 export function Servers({route}: {route?: string}) {
  const [snapshot, setSnapshot] = useState<Status | null>(null)
  const [loadedScope, setLoadedScope] = useState<string | null>(null)
@@ -508,6 +606,10 @@ export function Servers({route}: {route?: string}) {
  const [search, setSearch] = useState('')
  const [archiveNotice,setArchiveNotice]=useState('')
  const control=useControlRoster()
+ const [nativeChoice,setNativeChoice]=useState<{operation:'add'|'detach',id:string}|null>(null)
+ const [pendingState,setPendingState]=useState(nativeControlPending)
+ const pendingControl=useRef<ControlPending|null>(pendingState.value)
+ const [registryNotice,setRegistryNotice]=useState('')
  const sequence = useRef(0)
  const polling = useRef(false)
  const inFlightScope = useRef<string | null>(null)
@@ -641,7 +743,7 @@ export function Servers({route}: {route?: string}) {
  }
 
  async function archiveEnrollment(row:Vps){
-  if(mutation.current||latestRoute.current!==row.id||navigator.onLine===false||document.hidden)return
+  if(mutation.current||latestRoute.current!==row.id||navigator.onLine===false||document.hidden||pendingControl.current?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return
   const request=controlArchiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw)
   if(!request){setError('CONTROL не подтвердил возможность убрать эту запись. Обновите состояние.');return}
   mutation.current=true
@@ -673,12 +775,164 @@ export function Servers({route}: {route?: string}) {
   }
  }
 
+ const pendingValue=pendingState.value
+ const nativeReady=pendingState.available&&!pendingState.invalid&&!pendingValue&&!busy&&!offline
+ function selectedNativeTarget(){
+  if(!nativeChoice)return null
+  const now=Math.floor(Date.now()/1000)
+  return nativeChoice.operation==='add'?
+   (item&&item.id===nativeChoice.id?controlRegisterTarget(currentSnapshot,item,ready,now,control.raw):null):
+   controlDetachTarget(control.raw,nativeChoice.id,now)
+ }
+ function keepPending(value:ControlPending){
+  const valid=normalizeControlPending(value)
+  if(!valid)return false
+  try{
+   if(window.Device.saveControlRegistryPending(JSON.stringify(valid))!==true)return false
+   pendingControl.current=valid;setPendingState({value:valid,available:true,invalid:false})
+   return true
+  }catch{return false}
+ }
+ function clearPending(value:ControlPending){
+  try{
+   if(window.Device.clearControlRegistryPending(value.planHash,value.nonce)!==true)return false
+   pendingControl.current=null;setPendingState({value:null,available:true,invalid:false})
+   return true
+  }catch{return false}
+ }
+ function openRegister(row:Vps){
+  if(nativeReady&&controlRegisterTarget(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw)){
+   setRegistryNotice('');setNativeChoice({operation:'add',id:row.id})
+  }
+ }
+ function openDetach(id:string){
+  if(nativeReady&&controlDetachTarget(control.raw,id,Math.floor(Date.now()/1000))){
+   setRegistryNotice('');setNativeChoice({operation:'detach',id})
+  }
+ }
+ async function runNativePlan(op:string,body:object){
+  if(mutation.current||pendingControl.current||pendingState.invalid||!pendingState.available||navigator.onLine===false||document.hidden)throw new Error('registration_unavailable')
+  const target=selectedNativeTarget(),alias=target?.operation==='add'?(body as {alias?:string}).alias||'':target?.alias||''
+  const exact=controlPlanRequest(target,alias,control.raw,Math.floor(Date.now()/1000))
+  if(!exact||op!==exact.op||JSON.stringify(body)!==JSON.stringify(exact.body))throw new Error('registration_plan_changed')
+  mutation.current=true;interruptedMutation.current=false;setBusy(true)
+  try{return await api(exact.op,'POST',exact.body)}
+  finally{mutation.current=false;interruptedMutation.current=false;if(mounted.current)setBusy(false)}
+ }
+ function markRegistryVerified(pending:ControlPending){
+  if(pendingControl.current?.planHash!==pending.planHash||pendingControl.current?.nonce!==pending.nonce||pendingControl.current?.outcome!=='COMMITTED')return
+  const endpoint=endpointText(pending.address,pending.port)
+  if(!clearPending(pending)){
+   setRegistryNotice('Реестр подтвердил результат, но локальная отметка ещё не очищена. Проверьте реестр повторно.')
+   return
+  }
+  setRegistryNotice(pending.operation==='add'?
+   'Регистрация '+pending.alias+' ('+endpoint+') подтверждена актуальным реестром CONTROL.':
+   'Регистрация '+pending.alias+' ('+endpoint+') убрана из CONTROL. VPS, панель и провайдер не изменены.')
+ }
+ async function verifyNativeReadback(pending:ControlPending){
+  if(controlRosterReadback(pending,control.raw,Math.floor(Date.now()/1000))){markRegistryVerified(pending);return}
+  try{
+   const next=await readFresh('controlServerRoster',null,35000)
+   if(!mounted.current||document.hidden||navigator.onLine===false)return
+   control.accept(next)
+   if(!controlRosterReadback(pending,next,Math.floor(Date.now()/1000))){
+    setRegistryNotice('CONTROL подтвердил операцию, но новый реестр ещё не подтвердил точную регистрацию. Повтор записи не выполняется.')
+    return
+   }
+   markRegistryVerified(pending)
+  }catch{
+   if(mounted.current)setRegistryNotice('Не удалось получить подтверждённый новый реестр CONTROL. Повтор записи не выполняется.')
+  }
+ }
+ async function finishNativeOutcome(pending:ControlPending,outcome:'COMMITTED'|'ROLLED_BACK'|'HOLD'){
+  const updated={...pending,outcome}
+  if(!keepPending(updated)){
+   if(mounted.current)setRegistryNotice('Не удалось сохранить результат локально. При следующем входе проверим состояние по прежнему идентификатору.')
+   return
+  }
+  if(outcome==='COMMITTED'){await verifyNativeReadback(updated);return}
+  if(outcome==='ROLLED_BACK'){
+   if(mounted.current&&clearPending(updated))setRegistryNotice('CONTROL отменил изменения. Регистрация не изменена.')
+   if(mounted.current)control.refresh()
+   return
+  }
+  if(mounted.current)setRegistryNotice('CONTROL остановил операцию. Требуется проверка состояния; повтор записи не выполняется.')
+ }
+ async function readNativeStatus(pending:ControlPending){
+  const request=controlStatusRequest(pending)
+  if(!request||navigator.onLine===false||document.hidden)return
+  try{
+   const result=await api('controlServerStatus','POST',request)
+   const outcome=normalizeControlOutcome(result)
+   if(!outcome){if(mounted.current)setRegistryNotice('CONTROL пока не подтвердил результат. Запись операции сохранена.');return}
+   await finishNativeOutcome(pending,outcome)
+  }catch{
+   if(mounted.current)setRegistryNotice('Не удалось подтвердить состояние CONTROL. Повтор записи не выполняется.')
+  }
+ }
+ async function commitNative(plan:ControlPlan,target:ControlTarget){
+  if(mutation.current||pendingControl.current||!pendingState.available||pendingState.invalid||navigator.onLine===false||document.hidden)return
+  const actual=selectedNativeTarget()
+  if(!actual||actual.operation!==target.operation||actual.enrollmentId!==target.enrollmentId||actual.serverId!==target.serverId||
+     actual.rosterRevision!==target.rosterRevision||actual.address!==target.address||actual.port!==target.port||actual.alias!==target.alias){
+   setRegistryNotice('Точный объект или разрешение изменились. Получите свежий план.');return
+  }
+  let nonce=''
+  try{nonce=newControlNonce()}catch{setRegistryNotice('Не удалось создать безопасный идентификатор операции. Запись не отправлена.');return}
+  const request=controlCommitRequest(plan,actual,control.raw,Math.floor(Date.now()/1000),nonce)
+  if(!request){setRegistryNotice('План или разрешение CONTROL устарели. Запись не отправлена.');return}
+  mutation.current=true;interruptedMutation.current=false;setBusy(true);setRegistryNotice('')
+  if(!keepPending(request.pending)){
+   mutation.current=false;setBusy(false);const current=nativeControlPending();pendingControl.current=current.value;setPendingState(current);setRegistryNotice('Не удалось надёжно сохранить идентификатор операции. Запись не отправлена.');return
+  }
+  setNativeChoice(null)
+  try{
+   let result:unknown
+   try{result=await api('controlServerCommit','POST',request.body)}
+   catch{await readNativeStatus(request.pending);return}
+   const outcome=normalizeControlOutcome(result)
+   if(outcome){await finishNativeOutcome(request.pending,outcome);return}
+   // Unknown result: exact status only. Never invoke Commit again.
+   await readNativeStatus(request.pending)
+  }finally{
+   mutation.current=false;interruptedMutation.current=false
+   if(mounted.current&&!document.hidden)void refresh(true)
+   if(mounted.current)setBusy(false)
+  }
+ }
+ async function checkNativePending(){
+  const pending=pendingControl.current
+  if(!pending||mutation.current||navigator.onLine===false||document.hidden)return
+  mutation.current=true;interruptedMutation.current=false;setBusy(true);setRegistryNotice('')
+  try{
+   if(pending.outcome==='COMMITTED')await verifyNativeReadback(pending)
+   else if(pending.outcome==='ROLLED_BACK'){
+    if(clearPending(pending)){setRegistryNotice('CONTROL отменил изменения. Регистрация не изменена.');control.refresh()}
+   }else await readNativeStatus(pending)
+  }finally{
+   mutation.current=false;interruptedMutation.current=false
+   if(mounted.current)setBusy(false)
+  }
+ }
+ useEffect(()=>{if(pendingControl.current&&!document.hidden&&navigator.onLine!==false)void checkNativePending()},[])
+ useEffect(()=>{
+  const pending=pendingControl.current
+  if(pending?.outcome==='COMMITTED'&&controlRosterReadback(pending,control.raw,Math.floor(Date.now()/1000)))markRegistryVerified(pending)
+ },[control.raw?.sourceRevision,pendingValue?.outcome])
+ useEffect(()=>{
+  if(!nativeChoice)return
+  if(nativeChoice.operation==='add'&&route!==nativeChoice.id)setNativeChoice(null)
+  else if(nativeChoice.operation==='detach'&&route)setNativeChoice(null)
+ },[route])
+
  const needle=search.trim()
  const nowSec=Math.floor(Date.now()/1000)
  const shown=rows?.filter(row=>matchesSearch([row.name,row.ip,address(row)],needle))
  const heading=route==='new'?'Подготовка VPS':'Серверы'
  const canAdd=ready&&currentSnapshot.canEnroll===true
- const archiveAllowed=!!item&&!!controlArchiveRequest(currentSnapshot,item,ready&&!busy,nowSec,control.raw)
+ const archiveAllowed=!!item&&pendingValue?.enrollmentId!==item.id&&!(nativeChoice?.operation==='add'&&nativeChoice.id===item.id)&&!!controlArchiveRequest(currentSnapshot,item,ready&&!busy,nowSec,control.raw)
+ const registerAllowed=!!item&&nativeReady&&!nativeChoice&&!!controlRegisterTarget(currentSnapshot,item,ready,nowSec,control.raw)
  const archived=archivedRows(currentSnapshot,nowSec)
  const archiveShown=archived?.filter(row=>matchesSearch([row.name],needle))
  const refreshAll=()=>{control.refresh();void refresh(true)}
@@ -693,15 +947,18 @@ export function Servers({route}: {route?: string}) {
   {currentSnapshot?.enabled===false&&!stale&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}
   {error&&<p className="error" role="alert">{error}</p>}
   {!route&&archiveNotice&&<small className="mint" role="status">{archiveNotice}</small>}
+  {registryNotice&&<small role="status">{registryNotice}</small>}
+  <PendingControlPanel pending={pendingValue} invalid={pendingState.invalid} busy={busy} check={()=>void checkNativePending()}/>
+  {nativeChoice&&!pendingValue&&<ControlRegistrationPanel kind={nativeChoice.operation} target={selectedNativeTarget()} suggestedAlias={item?.name||''} control={control} busy={busy} runPlan={runNativePlan} commit={commitNative} cancel={()=>setNativeChoice(null)}/>}
   {route==='new'&&currentSnapshot?.enabled&&currentSnapshot.canEnroll===true&&
    <VpsEditor enabled={canAdd} busy={busy} save={form=>act('vpsStartWorkflow',{...form,mode:'safe'})}/>}
   {route==='new'&&ready&&currentSnapshot.canEnroll!==true&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}
   {item&&<ServerDetail key={item.id} item={item} disabled={!ready||busy} busy={busy} act={act} reload={refresh}
-   archiveAllowed={archiveAllowed} archive={()=>archiveEnrollment(item)}/>}
+   archiveAllowed={archiveAllowed} archive={()=>archiveEnrollment(item)} registerAllowed={registerAllowed} register={()=>openRegister(item)}/>}
   {route&&route!=='new'&&!item&&ready&&<p>Запись подготовки отсутствует в текущем списке CONTROL.</p>}
   {!route&&<>
    <label className="field serverSearch"><Search size={17} aria-hidden="true"/><input type="search" aria-label="Поиск серверов" placeholder="Поиск по названию или IP" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-   <ControlInventory needle={needle} control={control}/>
+   <ControlInventory needle={needle} control={control} detachEnabled={nativeReady&&!nativeChoice} onDetach={openDetach}/>
    <section className="serverGroup stack" aria-label="Подготовленные VPS">
     <div className="serverGroupTitle"><h2>Подготовленные VPS</h2><small>История · не проверка доступности</small></div>
     {currentSnapshot?.enabled&&currentSnapshot.canEnroll!==true&&<small>Подготовка новых VPS пока недоступна.</small>}

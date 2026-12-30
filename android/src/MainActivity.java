@@ -277,6 +277,70 @@ public final class MainActivity extends Activity {
                 return prefs().edit().putString("home.nodes.view.v1",next).commit();
             }catch(JSONException | RuntimeException e){return false;}
         }
+        // Only a nonsecret, exact owner registry operation identity. Commit the
+        // nonce before sending a write; never store the signed packet, key or proof.
+        private JSONObject checkedControlPending(String payload) throws JSONException {
+            if(payload==null || payload.length()>4096 || payload.isEmpty())return null;
+            JSONObject input=new JSONObject(payload);
+            if(input.length()!=12 || !(input.opt("schema") instanceof Integer) || input.getInt("schema")!=1 ||
+                !(input.opt("port") instanceof Integer))return null;
+            String[] strings={"operation","confirmAction","planHash","nonce","alias","address","rosterRevision","enrollmentId","serverId","outcome"};
+            for(String key:strings)if(!(input.opt(key) instanceof String))return null;
+            String op=input.getString("operation"),confirm=input.getString("confirmAction");
+            String plan=input.getString("planHash"),nonce=input.getString("nonce"),alias=input.getString("alias"),ip=input.getString("address");
+            String revision=input.getString("rosterRevision"),enrollment=input.getString("enrollmentId"),server=input.getString("serverId"),outcome=input.getString("outcome");
+            int port=input.getInt("port");
+            if(!plan.matches("[a-f0-9]{64}") || !revision.matches("[a-f0-9]{64}") || !nonce.matches("[a-f0-9]{32}") ||
+                ip.isEmpty() || !ip.matches("[0-9A-Fa-f:.]{1,46}") || port<1 || port>65535 ||
+                alias.isEmpty() || alias.length()>160 || !alias.equals(alias.trim()))return null;
+            for(int i=0;i<alias.length();i++)if(Character.isISOControl(alias.charAt(i)))return null;
+            if("add".equals(op)){
+                if(!"REGISTER_CONTROL_SERVER".equals(confirm) || !alias.matches("[a-z0-9][a-z0-9-]{0,62}") ||
+                    !enrollment.matches("[a-f0-9]{32}") || !server.isEmpty())return null;
+            }else if("detach".equals(op)){
+                if(!"DETACH_CONTROL_REGISTRATION_ONLY".equals(confirm) || !server.matches("[a-f0-9]{64}") || !enrollment.isEmpty())return null;
+            }else return null;
+            if(!"UNKNOWN".equals(outcome) && !"HOLD".equals(outcome) && !"COMMITTED".equals(outcome) && !"ROLLED_BACK".equals(outcome))return null;
+            JSONObject result=new JSONObject().put("schema",1).put("port",port);
+            for(String key:strings)result.put(key,input.getString(key));
+            return result;
+        }
+        @JavascriptInterface public synchronized String controlRegistryPending(){
+            if(!unlocked)return "";
+            try{return prefs().getString("control.registry.pending.v1","");}
+            catch(RuntimeException failure){return "!";}
+        }
+        @JavascriptInterface public synchronized boolean saveControlRegistryPending(String payload){
+            if(!unlocked)return false;
+            try{
+                JSONObject next=checkedControlPending(payload);
+                if(next==null)return false;
+                String saved=prefs().getString("control.registry.pending.v1","");
+                if(!saved.isEmpty()){
+                    JSONObject prior=checkedControlPending(saved);
+                    if(prior==null)return false;
+                    java.util.Iterator<String> keys=prior.keys();
+                    while(keys.hasNext()){
+                        String key=keys.next();
+                        if(!"outcome".equals(key) && !prior.get(key).equals(next.get(key)))return false;
+                    }
+                    String before=prior.getString("outcome"),after=next.getString("outcome");
+                    if(("COMMITTED".equals(before)||"ROLLED_BACK".equals(before))&&!before.equals(after))return false;
+                    if("HOLD".equals(before)&&"UNKNOWN".equals(after))return false;
+                }else if(!"UNKNOWN".equals(next.getString("outcome")))return false;
+                return prefs().edit().putString("control.registry.pending.v1",next.toString()).commit();
+            }catch(JSONException | RuntimeException failure){return false;}
+        }
+        @JavascriptInterface public synchronized boolean clearControlRegistryPending(String planHash,String nonce){
+            if(!unlocked || planHash==null || nonce==null || !planHash.matches("[a-f0-9]{64}") || !nonce.matches("[a-f0-9]{32}"))return false;
+            try{
+                JSONObject prior=checkedControlPending(prefs().getString("control.registry.pending.v1",""));
+                if(prior==null || !planHash.equals(prior.getString("planHash")) || !nonce.equals(prior.getString("nonce")))return false;
+                String outcome=prior.getString("outcome");
+                if(!"COMMITTED".equals(outcome) && !"ROLLED_BACK".equals(outcome))return false;
+                return prefs().edit().remove("control.registry.pending.v1").commit();
+            }catch(JSONException | RuntimeException failure){return false;}
+        }
         @JavascriptInterface public String theme(){return prefs().getString("theme","taiga");}
         @JavascriptInterface public void paint(String value){
             prefs().edit().putString("theme",value).apply();
