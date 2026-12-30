@@ -82,7 +82,7 @@ export function NodeHistory({uuid}){
     {Object.entries(METRICS).map(([id,info])=><button type="button" key={id} aria-pressed={id===metricId} onClick={()=>{setMetric(id);setCursor(null)}}>{info.label}</button>)}
    </div>
    {phase==='stale'&&<small className="nodeHistStale" role="status">История устарела · {date(state.data.generatedAt)}<button type="button" onClick={()=>retry(n=>n+1)}>Обновить</button></small>}
-   <div className="nodeHistCaption"><small>{metricId==='users'?'Уникальные за 10 мин':metricId==='cpu'?'CPU за интервал, %':'Средняя скорость, Мбит/с'}</small><small>Покрытие {coverage}/{expected}</small></div>
+   <div className="nodeHistCaption"><small>{metricId==='users'?'Активные за 10 мин':metricId==='cpu'?'CPU за интервал, %':'Средняя скорость, Мбит/с'}</small><small>Покрытие {coverage}/{expected}</small></div>
    <Chart metric={metric} period={period} active={active} change={index=>setCursor({key,id:metricId,index})}/>
    <div className="nodeHistInspect" aria-live="polite">
     <small>{date(b.start)} — {date(b.end)} · {qualityLabel(b.quality)} ({b.count}/{b.expected})</small>
