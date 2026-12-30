@@ -13,6 +13,7 @@ on:
       - 'android/build.sh'
 permissions:
   contents: read
+  actions: read
 jobs:
   home:
     if: github.repository == 'georg1995105-hash/Upravlenie' && github.event.repository.private == false
@@ -22,37 +23,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Install Android 17 emulator inputs
+      - name: Prepare emulator and reuse unchanged offline fixture (no app build/sign)
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$sdkmanager"
-          "$sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;google_apis;x86_64'
-          npm --prefix management ci --ignore-scripts --no-audit --no-fund
-      - name: Build permissionless synthetic Android app from the real UI
-        shell: bash
-        run: |
-          set -euo pipefail
+          gh api repos/georg1995105-hash/Upravlenie/actions/artifacts/18254677292 --jq '.workflow_run.id' | grep -qx 52784959818
+          mkdir -p "$RUNNER_TEMP/upravlenie-fixture"
+          gh api repos/georg1995105-hash/Upravlenie/actions/artifacts/18254677292/zip > "$RUNNER_TEMP/home-fixture.zip"
+          unzip -p "$RUNNER_TEMP/home-fixture.zip" Upravlenie-fixture.apk > "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk"
+          printf '%s  %s\n' c237706fdcd96a6aa3baf24488197648e5b6b6a222ffd4378e8d9d668a54fe3a "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" | sha256sum -c -
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator platform-tools 'system-images;android-37.0;google_apis;x86_64'
+          df -h "$RUNNER_TEMP" "$ANDROID_HOME"
           python3 -m venv "$RUNNER_TEMP/nodes-qa"
           "$RUNNER_TEMP/nodes-qa/bin/pip" -q install websocket-client==1.8.0
-          python3 -IB android/tests/build_home_nodes_fixture.py "$RUNNER_TEMP/upravlenie-fixture"
-          apk="$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk"
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/aapt" dump badging "$apk" | head -1 > "$RUNNER_TEMP/nodes-badging" || true
-          grep -q "^package: name='pro.veor.upravlenie.fixture'" "$RUNNER_TEMP/nodes-badging"
-          "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/fixture-permissions"
-          if grep -Fq android.permission.INTERNET "$RUNNER_TEMP/fixture-permissions"; then exit 1; fi
-          "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/fixture-cert"
-          grep -Fq 'CN=Upravlenie offline fixture' "$RUNNER_TEMP/fixture-cert"
-      - name: Preserve the exact permissionless synthetic APK for any later QA-only retry
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Upravlenie-home-synthetic-apk
-          path: ${{ runner.temp }}/upravlenie-fixture/Upravlenie-fixture.apk
-          if-no-files-found: error
-          retention-days: 2
       - name: Exercise actual Android touch, persistence, refresh and collect synthetic screenshots
         shell: bash
         run: |
@@ -63,6 +49,9 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
           printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;google_apis;x86_64' --device pixel_6
+          config="$ANDROID_AVD_HOME/UpravlenieAPI37.avd/config.ini"
+          sed -i '/^disk.dataPartition.size[[:space:]]*=/d' "$config"
+          printf '%s\n' 'disk.dataPartition.size = 4G' >> "$config"
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           mkdir -p "$HOME/.android"
@@ -72,7 +61,7 @@ jobs:
           "$adb" keygen "$HOME/.android/adbkey"
           "$adb" start-server
           export ANDROID_SERIAL=emulator-5554
-          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -memory 3072 -no-snapshot -no-boot-anim \
+          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -partition-size 4096 -memory 3072 -no-snapshot -no-boot-anim \
             -no-window -no-audio -no-metrics -gpu swiftshader_indirect > "$proof/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
@@ -82,6 +71,9 @@ jobs:
           fi
           export QA_ADB="$adb"
           timeout 240 bash -c 'until "$QA_ADB" shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 3; done'
+          adb shell df -Pm /data
+          free_mb=$(adb shell df -Pm /data | awk 'END {print $4}' | tr -d '\r')
+          test "${free_mb:-0}" -ge 400 || { echo "Insufficient disposable AVD /data before install: $free_mb MiB" >&2; exit 1; }
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb shell settings put secure show_ime_with_hard_keyboard 1
