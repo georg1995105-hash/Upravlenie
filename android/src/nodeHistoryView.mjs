@@ -74,3 +74,23 @@ export function exactValue(metric,value){
  const text=String(value).replace('.',',')
  return text+(metric.id==='cpu'?' %':metric.id==='users'?'':' бит/с')
 }
+
+/** Human-readable inspector presentation only. Keep the original samples for
+ * validation, chart geometry, extrema, timestamps and precise export/debug. */
+const historyDecimal = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2})
+const historyInteger = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0})
+const historyScientific = new Intl.NumberFormat('ru-RU',{notation:'scientific',maximumFractionDigits:2})
+const readableNumber = value => value>0&&value<.01?'< 0,01':
+ (value>=1e6?historyScientific:historyDecimal).format(value)
+export function displayHistoryValue(metric,value){
+ const id=metric?.id
+ if(!Object.prototype.hasOwnProperty.call(METRICS,id)||!number(id,value))return '—'
+ if(id==='users')return historyInteger.format(value)
+ if(id==='cpu'){
+  if(value>99.99&&value<100)return '> 99,99 %'
+  return readableNumber(value)+' %'
+ }
+ const [factor,unit]=value>=1e12?[1e12,'Тбит/с']:value>=1e9?[1e9,'Гбит/с']:
+  value>=1e6?[1e6,'Мбит/с']:value>=1e3?[1e3,'кбит/с']:[1,'бит/с']
+ return readableNumber(value/factor)+' '+unit
+}

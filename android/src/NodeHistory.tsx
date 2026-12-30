@@ -1,6 +1,6 @@
 import React from 'react'
 import {api} from './request'
-import {METRICS,normalizeHistory,selectedBucket,mostRecentBucket,chartCeiling,qualityLabel,exactValue,sourceFreshness} from './nodeHistoryView.mjs'
+import {METRICS,normalizeHistory,selectedBucket,mostRecentBucket,chartCeiling,qualityLabel,displayHistoryValue,sourceFreshness} from './nodeHistoryView.mjs'
 
 const date = at => new Date(at*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'})
 const tick = at => new Date(at*1000).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'})
@@ -90,8 +90,8 @@ export function NodeHistory({uuid}){
    <Chart metric={metric} period={period} active={active} change={index=>setCursor({key,id:metricId,index})}/>
    <div className="nodeHistInspect" aria-live="polite">
     <small>{date(b.start)} — {date(b.end)} · {qualityLabel(b.quality)} ({b.count}/{b.expected})</small>
-    {b.count>0?<><div className="nodeHistValues"><strong>{exactValue(metric,b.latest.value)}</strong><small>Замер {date(b.latest.at)}</small></div>
-     {b.count>1&&<div className="nodeHistRange"><small>Мин. {exactValue(metric,b.min.value)} · {date(b.min.at)}</small><small>Макс. {exactValue(metric,b.max.value)} · {date(b.max.at)}</small></div>}</>:<small>{b.quality==='offline'?'Измерение не подтверждено':'Нет подтверждённого значения'}</small>}
+    {b.count>0?<><div className="nodeHistValues"><strong>{displayHistoryValue(metric,b.latest.value)}</strong><small>Замер {date(b.latest.at)}</small></div>
+     {b.count>1&&<div className="nodeHistRange"><small>Мин. {displayHistoryValue(metric,b.min.value)} · {date(b.min.at)}</small><small>Макс. {displayHistoryValue(metric,b.max.value)} · {date(b.max.at)}</small></div>}</>:<small>{b.quality==='offline'?'Измерение не подтверждено':'Нет подтверждённого значения'}</small>}
    </div>
   </>}
  </section>

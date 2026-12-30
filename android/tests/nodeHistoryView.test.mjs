@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {METRICS,TIMINGS,normalizeHistory,selectedBucket,mostRecentBucket,exactValue,chartCeiling,qualityLabel,sourceFreshness} from '../src/nodeHistoryView.mjs'
+import {METRICS,TIMINGS,normalizeHistory,selectedBucket,mostRecentBucket,exactValue,displayHistoryValue,chartCeiling,qualityLabel,sourceFreshness} from '../src/nodeHistoryView.mjs'
 const uuid='12345678-0000-4000-8000-0123456789ab',end=1800000000
 function fixture(period='24h'){
  const [span,width]=TIMINGS[period],start=end-span
@@ -50,4 +50,33 @@ test('projection freshness is not freshness of the original source',()=>{
  assert.equal(sourceFreshness({...metric,latestAt:end-2400},end),'fresh')
  assert.equal(sourceFreshness({...metric,latestAt:end-2401},end),'stale')
  assert.equal(sourceFreshness({...metric,latestAt:end+1},end),'unknown')
+})
+
+test('human inspector labels, honest nonzero limits and unchanged raw values',()=>{
+ const label=(id,v)=>displayHistoryValue({id},v).replace(/\u00a0|\u202f/g,' ')
+ assert.equal(label('cpu',9.542614942039593),'9,54 %')
+ assert.equal(label('cpu',0),'0 %')
+ assert.equal(label('cpu',100),'100 %')
+ assert.equal(label('cpu',.0002),'< 0,01 %')
+ assert.equal(label('cpu',99.999),'> 99,99 %')
+ assert.equal(label('cpu',101),'—')
+ assert.equal(label('cpu',NaN),'—')
+ assert.equal(label('users',123456),'123 456')
+ assert.equal(label('users',0),'0')
+ assert.equal(label('users',1.25),'—')
+ assert.equal(label('down',1234567.25),'1,23 Мбит/с')
+ assert.equal(label('up',1500),'1,5 кбит/с')
+ assert.equal(label('up',987.65),'987,65 бит/с')
+ assert.equal(label('down',.002),'< 0,01 бит/с')
+ assert.equal(label('down',0),'0 бит/с')
+ assert.equal(label('up',2.4e9),'2,4 Гбит/с')
+ assert.equal(label('up',2.4e12),'2,4 Тбит/с')
+ assert.equal(label('up',-1),'—')
+ assert.equal(label('unknown',1),'—')
+ assert.equal(exactValue({id:'cpu'},9.542614942039593),'9,542614942039593 %')
+ assert.equal(exactValue({id:'down'},1234567.25),'1234567,25 бит/с')
+ const raw=fixture(),before=JSON.stringify(raw),metric=raw.metrics[0]
+ displayHistoryValue(metric,9.542614942039593)
+ assert.equal(JSON.stringify(raw),before)
+ assert.equal(chartCeiling(metric),100)
 })

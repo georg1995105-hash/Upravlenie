@@ -361,7 +361,9 @@ dialog::backdrop{background:#060d1ba3}
 .nodeHistHeadline strong{font-size:15px}.nodeHistory small{font-size:11px;color:var(--quiet);line-height:1.35}
 .nodeHistPeriods,.nodeHistMetrics{display:flex;gap:4px;flex-wrap:wrap}
 .nodeHistPeriods button,.nodeHistMetrics button,.nodeHistEmpty button,.nodeHistStale button{border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--quiet);font:inherit;font-size:12px;min-height:34px;padding:4px 8px;white-space:nowrap}
-.nodeHistMetrics button{flex:1;min-width:0;padding:4px;font-size:11px}.nodeHistory button[aria-pressed=true]{color:var(--fg);background:var(--hi);border-color:color-mix(in srgb,var(--accent) 58%,transparent)}
+.nodeHistMetrics button{box-sizing:border-box;flex:1 1 calc(50% - 2px);min-width:min(100%,8.5em);max-width:100%;min-height:44px;padding:6px 8px;font-size:12px;line-height:1.2;white-space:normal;overflow-wrap:anywhere;text-align:center}
+@media(min-width:640px){.nodeHistMetrics button{flex-basis:calc(25% - 3px)}}
+.nodeHistory button[aria-pressed=true]{color:var(--fg);background:var(--hi);border-color:color-mix(in srgb,var(--accent) 58%,transparent)}
 .nodeHistChart{display:block;width:100%;height:auto;max-height:160px;touch-action:pan-y;outline:0}.nodeHistChart:focus-visible{outline:2px solid var(--accent);border-radius:8px}
 .nodeHistGrid{stroke:var(--line);stroke-width:1}.nodeHistTick{fill:var(--quiet);font-size:9px}
 .nodeHistSelect{fill:var(--wash)}.nodeHistGap{stroke:var(--quiet);stroke-width:1;opacity:.34;stroke-dasharray:1.2 1.5}.nodeHistGap.offline{stroke:#f6a8b2}.nodeHistGap.invalid{stroke:#ffd3a0}
