@@ -391,7 +391,7 @@ export function Expenses(){
  <b>{n.name||'Сервер '+n.id}</b><span>{n.price||(!n.name?'Добавить':'Без цены')}</span><PenLine size={15}/></button>
  {n.name&&edit!==slotKey(n.id)&&n.due&&<small>Оплата · {dateLabel(n.due)}</small>}
  {n.name&&edit!==slotKey(n.id)&&n.url&&<a href={n.url} target="_self">Сайт хостинга</a>}
- {edit===slotKey(n.id)&&<form className="stack" onSubmit={ev=>{ev.preventDefault();save('expenseSlot',{id:n.id,name:form.name,price:price(),due:form.due,url:form.url.trim()})}}>
+ {edit===slotKey(n.id)&&<form className="stack" onSubmit={ev=>{ev.preventDefault();save('expenseSlot',{id:n.id,name:form.name,price:price(),due:form.due,url:form.url.trim(),...(n.dueEditable===true?{dueExplicit:true}:{})})}}>
  <label className="field">Название<input value={form.name} maxLength={80} required onChange={ev=>set('name',ev.target.value)}/></label>
  {priceInput}
  {dueInput}
