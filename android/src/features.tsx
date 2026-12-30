@@ -1,3 +1,4 @@
+import {shopFeed,needsRefresh} from './shopFreshness.mjs'
 import {nextCopy,copyChosen} from './subscriptionCopy.mjs'
 import React,{useEffect,useState} from 'react'
 import {api,dateText} from './request'
@@ -178,8 +179,20 @@ function revenue(shop,period){
  return {paid,count:rub.length,total:rub.reduce((v,p)=>v+Math.round(p.price*100),0)/100,
   renew:rub.filter(p=>p.kind==='RENEW').length,range:fmt(first)+(fmt(first)===fmt(end)?'':' – '+fmt(end))}
 }
+function useShopFeed(){
+ const [snapshot,setSnapshot]=useState(null),[error,fail]=useState(''),[busy,setBusy]=useState(false)
+ const feed=React.useRef(null)
+ useEffect(()=>{
+  const f=shopFeed({visible:()=>!document.hidden,timer:setTimeout,clear:clearTimeout,
+   read:()=>api('shop'),busy:setBusy,ok:x=>{setSnapshot(x);fail('')},error:fail})
+  feed.current=f
+  document.addEventListener('visibilitychange',f.wake);window.addEventListener('online',f.wake);window.addEventListener('focus',f.wake);f.refresh()
+  return ()=>{feed.current=null;f.stop();document.removeEventListener('visibilitychange',f.wake);window.removeEventListener('online',f.wake);window.removeEventListener('focus',f.wake)}
+ },[])
+ return [snapshot,error,()=>feed.current?.refresh(),busy]
+}
 export function Shop(){
- const [s,e,r]=useLoad('shop',180000),[tab,show]=useState('paid'),[q,set]=useState(''),[max,more]=useState(15),[focus,view]=useState(null)
+ const [s,e,r,busy]=useShopFeed(),[tab,show]=useState('paid'),[q,set]=useState(''),[max,more]=useState(15),[focus,view]=useState(null)
  const [period,choose]=useState(preferences.period),[sort,order]=useState(preferences.clientOrder)
  const [people,problem,reload]=useLoad(tab==='clients'?'subscriptions':'',30000)
  if(!s)return <Wait error={e} retry={r}/>
@@ -203,7 +216,8 @@ export function Shop(){
  <p>Оплат в рублях · {periodData.count}　Продлений · {periodData.renew}</p>
  <Chips list={periods} value={period} set={v=>{preferences.period=v;choose(v);more(15);set('');show('paid')}}/>
  </section>
- <small>Данные на {df(s.at*1000)} · расчёт по Москве</small>
+  <div className="row"><small aria-live="polite">{e||needsRefresh(s.at)?'Последние полученные данные':'Данные магазина'}: {df(s.at*1000)} · МСК</small>
+  <button type="button" className="small" aria-label="Обновить платежи" title="Обновить платежи" disabled={busy} onClick={r}><RefreshCw size={18}/></button></div>
  <Chips value={tab} set={x=>{show(x);more(15);set('')}} list={[['paid','Платежи'],['clients','Клиенты'],['issues','Проверить · '+problems.length]]}/>
  {tab==='clients'&&<>
   <Ordering value={sort} set={v=>{preferences.clientOrder=v;order(v);more(15)}}/>
