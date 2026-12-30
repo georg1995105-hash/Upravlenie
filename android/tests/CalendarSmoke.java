@@ -34,6 +34,26 @@ public class CalendarSmoke extends Activity {
                 return;
             }
             LocalDate today=RentalDates.today(Instant.now());
+            if(getIntent().getBooleanExtra("schedule",false)){
+                PaymentCalendar.disable(this);
+                LocalDate dueDate=today.plusDays(4);
+                JSONArray slots=new JSONArray().put(new JSONObject().put("id",3).put("name","Closed activity fixture").put("due",dueDate.toString()).put("dueSource","manual"));
+                JSONObject data=new JSONObject().put("nodes",new JSONArray()).put("slots",slots).put("services",new JSONArray())
+                    .put("review",new JSONObject().put("exclusions",new JSONArray()));
+                String projected=PaymentCalendar.project(new JSONObject().put("budget",data));
+                check(PaymentCalendar.save(this,projected,true)&&reached(0),"future schedule no early alert");
+                JSONObject item=new JSONArray(projected).getJSONObject(0);
+                JSONObject status=new JSONObject(PaymentCalendar.status(this));
+                check(today.plusDays(1).toString().equals(status.getString("next")),"future D-3 day");
+                Log.i("CalendarSmoke","PASS schedule "+item.getString("tag")+" at "+RentalDates.reminderAt(dueDate).toEpochMilli());return;
+            }
+            if(getIntent().getBooleanExtra("verifyScheduled",false)){
+                check(PaymentCalendar.enabled(this)&&reached(1),"notification delivered while activity closed");
+                JSONArray rows=new JSONArray(getSharedPreferences("renewal-reminders",MODE_PRIVATE).getString("calendar-v13","[]"));
+                check(rows.length()==1&&getSharedPreferences("renewal-reminders",MODE_PRIVATE).contains(rows.getJSONObject(0).getString("tag")),"durable delivery marker");
+                PaymentCalendar.refresh(this);check(reached(1),"scheduled notification dedup after restart");
+                Log.i("CalendarSmoke","PASS closed activity delivery and durable dedup");return;
+            }
             if(getIntent().getBooleanExtra("blocked",false)){
                 check(PaymentCalendar.enabled(this)&&!PaymentCalendar.allowed(this),"fixture permission denied");
                 JSONArray slots=new JSONArray().put(new JSONObject().put("id",2).put("name","Permission fixture").put("due",today.toString()).put("dueSource","manual"));
