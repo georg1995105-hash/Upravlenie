@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {shopFeed,needsRefresh,POLL_MS,shopTime} from '../src/shopFreshness.mjs'
+import {shopFeed,needsRefresh,POLL_MS,shopTime,shopPaidTime} from '../src/shopFreshness.mjs'
 const snapshot=(at,rows=[])=>({at,clients:[],payments:rows})
 function harness(){
  let now=0,id=0,visible=true,reads=0,latest=null,err='',busy=false,timer=null,fulfill,reject
@@ -30,3 +30,10 @@ test('disconnect, hidden tab, re-open, stale/backward snapshot and disposal',asy
 })
 
 test('Moscow source time is independent of handset timezone',()=>{assert.match(shopTime(1767223800),/02:30/);assert.equal(shopTime(0),'Нет данных')})
+
+test('paid event shows its Moscow minute, even across a UTC day boundary or input offset',()=>{
+ assert.equal(shopPaidTime('2026-12-29T22:04:59Z'),shopTime(Date.parse('2026-12-29T22:04:59Z')/1000)+' · МСК')
+ assert.match(shopPaidTime('2026-12-29T22:04:59Z'),/30.12.2026.*01:04.*МСК/)
+ assert.equal(shopPaidTime('2026-12-30T01:04:59+03:00'),shopPaidTime('2026-12-29T22:04:59Z'))
+ assert.equal(shopPaidTime('invalid'),'Нет данных')
+})

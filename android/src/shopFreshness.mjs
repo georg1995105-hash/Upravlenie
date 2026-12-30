@@ -27,3 +27,6 @@ export function shopFeed(io){
 }
 const msk=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})
 export const shopTime=seconds=>Number.isFinite(seconds)&&seconds>0?msk.format(seconds*1000):'Нет данных'
+
+// Payment timestamps are instants; render them in the same zone as the Shop range and snapshot.
+export const shopPaidTime=value=>{const ms=Date.parse(value);return Number.isFinite(ms)&&ms>0?shopTime(ms/1000)+' · МСК':'Нет данных'}

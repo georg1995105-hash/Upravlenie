@@ -1,4 +1,4 @@
-import {shopFeed,needsRefresh,shopTime} from './shopFreshness.mjs'
+import {shopFeed,needsRefresh,shopTime,shopPaidTime} from './shopFreshness.mjs'
 import {nextCopy,copyChosen} from './subscriptionCopy.mjs'
 import React,{useEffect,useState} from 'react'
 import {api,dateText} from './request'
@@ -183,7 +183,7 @@ function useShopFeed(){
  const [snapshot,setSnapshot]=useState(null),[error,fail]=useState(''),[busy,setBusy]=useState(false)
  const feed=React.useRef(null)
  useEffect(()=>{
-  const f=shopFeed({visible:()=>!document.hidden,timer:setTimeout,clear:clearTimeout,
+  const f=shopFeed({visible:()=>!document.hidden,timer:(fn,delay)=>window.setTimeout(fn,delay),clear:id=>window.clearTimeout(id),
    read:()=>api('shop'),busy:setBusy,ok:x=>{setSnapshot(x);fail('')},error:fail})
   feed.current=f
   document.addEventListener('visibilitychange',f.wake);window.addEventListener('online',f.wake);window.addEventListener('focus',f.wake);f.refresh()
@@ -232,7 +232,7 @@ export function Shop(){
  {!list.length&&<p className="card">{tab==='issues'&&!q?'Зависших оплат не найдено':'Нет записей'}</p>}
  {list.slice(0,max).map((x,i)=>{
  const client=x.client?index.get(x.client):x
- return <button key={x.id??i} className="card row pay" disabled={!!focus||!client} onClick={()=>{view(client);more(15);window.scrollTo(0,0)}}><div><b>{label(client)}</b>{x.client?<><small>{x.plan||kinds[x.kind]} · {kinds[x.kind]||x.kind}</small><small>{df(x.date)}</small></>:<><small>Telegram ID · {x.tg||'—'}</small><small className={sort==='last'&&x.online?'lastVPN':''}>{sort==='last'&&x.online?vpnTime(x.online):'Регистрация · '+df(x.created)}</small></>}</div>{x.client?<b className="mint">{x.currency==='RUB'?money(x.price):x.price+' '+x.currency}</b>:<ChevronRight size={18}/>}</button>
+ return <button key={x.id??i} className="card row pay" disabled={!!focus||!client} onClick={()=>{view(client);more(15);window.scrollTo(0,0)}}><div><b>{label(client)}</b>{x.client?<><small>{x.plan||kinds[x.kind]} · {kinds[x.kind]||x.kind}</small><small>{shopPaidTime(x.date)}</small></>:<><small>Telegram ID · {x.tg||'—'}</small><small className={sort==='last'&&x.online?'lastVPN':''}>{sort==='last'&&x.online?vpnTime(x.online):'Регистрация · '+df(x.created)}</small></>}</div>{x.client?<b className="mint">{x.currency==='RUB'?money(x.price):x.price+' '+x.currency}</b>:<ChevronRight size={18}/>}</button>
  })}
  {max<list.length&&<button className="action" onClick={()=>more(max+30)}>Показать ещё</button>}</div>
 }
