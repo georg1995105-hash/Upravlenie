@@ -35,43 +35,21 @@ jobs:
               if 'run' in step: subprocess.run(['bash','-n'],input=step['run'],text=True,check=True)
           PY
           node --test android/tests/shopFreshness.test.mjs android/tests/shopConfirmation.contract.test.mjs
-      - name: Fetch pinned old fixture; build new candidate fixture once; pair synthetic signatures
+      - name: Verify preserved A/B pair by immutable run and payload checksums; no build or signing
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          gh api repos/georg1995105-hash/Upravlenie/actions/artifacts/18254677292 --jq '.workflow_run.id' | grep -qx 52784959818
-          mkdir -p "$RUNNER_TEMP/upravlenie-fixture"
-          gh api repos/georg1995105-hash/Upravlenie/actions/artifacts/18254677292/zip > "$RUNNER_TEMP/home-fixture.zip"
-          unzip -p "$RUNNER_TEMP/home-fixture.zip" Upravlenie-fixture.apk > "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk"
-          printf '%s  %s\n' c237706fdcd96a6aa3baf24488197648e5b6b6a222ffd4378e8d9d668a54fe3a "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" | sha256sum -c -
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
-          df -h "$RUNNER_TEMP" "$ANDROID_HOME"
-          npm --prefix management ci --ignore-scripts --no-audit --no-fund
-          python3 -IB android/tests/combined_fixture.py "$RUNNER_TEMP/candidate-unsigned-fixture"
-      - name: Retain original current synthetic fixture before pairing
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Upravlenie-offline-original-current
-          path: ${{ runner.temp }}/candidate-unsigned-fixture/Upravlenie-fixture.apk
-          if-no-files-found: error
-          retention-days: 2
-      - name: Sign and compare BOTH offline payloads before provisioning AVD
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -IB android/tests/combined_sign.py "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" "$RUNNER_TEMP/candidate-unsigned-fixture/Upravlenie-fixture.apk" "$RUNNER_TEMP/fixture-pair"
+          gh api repos/georg1995105-hash/Upravlenie/actions/artifacts/18257593025 --jq '.workflow_run.id' | grep -qx 52790936119
+          mkdir -p "$RUNNER_TEMP/fixture-pair"
+          gh api repos/georg1995105-hash/Upravlenie/actions/artifacts/18257593025/zip > "$RUNNER_TEMP/exact-ab.zip"
+          unzip -q "$RUNNER_TEMP/exact-ab.zip" -d "$RUNNER_TEMP/fixture-pair"
+          (cd "$RUNNER_TEMP/fixture-pair"; printf '%s  %s\n' 80a1a789c9c2428ea2f6e6c6fc679740b2d79d0d9af89f9bd1570806816212c2 candidate.apk fc468cd024649d655cb29ddd0130642e5d639f0b1f41c617dd8193c439ae2df1 previous.apk | sha256sum -c -)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator platform-tools 'system-images;android-37.0;default;x86_64'
           python3 -m venv "$RUNNER_TEMP/nodes-qa"
           "$RUNNER_TEMP/nodes-qa/bin/pip" -q install websocket-client==1.8.0
-      - name: Retain both synthetic QA packages for exact non-building retry only
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Upravlenie-offline-AB-fixture-pair
-          path: ${{ runner.temp }}/fixture-pair/*.apk
-          if-no-files-found: error
-          retention-days: 2
       - name: Exercise actual Android touch, persistence, refresh and collect synthetic screenshots
         shell: bash
         run: |
@@ -113,7 +91,12 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
-          "$RUNNER_TEMP/nodes-qa/bin/python" -IB android/tests/combined_home_shop.py "$RUNNER_TEMP/fixture-pair/candidate.apk" "$proof" "$RUNNER_TEMP/fixture-pair/previous.apk"
+          rc=0
+          "$RUNNER_TEMP/nodes-qa/bin/python" -IB android/tests/combined_home_shop.py "$RUNNER_TEMP/fixture-pair/candidate.apk" "$proof" "$RUNNER_TEMP/fixture-pair/previous.apk" || rc=$?
+          adb shell dumpsys window | grep -m2 -E 'mCurrentFocus|mFocusedApp' > "$proof/final-focus.txt" || true
+          adb logcat -d -b crash -t 300 > "$proof/fixture-crash.txt" || true
+          adb logcat -d -t 3000 | grep -E 'AndroidRuntime|chromium|ActivityTaskManager|pro.veor.upravlenie.fixture|RenderProcessGone' | tail -250 > "$proof/fixture-lifecycle.txt" || true
+          exit "$rc"
       - name: Preserve emulator evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

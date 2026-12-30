@@ -8,18 +8,41 @@ def adb(*args,bytes_=False):
  return subprocess.check_output(['adb',*map(str,args)],text=not bytes_,timeout=45)
 def sh(*args):return adb('shell',*args).strip()
 def start(variant=0):
- sh('am','force-stop',pkg);out=sh('am','start','-n',pkg+'/pro.veor.upravlenie.MainActivity','--ei','fixture_nodes_variant',variant)
+ # Never drive a WebView target inherited from the preceding installation or initial document.
+ sh('am','force-stop',pkg);out=sh('am','start','-W','-n',pkg+'/pro.veor.upravlenie.MainActivity','--ei','fixture_nodes_variant',variant)
  assert 'Error' not in out,out
- for _ in range(150):
+ try:adb('forward','--remove','tcp:9333')
+ except subprocess.CalledProcessError:pass
+ deadline=time.monotonic()+44;last='no target';attempt=0
+ while time.monotonic()<deadline:
+  conn=None
   try:
-   pid=sh('pidof',pkg);assert pid
-   adb('forward','tcp:9333','localabstract:webview_devtools_remote_'+pid)
+   attempt+=1;pid=sh('pidof',pkg).split()[0];assert pid.isdigit()
+   assert (pkg in next(x for x in sh('dumpsys','window').splitlines() if 'mCurrentFocus' in x))
+   sock='webview_devtools_remote_'+pid
+   assert sock in sh('cat','/proc/net/unix'),'new process has no WebView socket yet'
+   adb('forward','tcp:9333','localabstract:'+sock)
    pages=json.load(urllib.request.urlopen('http://127.0.0.1:9333/json/list',timeout=2))
    page=next(x for x in pages if x['type']=='page' and x['url'] not in ('','about:blank'))
-   return create_connection(page['webSocketDebuggerUrl'],timeout=8,suppress_origin=True)
+   conn=create_connection(page['webSocketDebuggerUrl'],timeout=3,suppress_origin=True)
+   # Wait for actual stable Home and bridge on this exact process/socket/page. We only replay read-only readiness checks.
+   for req in [-101,-102]:
+    conn.send(json.dumps(dict(id=req,method='Runtime.evaluate',params={'expression':"document.visibilityState==='visible' && document.querySelectorAll('.nodeSlot').length===6 && typeof window.Device==='object'","returnByValue":True})))
+    while True:
+     msg=json.loads(conn.recv())
+     if msg.get('id')==req:break
+    assert msg.get('result',{}).get('result',{}).get('value') is True,'Home still initializing or page replaced'
+    time.sleep(.36)
+   assert sh('pidof',pkg).split()[0]==pid and pkg in next(x for x in sh('dumpsys','window').splitlines() if 'mCurrentFocus' in x)
+   conn.settimeout(8);print('Confirmed foreground ready',pid,page.get('id',''),attempt,flush=True)
+   return conn
   except Exception as exc:
-   last=repr(exc);time.sleep(.35)
- raise AssertionError(('No fixture WebView CDP target',last,sh('dumpsys','webviewupdate')[:1000],sh('cat','/proc/net/unix')[-600:]))
+   last=repr(exc)
+   if conn is not None:
+    try:conn.close(timeout=.15)
+    except Exception:pass
+   time.sleep(.28)
+ raise AssertionError(('Current package never reached a stable foreground Home; see Android logcat',last,sh('dumpsys','webviewupdate')[:800]))
 seq=0
 def cdp(method,params={}):
  global seq
@@ -113,6 +136,7 @@ def shopshot():
 def note(s):
  with (proof/'milestones.txt').open('a') as f:f.write(s+'\n')
  print(s,flush=True)
+adb('logcat','-c')
 assert 'Success' in adb('install','-r',previous)
 ws=start();until("document.querySelectorAll('.nodeSlot').length===6")
 old_id=identity();assert installed_hash()==hashlib.sha256(previous.read_bytes()).hexdigest()
@@ -159,6 +183,7 @@ elapsed=round(time.monotonic()-begin,3);assert elapsed<27
 shopshot();show("button[aria-label='Обновить платежи']");tap("button[aria-label='Обновить платежи']");until("!!document.querySelector('p.error') && document.querySelectorAll('button.pay').length===2")
 tap("button[aria-label='Обновить платежи']");until("!document.querySelector('p.error') && document.querySelectorAll('button.pay').length===2")
 note('Synthetic confirmed purchase + renewal displayed through actual Android Shop within '+str(elapsed)+' s; manual refresh error preserves rows, recovery has no duplicate. Not provider latency.')
+crashlog=adb('logcat','-b','crash','-d','-t','300');assert pkg not in crashlog,('Android crash during acceptance',crashlog[-800:])
 assert not capture_errors,capture_errors
 checks=['regression-old-fails-new-passes-same-install','same-UID-first-install-theme','private-native-prefs-invalid-value-rejected','mode-and-order-return','restart','ID-add-remove-refresh','drag-and-view','check-renew-details','theme-motion-and-reduced-motion','purchase-renew-visible','manual-refresh-preserves-on-error-and-recovery']
 (proof/'result.json').write_text(json.dumps({'sha':os.getenv('GITHUB_SHA'),'run':os.getenv('GITHUB_RUN_ID'),'attempt':os.getenv('GITHUB_RUN_ATTEMPT'),'apk_sha256':installed_hash(),'old_qa_apk':hashlib.sha256(previous.read_bytes()).hexdigest(),'platform':'GitHub-hosted AOSP API37 Android WebView; synthetic fixture, no real provider or physical device','shop_seconds':elapsed,'uid_install_before_after':new_id,'checks':checks,'screens':{k.name:hashlib.sha256(k.read_bytes()).hexdigest() for k in proof.glob('*.png')}},indent=2))
