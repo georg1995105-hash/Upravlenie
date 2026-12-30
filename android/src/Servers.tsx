@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
-import {normalizePanelInventory,rosterPresentation,recordPresentation,matchesSearch,archiveRequest,archiveReceipt,archivedRows,archiveReadback} from './serverInventory.mjs'
+import {normalizeControlRoster,controlRosterProblem,controlEndpoint,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archivedRows,archiveReadback} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
 type VpsForm = {name: string, ip: string, currentPort: number, newPort: number}
@@ -194,7 +194,7 @@ function VpsEditor({enabled, busy, server, save, cancel}: {
   </div>
   {error && <p className="error" role="alert">{error}</p>}
   <button className="action main" disabled={!enabled || busy}>
-   {busy ? 'Сохранение…' : server ? 'Сохранить параметры' : 'Добавить VPS'}
+   {busy ? 'Сохранение…' : server ? 'Сохранить параметры' : 'Начать подготовку'}
   </button>
   {cancel && <button className="action" type="button" disabled={busy} onClick={cancel}>Отмена</button>}
  </form>
@@ -394,87 +394,106 @@ function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archiv
   {canInstall && <button className="action main" disabled={disabled} onClick={() => act('vpsInstallNode', {id: item.serverId})}>
     <Play size={16}/> Установить ноду
   </button>}
-  <section className="serverRecordActions" aria-label="Действия с записью подготовки">
-   {archiveAllowed?confirmArchive?<><small>Убирается только сохранённая запись. VPS у хостинга, нода в панели и DNS не изменяются.</small>
-    <div className="row"><button type="button" className="small" disabled={disabled||busy} onClick={archive}>Убрать запись</button><button type="button" className="small" disabled={busy} onClick={()=>setConfirmArchive(false)}>Отмена</button></div></>:
-    <button type="button" className="small" disabled={disabled||busy} onClick={()=>setConfirmArchive(true)}>Убрать из списка</button>:
-    <small>Убрать запись из списка сейчас недоступно: нужна подтверждённая возможность от CONTROL.</small>}
-  </section>
+   {archiveAllowed&&<section className="serverRecordActions" aria-label="Действия с записью подготовки">
+    {confirmArchive?<><small>Архивируется только сохранённая запись. VPS у хостинга, нода в панели и DNS не изменяются.</small>
+     <div className="row"><button type="button" className="small" disabled={disabled||busy} onClick={archive}>Архивировать запись</button><button type="button" className="small" disabled={busy} onClick={()=>setConfirmArchive(false)}>Отмена</button></div></>:
+     <button type="button" className="small" disabled={disabled||busy} onClick={()=>setConfirmArchive(true)}>В архив</button>}
+   </section>}
   <a href="#servers" className="action">К серверам</a>
  </div>
 }
 
-// Deliberately separate from enrollment records. Existing Home/Node screen's
-// nodes poll stops when Servers is opened. Reuse shared read coalescing.
-function PanelInventory({needle, refreshKey}: {needle:string, refreshKey:number}) {
- const [rows,setRows]=useState<ReturnType<typeof normalizePanelInventory>>(null)
- const [at,setAt]=useState(0),[stale,setStale]=useState(true),[loading,setLoading]=useState(false),[failure,setFailure]=useState(false)
- const reload=useRef<(force?:boolean)=>void>(()=>{})
- const seenRefresh=useRef(refreshKey)
+// Authoritative CONTROL SSH registry, separate from preparation history.
+// A failed, incomplete, expired or unsupported reply never falls back to panel nodes.
+function useControlRoster(){
+ const [raw,setRaw]=useState<ReturnType<typeof normalizeControlRoster>>(null)
+ const [phase,setPhase]=useState('loading')
+ const [loading,setLoading]=useState(false)
+ const reload=useRef(()=>{})
  useEffect(()=>{
   let alive=true,pending=false,rerun=false,generation=0,last=0,mode=''
+  let expiry:ReturnType<typeof setTimeout>|undefined
   const visible=()=>navigator.onLine!==false&&!document.hidden
+  const clearExpiry=()=>{if(expiry!==undefined){clearTimeout(expiry);expiry=undefined}}
+  const unavailable=(why:string)=>{clearExpiry();setRaw(null);setPhase(why)}
   async function load(force=false){
    if(!alive||!visible())return
    if(pending){if(force)rerun=true;return}
-   if(!force&&last&&Date.now()-last<60000)return
+   if(!force&&last&&performance.now()-last<60000)return
    pending=true;const ticket=++generation
    setLoading(true)
    try{
-    const reply=await api('nodes','GET',null,35000)
-    const inventory=normalizePanelInventory(reply)
-    if(inventory===null)throw new Error('invalid_inventory')
+    const reply=force?await readFresh('controlServerRoster',null,35000):await api('controlServerRoster','GET',null,35000)
     if(!alive||ticket!==generation||!visible())return
-    last=Date.now();setAt(last/1000);setRows(inventory);setFailure(false);setStale(false)
+    const now=Math.floor(Date.now()/1000),inventory=normalizeControlRoster(reply,now)
+    last=performance.now()
+    if(!inventory){unavailable(controlRosterProblem(reply,now));return}
+    clearExpiry();setRaw(inventory);setPhase('ready')
+    expiry=setTimeout(()=>{if(alive){unavailable('stale');if(visible())void load(true)}},Math.max(0,inventory.expiresAt*1000-Date.now()))
    }catch{
-    if(alive&&ticket===generation){setFailure(true);setStale(true)}
+    if(alive&&ticket===generation){last=performance.now();unavailable('unavailable')}
    }finally{
     pending=false
     if(alive){setLoading(false);if(rerun&&visible()){rerun=false;void load(true)}}
    }
   }
-  reload.current=load
+  reload.current=()=>{void load(true)}
   const lifecycle=()=>{
    const next=navigator.onLine===false?'offline':document.hidden?'hidden':'visible'
    if(next===mode)return
    mode=next
-   if(next!=='visible'){++generation;setStale(true);if(pending)rerun=true}
+   if(next!=='visible'){++generation;unavailable(next==='offline'?'offline':'stale');if(pending)rerun=true}
    else void load(true)
   }
   lifecycle()
   const timer=setInterval(()=>void load(),60000)
   document.addEventListener('visibilitychange',lifecycle)
   window.addEventListener('online',lifecycle);window.addEventListener('offline',lifecycle)
-  return ()=>{alive=false;++generation;clearInterval(timer);document.removeEventListener('visibilitychange',lifecycle);window.removeEventListener('online',lifecycle);window.removeEventListener('offline',lifecycle);reload.current=()=>{}}
+  return ()=>{alive=false;++generation;clearExpiry();clearInterval(timer);document.removeEventListener('visibilitychange',lifecycle);window.removeEventListener('online',lifecycle);window.removeEventListener('offline',lifecycle);reload.current=()=>{}}
  },[])
- useEffect(()=>{
-  if(seenRefresh.current===refreshKey)return
-  seenRefresh.current=refreshKey;reload.current(true)
- },[refreshKey])
- const fresh=rows!==null&&!stale&&navigator.onLine!==false&&Date.now()/1000-at<=120
- const shown=rows?.filter(row=>matchesSearch([row.name,row.place,row.provider,row.state],needle))
- return <section className="serverGroup stack" aria-label="Ноды панели">
-  <div className="serverGroupTitle"><h2>Ноды панели</h2><small>{at?(fresh?'Ответ панели · ':'Последние данные · ')+timestamp(at):loading?'Получение…':'Нет ответа'}</small></div>
-  {failure&&<small role="status">Не удалось обновить список нод. {rows!==null?'Показаны последние подтверждённые данные.':''}</small>}
-  {rows===null?<small>{loading?'Загружаем ноды…':'Список нод пока недоступен.'}</small>:shown?.length?
-   <div className="card serverList">{shown.map(row=>{
-    const presentation=rosterPresentation(row,fresh)
-    return <a key={row.uuid} href={'#node/'+row.uuid} className="serverRow">
-     <Server className={presentation.positive?'mint':''} size={19} aria-hidden="true"/>
-     <span><b>{row.name}</b>{(row.place||row.provider)&&<small>{[row.place,row.provider].filter(Boolean).join(' · ')}</small>}
-      <small className={presentation.positive?'mint':''}>{presentation.status}</small></span><ChevronRight size={17} aria-hidden="true"/>
-    </a>
-   })}</div>:<small>{rows.length?'Ноды по этому запросу не найдены.':'В панели нет нод.'}</small>}
+ const roster=normalizeControlRoster(raw,Math.floor(Date.now()/1000))
+ return {raw:roster,phase:raw&&!roster?'stale':phase,loading,refresh:()=>reload.current()}
+}
+const controlProblems={
+ loading:'Загружаем реестр CONTROL…',
+ unavailable:'Реестр CONTROL пока недоступен.',
+ incomplete:'Неполный реестр CONTROL. Обновите список.',
+ stale:'Данные реестра устарели. Обновите список.',
+ invalid:'Не удалось подтвердить реестр CONTROL.',
+ offline:'Нет связи с CONTROL.',
+}
+function observationText(row){
+ const observation=controlObservation(row)
+ return observation.label+(observation.at?' · '+timestamp(observation.at):'')
+}
+type ControlRead=ReturnType<typeof useControlRoster>
+function ControlInventory({needle,control}: {needle:string,control:ControlRead}){
+ const roster=control.raw
+ const shown=roster?.items.filter(row=>matchesSearch([row.alias,row.address,String(row.port),controlServerPresentation(row).admission],needle))
+ return <section className="serverGroup stack" aria-label="Серверы CONTROL">
+  <div className="serverGroupTitle"><h2>Серверы CONTROL</h2>{roster&&<small>{needle?shown.length+' из '+roster.items.length:roster.items.length+' зарегистрировано'}</small>}</div>
+  {!roster?<small role="status">{control.loading?'Загружаем реестр CONTROL…':controlProblems[control.phase]||controlProblems.unavailable}</small>:shown?.length?
+   <div className="card serverList" role="list">{shown.map(row=>{
+    const presentation=controlServerPresentation(row)
+    return <div key={row.id} className="serverRow controlRosterRow" role="listitem">
+     <Server size={19} aria-hidden="true"/>
+     <span><b>{row.alias}</b><small>{controlEndpoint(row)}{presentation.route?' · '+presentation.route:''}</small>
+      <small>{presentation.admission}</small><small>{presentation.reachability} · {observationText(row)}</small>
+     </span>
+    </div>
+   })}</div>:<small>{roster.items.length?'Серверы по этому запросу не найдены.':'В реестре CONTROL нет зарегистрированных VPS.'}</small>}
  </section>
 }
 
-function ControlSummary({responded,received,loading,disabled,refresh}: {responded:boolean,received:number,loading:boolean,disabled:boolean,refresh:()=>void}){
+function ControlSummary({control,disabled,refresh}: {control:ControlRead,disabled:boolean,refresh:()=>void}){
+ const roster=control.raw
  return <section className="card serverControl" aria-label="CONTROL, центральный сервер">
-  <Server size={23} className={responded?'mint':''} aria-hidden="true"/>
+  <Server size={23} aria-hidden="true"/>
   <div className="serverControlText"><b>CONTROL</b><small>Центральный сервер</small>
-   <small className={responded?'mint':''}>{responded?'Ответ подтверждён':received?'Последний ответ':'Ответ не подтверждён'}{received?' · '+timestamp(received):''}</small>
+   <small>{roster?'Реестр · '+timestamp(roster.generatedAt):control.loading?'Получение реестра…':'Реестр не подтверждён'}</small>
+   {roster&&<small>Доступность не проверена · {observationText(roster.control)}</small>}
   </div>
-  <button type="button" className="small serverRefresh" aria-label="Обновить серверы" disabled={disabled} onClick={refresh}><RefreshCw size={17} aria-hidden="true"/><span>{loading?'…':'Обновить'}</span></button>
+  <button type="button" className="small serverRefresh" aria-label="Обновить серверы" disabled={disabled} onClick={refresh}><RefreshCw size={17} aria-hidden="true"/><span>{control.loading?'…':'Обновить'}</span></button>
  </section>
 }
 
@@ -483,13 +502,12 @@ export function Servers({route}: {route?: string}) {
  const [loadedScope, setLoadedScope] = useState<string | null>(null)
  const [stale, setStale] = useState(true)
  const [unavailable, setUnavailable] = useState('')
- const [received, setReceived] = useState(0)
  const [loading, setLoading] = useState(false)
  const [busy, setBusy] = useState(false)
  const [error, setError] = useState('')
  const [search, setSearch] = useState('')
  const [archiveNotice,setArchiveNotice]=useState('')
- const [rosterRefreshKey,setRosterRefreshKey]=useState(0)
+ const control=useControlRoster()
  const sequence = useRef(0)
  const polling = useRef(false)
  const inFlightScope = useRef<string | null>(null)
@@ -536,7 +554,6 @@ export function Servers({route}: {route?: string}) {
    setSnapshot(next)
    setLoadedScope(requestedScope)
    setUnavailable('')
-   setReceived(Date.now()/1000)
    setStale(false)
   } catch (failure) {
    if (request !== sequence.current) return
@@ -624,8 +641,8 @@ export function Servers({route}: {route?: string}) {
  }
 
  async function archiveEnrollment(row:Vps){
-  if(mutation.current||latestRoute.current!==row.id||navigator.onLine===false)return
-  const request=archiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000))
+  if(mutation.current||latestRoute.current!==row.id||navigator.onLine===false||document.hidden)return
+  const request=controlArchiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw)
   if(!request){setError('CONTROL не подтвердил возможность убрать эту запись. Обновите состояние.');return}
   mutation.current=true
   interruptedMutation.current=false
@@ -643,8 +660,8 @@ export function Servers({route}: {route?: string}) {
    if(!archiveReadback(next,receipt,Math.floor(Date.now()/1000)))throw new Error('archive_readback_unconfirmed')
    if(mounted.current&&initialRoute===latestRoute.current&&navigator.onLine!==false&&!document.hidden){
     confirmed=true
-    setSnapshot(next);setLoadedScope(null);setReceived(Date.now()/1000);setStale(false);setUnavailable('')
-    setArchiveNotice('Запись убрана из списка. VPS у хостинга, нода и DNS не изменялись.')
+    setSnapshot(next);setLoadedScope(null);setStale(false);setUnavailable('')
+    setArchiveNotice('Запись перенесена в архив. VPS у хостинга, нода и DNS не изменялись.')
     location.hash='#servers'
    }
   }catch{
@@ -659,36 +676,35 @@ export function Servers({route}: {route?: string}) {
  const needle=search.trim()
  const nowSec=Math.floor(Date.now()/1000)
  const shown=rows?.filter(row=>matchesSearch([row.name,row.ip,address(row)],needle))
- const heading=route==='new'?'Новый VPS':'Серверы'
+ const heading=route==='new'?'Подготовка VPS':'Серверы'
  const canAdd=ready&&currentSnapshot.canEnroll===true
- const archiveAllowed=!!item&&!!archiveRequest(currentSnapshot,item,ready&&!busy,nowSec)
+ const archiveAllowed=!!item&&!!controlArchiveRequest(currentSnapshot,item,ready&&!busy,nowSec,control.raw)
  const archived=archivedRows(currentSnapshot,nowSec)
  const archiveShown=archived?.filter(row=>matchesSearch([row.name],needle))
- const responded=!!currentSnapshot&&!stale&&!offline
- const refreshAll=()=>{if(!route)setRosterRefreshKey(k=>k+1);void refresh()}
+ const refreshAll=()=>{control.refresh();void refresh(true)}
  return <section className="stack serverScreen" aria-label={heading}>
   <header className={'serverHeader'+(!route&&canAdd?' hasAdd':'')}>
    <a className="small serverBack" href={route?'#servers':'#home'} aria-label="Назад"><ChevronLeft size={22}/></a>
    <h1 className="page-title">{heading}</h1>
-   {!route&&canAdd&&<a className="small serverEntry" href="#servers/new" aria-label="Добавить VPS"><Plus size={16} aria-hidden="true"/><span className="serverAddLong">Добавить VPS</span><span className="serverAddShort">VPS</span></a>}
+   {!route&&canAdd&&<a className="small serverEntry" href="#servers/new" aria-label="Подготовить VPS"><Plus size={16} aria-hidden="true"/><span className="serverAddLong">Подготовить</span><span className="serverAddShort">VPS</span></a>}
   </header>
-  <ControlSummary responded={responded} received={received} loading={loading} disabled={busy||loading||offline} refresh={refreshAll}/>
-  {unavailable&&<p className="error" role="alert">{unavailable} {currentSnapshot&&'Показаны последние данные.'}</p>}
-  {currentSnapshot?.enabled===false&&!stale&&<p>{reasons.feature_disabled}</p>}
+  <ControlSummary control={control} disabled={busy||loading||control.loading||offline} refresh={refreshAll}/>
+  {unavailable&&<p className="error" role="alert">Подготовка VPS: {unavailable} {currentSnapshot&&'Показаны сохранённые записи подготовки.'}</p>}
+  {currentSnapshot?.enabled===false&&!stale&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}
   {error&&<p className="error" role="alert">{error}</p>}
   {!route&&archiveNotice&&<small className="mint" role="status">{archiveNotice}</small>}
   {route==='new'&&currentSnapshot?.enabled&&currentSnapshot.canEnroll===true&&
    <VpsEditor enabled={canAdd} busy={busy} save={form=>act('vpsStartWorkflow',{...form,mode:'safe'})}/>}
-  {route==='new'&&ready&&currentSnapshot.canEnroll!==true&&<p>CONTROL пока не поддерживает добавление VPS из этой версии приложения.</p>}
+  {route==='new'&&ready&&currentSnapshot.canEnroll!==true&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}
   {item&&<ServerDetail key={item.id} item={item} disabled={!ready||busy} busy={busy} act={act} reload={refresh}
    archiveAllowed={archiveAllowed} archive={()=>archiveEnrollment(item)}/>}
   {route&&route!=='new'&&!item&&ready&&<p>Запись подготовки отсутствует в текущем списке CONTROL.</p>}
   {!route&&<>
    <label className="field serverSearch"><Search size={17} aria-hidden="true"/><input type="search" aria-label="Поиск серверов" placeholder="Поиск по названию или IP" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-   <PanelInventory needle={needle} refreshKey={rosterRefreshKey}/>
-   <section className="serverGroup stack" aria-label="Подготовка VPS">
-    <div className="serverGroupTitle"><h2>Подготовка VPS</h2><small>Записи, не проверка доступности</small></div>
-    {currentSnapshot?.enabled&&currentSnapshot.canEnroll!==true&&<small>Добавление VPS пока недоступно на CONTROL.</small>}
+   <ControlInventory needle={needle} control={control}/>
+   <section className="serverGroup stack" aria-label="Подготовленные VPS">
+    <div className="serverGroupTitle"><h2>Подготовленные VPS</h2><small>История · не проверка доступности</small></div>
+    {currentSnapshot?.enabled&&currentSnapshot.canEnroll!==true&&<small>Подготовка новых VPS пока недоступна.</small>}
     {currentSnapshot?.enabled?(shown?.length?<div className="card serverList">
      {shown.map(row=>{
       const record=recordPresentation(row,nowSec)
