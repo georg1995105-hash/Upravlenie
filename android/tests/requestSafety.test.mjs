@@ -34,3 +34,20 @@ test('read controller preserves last success, coalesces, drops disposed reply; f
  resolve('fresh');await fresh;assert.deepEqual(latest,{v:'fresh',at:123})
  const q=c.refresh();await Promise.resolve();c.stop();resolve('stale');assert.equal(await q,false);assert.equal(latest.v,'fresh')
 })
+test('bounded broker, malformed write response, and failed readback are explicit and never resend',async()=>{
+ const h=harness(),reads=Array.from({length:10},(_,i)=>h.b.request('search&q='+i))
+ await assert.rejects(h.b.request('nodes'),{code:NOT_SENT})
+ for(let i=0;i<10;i++)h.reply(i,{i})
+ assert.equal((await Promise.all(reads)).length,10)
+ const w=h.b.request('expenseRow','PUT',{kind:'node',id:'node'})
+ h.reply(10,null)
+ let failure;await assert.rejects(w,e=>{failure=e;return e.code===WRITE_UNKNOWN})
+ const recovered=await recoverWriteError(failure,'expenseRow',{kind:'node',id:'node'},async()=>{throw Error('offline')})
+ assert.match(recovered.message,/Сверка пока недоступна/);assert.equal(h.sent.filter(x=>x.msg.method!=='GET').length,1)
+})
+test('failed reader preserves last valid data and timeout is not success',async()=>{
+ let reject,resolve,value,error=''
+ const c=makeReadController({read:()=>new Promise((ok,no)=>{resolve=ok;reject=no}),now:()=>1,ok:v=>value=v,fail:e=>error=e})
+ let p=c.refresh();await Promise.resolve();resolve('good');await p
+ p=c.refresh();await Promise.resolve();reject(Error('offline'));assert.equal(await p,false);assert.equal(value,'good');assert.equal(error,'offline')
+})

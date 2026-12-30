@@ -35,6 +35,7 @@ export function createBroker(io){
   if(!entry||!remove(entry))return false
   try{
    const reply=JSON.parse(text)
+   if(reply===null)throw Error('Empty response')
    if(reply?.error){
     if(reply.code===NOT_SENT)entry.no(makeError(NOT_SENT,String(reply.error)))
     else if(!entry.read)entry.no(unknown(reply.code===WRITE_UNKNOWN?'':String(reply.error)))
@@ -44,9 +45,16 @@ export function createBroker(io){
   return true
  }
  async function freshRead(op,body=null,timeout=50000){
+  const limit=timeoutValue(timeout),clock=io.now||(()=>Date.now()),start=clock()
   const key=JSON.stringify([op,'GET',body]),record=reads.get(key)
-  if(record)try{await record.promise}catch{}
-  return request(op,'GET',body,timeout)
+  if(record){
+   let timer
+   try{await Promise.race([record.promise.catch(()=>{}),new Promise((_,reject)=>{timer=io.timer(()=>reject(Error('Сверка не завершена вовремя.')),limit)})])}
+   finally{if(timer!==undefined)io.clear(timer)}
+  }
+  const remaining=limit-(clock()-start)
+  if(remaining<1000)throw Error('Сверка не завершена вовремя.')
+  return request(op,'GET',body,remaining)
  }
  return {request,answer,freshRead}
 }
@@ -68,7 +76,7 @@ export async function recoverWriteError(e,op,body,read){
  if(!path)return e // VPS workflow has its existing scoped authoritative status refresh.
  try{
   e.readback=await read(path)
-  e.message+=' Текущее состояние получено; сравните его с намерением.'
+  e.message+=' Сверка получена; проверьте текущее состояние перед повтором.'
  }catch{e.message+=' Сверка пока недоступна.'}
  return e
 }

@@ -27,5 +27,6 @@ export function monthlyFinance(shop,budget,now=Date.now(),readAt=null){
  const staleShop=needsRefresh(shop.at,now)
  const reliable=sameMonth&&!staleShop&&!staleExpenses&&!incomplete
  const net=reliable?projection.rub.cents-expenses-knownFees:null
+ if(net!==null&&!Number.isSafeInteger(net))throw Error('Сумма вне допустимого диапазона.')
  return {start,end,label:monthCaption(start),rangeLabel:dayCaption(start)+' – '+dayCaption(end),revenue:projection.rub.cents,expenses,knownFees,unknownFees,foreignCurrencies:projection.currencies,net,exactEstimate:net!==null&&unknownFees===0,staleShop,staleExpenses,incomplete,sameMonth,daily}
 }

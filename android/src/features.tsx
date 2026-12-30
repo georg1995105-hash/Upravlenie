@@ -15,22 +15,24 @@ const states={ACTIVE:'Активна',EXPIRED:'Истекла',DISABLED:'Отк�
 const money=x=>Number(x).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽'
 const df=v=>v?dateText(v):'Нет данных'
 export function useLoad(path,interval=0){
- const [data,set]=useState(null),[error,fail]=useState(''),[lastRead,readAt]=useState(null)
- const active=React.useRef(null)
- function run(force=false){return active.current?.refresh(force===true)||Promise.resolve(false)}
+ const [data,set]=useState(null),[error,fail]=useState(''),[lastRead,readAt]=useState(null),[loadedScope,setScope]=useState(path)
+ const active=React.useRef(null),renderedPath=React.useRef(path)
+ renderedPath.current=path
+ function run(force=false){const slot=active.current;return renderedPath.current===path&&slot?.path===path?slot.controller.refresh(force===true):Promise.resolve(false)}
  useEffect(()=>{
-  set(null);fail('');readAt(null)
+  setScope(path);set(null);fail('');readAt(null)
   if(!path){active.current=null;return}
   const controller=makeReadController({read:()=>api(path),now:()=>Date.now(),
-   ok:(x,at)=>{set(x);fail('');readAt(at)},fail})
-  active.current=controller;controller.refresh()
+   ok:(x,at)=>{if(renderedPath.current===path){set(x);fail('');readAt(at)}},fail:e=>{if(renderedPath.current===path)fail(e)}})
+  active.current={path,controller};controller.refresh()
   const tick=()=>{if(!document.hidden)controller.refresh()}
   const timer=interval?window.setInterval(tick,interval):null
   if(interval){document.addEventListener('visibilitychange',tick);window.addEventListener('online',tick)}
-  return ()=>{controller.stop();if(active.current===controller)active.current=null;window.clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('online',tick)}
+  return ()=>{controller.stop();if(active.current?.controller===controller)active.current=null;window.clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('online',tick)}
  },[path,interval])
- function accept(value,at=Date.now()){set(value);fail('');readAt(at)}
- return [data,error,run,set,lastRead,accept]
+ function accept(value,at=Date.now()){if(renderedPath.current===path){set(value);fail('');readAt(at)}}
+ function scopedSet(value){if(renderedPath.current===path)set(value)}
+ return [loadedScope===path?data:null,loadedScope===path?error:'',run,scopedSet,loadedScope===path?lastRead:null,accept]
 }
 function Wait({error,retry}){return <div className="card">{error||'Загрузка…'}{error&&<button type="button" className="small" onClick={retry}>Повторить</button>}</div>}
 export function Chrome({screen,theme}){
