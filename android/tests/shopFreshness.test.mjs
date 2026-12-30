@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {shopFeed,needsRefresh,POLL_MS,shopTime,shopPaidTime} from '../src/shopFreshness.mjs'
 const snapshot=(at,rows=[])=>({at,clients:[],payments:rows})
+const paid=(id,kind)=>({id,kind,price:150,currency:'RUB',date:new Date(100000).toISOString()})
 function harness(){
  let now=0,id=0,visible=true,reads=0,latest=null,err='',busy=false,timer=null,fulfill,reject
  const io={visible:()=>visible,timer(fn,ms){timer={fn,ms,id:++id};return id},clear(i){if(timer?.id===i)timer=null},
@@ -14,9 +15,9 @@ function harness(){
 }
 test('foreground polling and manual refresh include confirmed purchase + renewal; snapshot replacement not append',async()=>{
  const h=harness();await h.start();await h.ok(snapshot(100,[]));assert.equal(h.s.timer.ms,POLL_MS)
- await h.fire();await h.ok(snapshot(115,[{id:'one',kind:'NEW'}]));assert.equal(h.s.latest.payments.length,1)
+ await h.fire();await h.ok(snapshot(115,[paid('one','NEW')]));assert.equal(h.s.latest.payments.length,1)
  const {p}=await h.start();assert.equal(h.f.refresh(),p);h.f.wake();assert.equal(h.s.reads,3)
- const both=[{id:'two',kind:'RENEW'},{id:'one',kind:'NEW'}];await h.ok(snapshot(130,both));assert.deepEqual(h.s.latest.payments,both)
+ const both=[paid('two','RENEW'),paid('one','NEW')];await h.ok(snapshot(130,both));assert.deepEqual(h.s.latest.payments,both)
  await h.start();await h.ok(snapshot(130,both));assert.equal(h.s.latest.payments.length,2)
 })
 test('disconnect, hidden tab, re-open, stale/backward snapshot and disposal',async()=>{
@@ -36,4 +37,8 @@ test('paid event shows its Moscow minute, even across a UTC day boundary or inpu
  assert.match(shopPaidTime('2026-12-29T22:04:59Z'),/30.12.2026.*01:04.*МСК/)
  assert.equal(shopPaidTime('2026-12-30T01:04:59+03:00'),shopPaidTime('2026-12-29T22:04:59Z'))
  assert.equal(shopPaidTime('invalid'),'Нет данных')
+})
+
+test('malformed or duplicate payment snapshot never replaces the last confirmed state',async()=>{
+ const h=harness();await h.start();await h.ok(snapshot(100,[paid('one','NEW')]));await h.start();await h.ok(snapshot(115,[paid('one','NEW'),paid('one','NEW')]));assert.equal(h.s.latest.at,100);assert.match(h.s.err,/повторную/);await h.start();await h.ok(snapshot(130,[paid('two','RENEW')]));assert.equal(h.s.latest.at,130);assert.equal(h.s.latest.payments.length,1)
 })

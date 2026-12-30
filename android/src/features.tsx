@@ -1,4 +1,6 @@
 import {shopFeed,needsRefresh,shopTime,shopPaidTime} from './shopFreshness.mjs'
+import {civilDay,parsePayments,calendarBounds,legacyRange,normalizeRange,paymentDays,projectPeriod} from './shopPeriods.mjs'
+import {ShopPeriodPicker} from './ShopPeriodPicker'
 import {nextCopy,copyChosen} from './subscriptionCopy.mjs'
 import React,{useEffect,useState} from 'react'
 import {api,dateText} from './request'
@@ -66,7 +68,7 @@ function vpnTime(value,never=false){
  const day=date.toDateString()===now.toDateString()?'сегодня':date.toDateString()===yesterday.toDateString()?'вчера':dateText(value,false)
  return 'Последний трафик · '+day+', '+date.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})
 }
-const preferences={peopleOrder:'last',clientOrder:'last',period:'month'}
+const preferences={peopleOrder:'last',clientOrder:'last',period:'month',shopRange:null}
 function SubscriptionCopy({id}){
  const [state,setState]=useState('idle')
  const alive=React.useRef(false),busy=React.useRef(false)
@@ -165,20 +167,6 @@ export function Journal(){
  <span className="mint">{r.kind==='create'?'Создана подписка':r.kind==='detach'?'Отвязано устройство':Date.parse(r.expiry)>Date.parse(r.previous)?'Продление': 'Изменена подписка'}</span>
  {r.previous!==r.expiry&&r.expiry&&<small>{r.previous&&df(r.previous)+' → '}{df(r.expiry)}</small>}<small>{r.fields.split(',').map(k=>fields[k]).filter(Boolean).join(', ')}</small></a>)}</div>
 }
-const periods=[['1','Сегодня'],['2','2 дня'],['3','3 дня'],['7','7 дней'],['month','Месяц']]
-function revenue(shop,period){
- // Days start at midnight in Moscow. Use the snapshot clock, including across month boundaries.
- const end=shop.at*1000,offset=10800000
- const local=new Date(end+offset)
- const first=(period==='month'?Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),1):
-  Math.floor((end+offset)/day)*day-(Number(period)-1)*day)-offset
- const tomorrow=(Math.floor((end+offset)/day)+1)*day-offset
- const paid=shop.payments.filter(p=>stamp(p.date)>=first&&stamp(p.date)<tomorrow)
- const rub=paid.filter(p=>p.currency==='RUB')
- const fmt=ts=>new Date(ts+offset).toLocaleDateString('ru-RU',{day:'numeric',month:'short',timeZone:'UTC'})
- return {paid,count:rub.length,total:rub.reduce((v,p)=>v+Math.round(p.price*100),0)/100,
-  renew:rub.filter(p=>p.kind==='RENEW').length,range:fmt(first)+(fmt(first)===fmt(end)?'':' – '+fmt(end))}
-}
 function useShopFeed(){
  const [snapshot,setSnapshot]=useState(null),[error,fail]=useState(''),[busy,setBusy]=useState(false)
  const feed=React.useRef(null)
@@ -193,14 +181,16 @@ function useShopFeed(){
 }
 export function Shop(){
  const [s,e,r,busy]=useShopFeed(),[tab,show]=useState('paid'),[q,set]=useState(''),[max,more]=useState(15),[focus,view]=useState(null)
- const [period,choose]=useState(preferences.period),[sort,order]=useState(preferences.clientOrder)
+ const [chosen,choose]=useState(preferences.shopRange),[sort,order]=useState(preferences.clientOrder)
  const [people,problem,reload]=useLoad(tab==='clients'?'subscriptions':'',30000)
+ const parsed=React.useMemo(()=>s?parsePayments(s.payments,s.at):[],[s]),days=React.useMemo(()=>paymentDays(parsed),[parsed])
  if(!s)return <Wait error={e} retry={r}/>
  const index=new Map(s.clients.map(c=>[c.id,c]))
  const label=c=>c?.username?'@'+c.username:c?.tg?'Telegram '+c.tg:'Клиент №'+(c?.id||'—')
  const matches=c=>!q.trim()||[c?.username,c?.tg,String(c?.id)].some(x=>x&&x.toLowerCase().includes(q.trim().replace(/^@/,'').toLowerCase()))
  const problems=s.payments.filter(p=>p.check)
- const periodData=revenue(s,period)
+ const bounds=calendarBounds(parsed),range=chosen?normalizeRange(chosen.from,chosen.to,bounds.min,bounds.max):legacyRange(preferences.period,bounds)
+ const periodData=projectPeriod(parsed,range),applyPeriod=v=>{preferences.shopRange=v;choose(v);more(15);set('');show('paid')}
  const byId=new Map((people||[]).map(u=>[u.id,u]))
  const clients=tab==='clients'?s.clients.filter(matches).map(c=>{
   const latest=(c.ids||[]).map(id=>byId.get(id)).filter(Boolean).sort(recent)[0]
@@ -211,10 +201,12 @@ export function Shop(){
  return <div className="stack">
  {e&&<p className="error">{e}</p>}
  {!focus?<><section className="card balance revenue">
- <div className="row"><b>Выручка</b><small>{periodData.range} · МСК</small></div>
- <strong>{money(periodData.total)}</strong>
- <p>Оплат в рублях · {periodData.count}　Продлений · {periodData.renew}</p>
- <Chips list={periods} value={period} set={v=>{preferences.period=v;choose(v);more(15);set('');show('paid')}}/>
+ <div className="row"><b>Выручка</b></div>
+   <strong>{money(periodData.total)}</strong>
+   <p>Оплат · {periodData.count}　Продлений · {periodData.renew}</p>
+   {!!periodData.currencies.length&&<div className="shopCurrencyDetails"><span>RUB · {periodData.rub.count} оплат</span>{periodData.currencies.map(v=><span key={v.currency}>{(v.cents/100).toLocaleString('ru-RU',{maximumFractionDigits:2})} {v.currency} · {v.count} оплат</span>)}</div>}
+   <ShopPeriodPicker value={range} commit={applyPeriod} bounds={bounds} parsed={parsed} days={days} sourceAt={s.at}/>
+   {range.to>civilDay(s.at*1000)&&<small role="status">Данные за конец выбранного периода ещё не получены.</small>}
  </section>
   <div className="row"><small aria-live="polite">{e||needsRefresh(s.at)?'Последние полученные данные':'Данные магазина'}: {shopTime(s.at)} · МСК</small>
   <button type="button" className="small" aria-label="Обновить платежи" title="Обновить платежи" disabled={busy} onClick={r}><RefreshCw size={18}/></button></div>
@@ -224,12 +216,13 @@ export function Shop(){
   {problem?<Wait error={problem} retry={reload}/>:sort==='last'&&<small>{people?'По последней активности VPN, затем по дате регистрации':'Загружаю активность подписок…'}</small>}
  </>}
  <label className="field"><input type="search" value={q} placeholder="Юзернейм или Telegram ID" onChange={ev=>set(ev.target.value)}/></label>
- {tab==='issues'&&<small>Оплаты без подтверждения выдачи более 10 минут. Подарки и старые перенесённые платежи исключены.</small>}</>:<>
+ {tab==='issues'&&<small>Оплаты без подтверждения выдачи более 10 минут за всю историю. Подарки и старые перенесённые платежи исключены.</small>}</>:<>
  <button className="small" onClick={()=>view(null)}>К списку</button>
  <div className="card stack"><b>{label(focus)}</b><small>Telegram ID · {focus.tg||'Не указан'}</small>
  {(focus.ids||[]).map(id=><div className="row" key={id}><a className="small" href={'#edit/'+id}>Подписка №{id} · устройства и срок <ChevronRight size={16}/></a><SubscriptionCopy id={id}/></div>)}
- {!focus.ids?.length&&<small>Связанных подписок нет</small>}</div><h2>Платежи клиента</h2></>}
- {!list.length&&<p className="card">{tab==='issues'&&!q?'Зависших оплат не найдено':'Нет записей'}</p>}
+ {!focus.ids?.length&&<small>Связанных подписок нет</small>}</div><h2>Платежи клиента · вся история</h2></>}
+ {!focus&&tab==='paid'&&q.trim()&&<small>Найдено {list.length} из {periodData.count} оплат за выбранный период</small>}
+  {!list.length&&<p className="card">{tab==='issues'&&!q?'Зависших оплат не найдено':'Нет записей'}</p>}
  {list.slice(0,max).map((x,i)=>{
  const client=x.client?index.get(x.client):x
  return <button key={x.id??i} className="card row pay" disabled={!!focus||!client} onClick={()=>{view(client);more(15);window.scrollTo(0,0)}}><div><b>{label(client)}</b>{x.client?<><small>{x.plan||kinds[x.kind]} · {kinds[x.kind]||x.kind}</small><small>{shopPaidTime(x.date)}</small></>:<><small>Telegram ID · {x.tg||'—'}</small><small className={sort==='last'&&x.online?'lastVPN':''}>{sort==='last'&&x.online?vpnTime(x.online):'Регистрация · '+df(x.created)}</small></>}</div>{x.client?<b className="mint">{x.currency==='RUB'?money(x.price):x.price+' '+x.currency}</b>:<ChevronRight size={18}/>}</button>

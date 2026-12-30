@@ -1,5 +1,6 @@
 from pathlib import Path
 Path("out/ui/shopFreshness.mjs").write_bytes(Path(__file__).with_name("shopFreshness.mjs").read_bytes())
+Path("out/ui/shopPeriods.mjs").write_bytes(Path(__file__).with_name("shopPeriods.mjs").read_bytes())
 Path("out/ui/subscriptionCopy.mjs").write_bytes(Path(__file__).with_name("subscriptionCopy.mjs").read_bytes())
 p=Path('out/ui/mobile.tsx')
 s=p.read_text()

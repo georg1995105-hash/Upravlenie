@@ -9,7 +9,7 @@ test('confirmed source -> published timestamp -> visible rows; missed notificati
   if((source.get(order)?.seq??-1)>=seq)return
   source.set(order,{id:order,state,amount,kind,confirmedAt,seq})
  }
- const collect=at=>({at,clients:[],payments:[...source.values()].filter(x=>x.state==='confirmed').sort((a,b)=>b.confirmedAt-a.confirmedAt)})
+ const collect=at=>({at,clients:[],payments:[...source.values()].filter(x=>x.state==='confirmed').sort((a,b)=>b.confirmedAt-a.confirmedAt).map(x=>({...x,price:x.amount,currency:'RUB',date:new Date(x.confirmedAt*1000).toISOString()}))})
  let sourceAt=collect(0),last,fail,lastFailure=true
  const f=shopFeed({visible:()=>true,timer:()=>1,clear:()=>{},busy:()=>{},error:e=>fail=e,ok:s=>{last=s;fail=null},read:async()=>{
   if(lastFailure)throw Error('fixture offline')

@@ -312,3 +312,44 @@ dialog::backdrop{background:#060d1ba3}
  .homeNodes .nodeSlot>.panel,.homeNodes .nodeViewSwitch::before,.homeNodes .nodeViewSwitch button{transition:none}
  .homeNodes .nodeSlot.lifted>.panel{transform:none}
 }
+
+/* One compact calendar replaces preset chips; existing theme and navigation stay intact. */
+.shopPeriodTrigger{width:100%;margin-top:14px;min-height:54px;padding:10px 12px;display:flex;align-items:center;text-align:left;gap:12px;border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);border-radius:16px;background:var(--wash);color:var(--accent)}
+.shopPeriodTrigger>span{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
+.shopPeriodTrigger b{font-size:14px;line-height:1.35;color:var(--fg);overflow-wrap:anywhere}
+.shopPeriodTrigger small{font-size:11px;color:var(--muted,var(--fg));opacity:.8}
+.shopPeriodTrigger svg{flex-shrink:0}
+.shopCurrencyDetails{display:flex;flex-wrap:wrap;gap:6px 12px;margin:6px 0 0;color:var(--accent);font-size:13px}
+.shopCalendarDialog{width:min(calc(100vw - 20px),420px);max-width:calc(100vw - 20px);max-height:min(calc(100dvh - 24px),680px);margin:auto;border-radius:24px;overflow:auto;overscroll-behavior:contain}
+.shopCalendarBody{padding:16px;display:flex;flex-direction:column;gap:10px}
+.shopCalTitle{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.shopCalTitle h2{margin:0;font-size:19px;font-weight:650;line-height:1.4}
+.shopCalIcon{display:grid;place-items:center;flex:0 0 42px;min-width:42px;width:42px;min-height:42px;padding:0;border:1px solid transparent;border-radius:14px;background:var(--wash);color:var(--accent)}
+.shopCalIcon:disabled{opacity:.24}
+.shopCalQuick{display:flex;gap:5px}
+.shopCalQuick button{flex:1;min-height:40px;padding:6px;border:1px solid color-mix(in srgb,var(--accent) 26%,transparent);border-radius:12px;background:transparent;color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap}
+.shopCalMonth{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.shopCalMonthLabel{display:flex;align-items:center;justify-content:center;gap:7px;flex:1;min-height:44px;padding:0 5px;background:transparent;border:0;color:var(--fg);font-weight:650;font-size:16px;min-width:0}
+.shopCalMonthLabel svg{color:var(--accent);flex-shrink:0}
+.shopCalJump{display:flex;gap:8px}
+.shopCalJump select{flex:1;min-width:0;min-height:42px;padding:8px;border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);border-radius:12px;background:var(--panel);color:var(--fg);font:inherit;font-size:14px;color-scheme:dark}
+.shopCalWeek,.shopCalGrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.shopCalWeek span{text-align:center;font-size:11px;color:var(--muted,var(--fg));opacity:.75;font-weight:550;line-height:1.4;padding-bottom:2px}
+.shopCalGrid{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.shopCalDay,.shopCalEmpty{display:flex;position:relative;align-items:center;justify-content:center;min-height:40px;padding:0;border-radius:11px}
+.shopCalDay{color:var(--fg);background:transparent;border:1px solid transparent;font-size:15px;font-weight:530;box-shadow:none}
+.shopCalDay:disabled{opacity:.30}
+.shopCalDay.inRange{background:color-mix(in srgb,var(--accent) 17%,transparent);color:var(--accent)}
+.shopCalDay.rangeEdge{background:var(--accent);color:var(--bg);font-weight:700}
+.shopCalDay.today:not(.rangeEdge){border-color:color-mix(in srgb,var(--accent) 70%,transparent)}
+.shopCalDay:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.shopCalDot{position:absolute;bottom:4px;width:4px;height:4px;border-radius:50%;background:var(--accent)}
+.shopCalDay.rangeEdge .shopCalDot{background:var(--bg)}
+.shopCalHint{font-size:11px;line-height:1.45;color:var(--muted,var(--fg));opacity:.85}
+.shopCalSummary{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--accent) 24%,transparent);border-radius:14px;background:var(--wash);font-size:13px}
+.shopCalSummary strong{font-size:20px;line-height:1.25;color:var(--accent);overflow-wrap:anywhere}
+.shopCalSummary small{font-size:11px;line-height:1.35}
+.shopCalApply{width:100%;min-height:46px;margin:0}
+@media(min-height:750px){.shopCalDay,.shopCalEmpty{min-height:44px}}
+@media(max-width:350px){.shopCalendarBody{padding:12px;gap:9px}.shopCalDay,.shopCalEmpty{min-height:36px;font-size:14px}.shopCalQuick button{font-size:11px}.shopCalMonthLabel{font-size:14px}}
+@media(prefers-reduced-motion:reduce){.shopCalendarDialog *{transition:none!important;animation:none!important}}
