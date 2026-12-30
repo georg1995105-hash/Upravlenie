@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Compile QA before provisioning any Android tools or emulator
+        run: python3 -m py_compile android/tests/run_home_nodes.py android/tests/build_home_nodes_fixture.py
       - name: Prepare emulator and reuse unchanged offline fixture (no app build/sign)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,5 +93,6 @@ jobs:
             ${{ runner.temp }}/upravlenie-proof/*.txt
             ${{ runner.temp }}/upravlenie-proof/*.xml
             ${{ runner.temp }}/upravlenie-proof/*.json
+            ${{ runner.temp }}/upravlenie-proof/emulator.log
           retention-days: 7
           if-no-files-found: ignore

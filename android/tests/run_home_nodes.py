@@ -41,10 +41,14 @@ def until(predicate,seconds=12):
  raise AssertionError('Unmet: '+predicate+' screen '+str(js("document.body.innerText.slice(0,600)")))
 def rect(sel):
  return js("(()=>{let r=document.querySelector("+json.dumps(sel)+").getBoundingClientRect();return [r.left+r.width*.42,r.top+r.height*.5]})()")
+def hit(sel):
+ x,y=rect(sel);q=js("((s,x,y)=>{const a=document.querySelector(s),t=document.elementFromPoint(x,y);return [innerWidth,innerHeight,a===t||a.contains(t),t?.tagName]} )("+json.dumps(sel)+","+str(x)+","+str(y)+")")
+ assert 0<=x<q[0] and 0<=y<q[1] and q[2],('outside target',sel,x,y,q)
+ return x,y
 def touch(kind,x=0,y=0):
  cdp('Input.dispatchTouchEvent',{'type':kind,'touchPoints':[] if kind in ('touchEnd','touchCancel') else [{'x':x,'y':y,'id':1,'radiusX':3,'radiusY':3,'force':1}]})
 def tap(sel):
- x,y=rect(sel);touch('touchStart',x,y);touch('touchEnd');time.sleep(.16)
+ x,y=hit(sel);touch('touchStart',x,y);touch('touchEnd');time.sleep(.16)
 def first():return '.nodeSlot:first-child'
 def idorder():return js("Array.from(document.querySelectorAll('.nodeSlot'),e=>e.dataset.nodeId.slice(-1)).join('')")
 def view(v):return ".nodeViewSwitch button[aria-label='"+v+"']"
@@ -63,6 +67,7 @@ def capture_view(name):
  png=base64.b64decode(p['data']);assert png.startswith(b'\x89PNG\r\n\x1a\n') and len(png)>3000
  (proof/(name+'.png')).write_bytes(png)
  (proof/(name+'-viewport.json')).write_text(json.dumps({'source':'actual Android installed WebView surface, not full system framebuffer','context':ctx,'sha256':hashlib.sha256(png).hexdigest()},ensure_ascii=False))
+ assert js("document.visibilityState==='visible' && document.querySelectorAll('.nodeSlot').length===6")
  b=next(x for x in sh('dumpsys','window').splitlines() if 'mCurrentFocus' in x and pkg in x);(proof/(name+'-after.txt')).write_text(b)
  print('Android WebView viewport verified',name,len(png),flush=True)
 capture_errors=[]
@@ -73,11 +78,11 @@ def shot(name):
 def reorder(mode,expected):
  firstSel=first();js("document.querySelector('.nodeSlot').scrollIntoView({block:'center',behavior:'instant'})");time.sleep(.16)
  trigger=firstSel+(' .panelTop' if mode=='cards' else ' .nodeLineLink')
- x,y=rect(trigger)
+ x,y=hit(trigger)
  geom=js("Array.from(document.querySelectorAll('.nodeSlot'),r=>{const b=r.getBoundingClientRect();return [b.top,b.height]})")
  # Move far enough to pass the next card centre; the AVD viewport shows >two fixture cards.
- dest=y+(geom[1][0]-geom[0][0])+3
- assert dest<js('innerHeight')-3,(dest,js('innerHeight'))
+ dest=y+((geom[1][0]+geom[1][1]/2)-(geom[0][0]+geom[0][1]/2))+3
+ assert 5<dest<js('innerHeight')-3,(dest,js('innerHeight'))
  touch('touchStart',x,y);time.sleep(.58)
  until("!!document.querySelector('.nodeSlot.lifted')")
  for j in range(1,9):touch('touchMove',x,y+(dest-y)*j/8);time.sleep(.035)
@@ -93,7 +98,7 @@ until("document.querySelectorAll('.nodeSlot').length===6")
 assert idorder()=='123456'
 visible_header();until("document.visibilityState==='visible' && document.querySelectorAll('.nodeSlot').length===6 && document.querySelector('.panelTop').getBoundingClientRect().height>15");js('new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok(true))))');shot('01-cards')
 # Ordinary, unheld scroll must not reorder or navigate.
-show(first()); x,y=rect(first()+' .panelTop');y+=150
+js("document.querySelector('.nodeSlot .meters').scrollIntoView({block:'center',behavior:'instant'})");time.sleep(.15); x,y=hit(first()+' .meters');assert y>132,('scroll surface',x,y)
 initial=js("document.querySelector('.nodeDeck').getBoundingClientRect().top")
 touch('touchStart',x,y)
 for step in range(1,9):touch('touchMove',x,y-step*15);time.sleep(.016)
@@ -106,7 +111,7 @@ shot('02-list');reorder('list','123456')
 visible_header();tap(view('Карточки'));until("!!document.querySelector('.nodeDeck.cards')");assert idorder()=='123456'
 visible_header();tap(view('Список'));until("!!document.querySelector('.nodeDeck.list')");reorder('list','213456')
 # Cancel must not apply a move; tap still opens the exact node.
-show(first());x,y=rect(first()+' .nodeLineLink');touch('touchStart',x,y);time.sleep(.53);touch('touchMove',x,y+72);touch('touchCancel');time.sleep(.45);assert idorder()=='213456'
+js("document.querySelector('.nodeSlot .nodeLineLink').scrollIntoView({block:'center',behavior:'instant'})");time.sleep(.15);x,y=hit(first()+' .nodeLineLink');touch('touchStart',x,y);time.sleep(.53);touch('touchMove',x,y+72);touch('touchCancel');time.sleep(.45);assert idorder()=='213456'
 tap(first()+' .nodeLineLink');until("location.hash.endsWith('000000000002') && !document.querySelector('.nodeDeck')");js("location.hash='#home'");until("!!document.querySelector('.nodeDeck.list')")
 show(first());tap(first()+' .nodeMore');until("!!document.querySelector('.nodeLineActions')")
 tap(first()+' .panelActions button');until("document.querySelector('.nodeLineActions').innerText.includes('Нода доступна')")
@@ -117,7 +122,8 @@ ws.close();ws=start(1);until("document.querySelectorAll('.nodeSlot').length===6"
 # Restored peer identity must return, even after temporarily missing from a refresh.
 restart();assert idorder()=='213456'
 visible_header();shot('03-restored')
-installed=sh('pm','path',pkg).removeprefix('package:').strip()
+paths=sh('pm','path',pkg).splitlines();assert len(paths)==1 and paths[0].startswith('package:'),paths
+installed=paths[0].removeprefix('package:').strip()
 sourcehash=hashlib.sha256(apk.read_bytes()).hexdigest();installedfile=proof.parent/'home-installed.apk';adb('pull',installed,installedfile);assert hashlib.sha256(installedfile.read_bytes()).hexdigest()==sourcehash
 checks=['native-cards-long-press','native-list-long-press','tap-detail-by-uuid','scroll-without-reorder','cancel-without-reorder','check-and-renew-actions','same-order-across-modes','refresh-no-reorder','restart-restores-order-and-mode','removed-and-new-peers','synthetic-only']
 (proof/'result.json').write_text(json.dumps({'sha':os.getenv('GITHUB_SHA'),'run':os.getenv('GITHUB_RUN_ID'),'attempt':os.getenv('GITHUB_RUN_ATTEMPT'),'apk_sha256':sourcehash,'type':'GitHub-hosted AVD, not a physical phone','checks':checks,'screens':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in proof.glob('*.png')}},indent=2))
