@@ -26,10 +26,18 @@ public final class RentalDatesTest {
         is(expiration,RentalDates.due("Reserve","2026-12-25T21:00:00Z"));
         is(LocalDate.of(2099,12,26),RentalDates.due("Reserve 26.12.99",null));
         is(LocalDate.of(2024,12,26),RentalDates.due("Expired 26.12.24","2026-12-26"));
-        is(false,RentalDates.shouldAlert(expiration,RentalDates.today(Instant.parse("2026-12-22T20:59:59Z"))));
-        is(true,RentalDates.shouldAlert(expiration,RentalDates.today(Instant.parse("2026-12-22T21:00:00Z"))));
-        is(false,RentalDates.shouldAlert(expiration,LocalDate.of(2026,12,24)));
-        is(false,RentalDates.shouldAlert(null,LocalDate.of(2026,12,23)));
-        System.out.println("PASS: title priority, strict short/long suffix, valid calendar, fallback and Moscow D-3");
+        is(Instant.parse("2026-12-23T06:00:00Z"),RentalDates.reminderAt(expiration));
+        is(false,RentalDates.shouldAlert(expiration,Instant.parse("2026-12-23T05:59:59Z")));
+        is(true,RentalDates.shouldAlert(expiration,Instant.parse("2026-12-23T06:00:00Z")));
+        is(true,RentalDates.shouldAlert(expiration,Instant.parse("2026-12-24T12:00:00Z")));
+        is(true,RentalDates.shouldAlert(expiration,Instant.parse("2026-12-26T20:59:59Z")));
+        is(false,RentalDates.shouldAlert(expiration,Instant.parse("2026-12-26T21:00:00Z")));
+        is(false,RentalDates.shouldAlert(null,Instant.parse("2026-12-23T06:00:00Z")));
+        is(LocalDate.of(2028,2,29),RentalDates.canonicalDue("2028-02-29"));
+        is(null,RentalDates.canonicalDue("2027-02-29"));
+        is(null,RentalDates.canonicalDue("10.02.2027"));
+        is(null,RentalDates.canonicalDue(""));
+        is(Instant.parse("2027-02-07T06:00:00Z"),RentalDates.reminderAt(LocalDate.of(2027,2,10)));
+        System.out.println("PASS: legacy title priority, strict civil dates, Moscow 09:00 D-3 through due-day catch-up");
     }
 }

@@ -190,8 +190,8 @@ public final class MainActivity extends Activity {
         enableCalendar();
     }
     private void enableCalendar() {
-        if(calendarRows!=null && PaymentCalendar.allowed(this)) PaymentCalendar.save(this,calendarRows,true);
-        calendarResult(PaymentCalendar.enabled(this)?"":"Напоминания выключены. Проверьте доступ к уведомлениям.");
+        boolean saved=calendarRows!=null && PaymentCalendar.allowed(this) && PaymentCalendar.save(this,calendarRows,true);
+        calendarResult(saved?"":"Не удалось включить напоминания. Проверьте доступ к уведомлениям.");
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants) {
         super.onRequestPermissionsResult(code,permissions,grants);
@@ -216,7 +216,7 @@ public final class MainActivity extends Activity {
                 JSONObject body=req.getJSONObject("body");
                 String kind="expenseSlot".equals(op)?"slot":body.getString("kind");
                 // Invalidate a stale date before the UI fetches the saved budget.
-                if("slot".equals(kind)||body.has("alias")) {
+                if("slot".equals(kind)||body.has("alias")||body.has("due")) {
                     calendarRows=null;
                     PaymentCalendar.invalidate(this,kind+":"+body.getString("id"));
                 }
@@ -231,7 +231,22 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public int preferredSshPort(){return BuildValues.SSH_PORT;}
         @JavascriptInterface public boolean isReservedSshPort(int port){return BuildValues.isReservedSshPort(port);}
         @JavascriptInterface public boolean paymentsEnabled(){
-            return BuildValues.ONLINE && PaymentCalendar.enabled(MainActivity.this) && PaymentCalendar.allowed(MainActivity.this);
+            return BuildValues.ONLINE && PaymentCalendar.enabled(MainActivity.this);
+        }
+        @JavascriptInterface public String paymentsStatus(){
+            return BuildValues.ONLINE && unlocked ? PaymentCalendar.status(MainActivity.this) : "{}";
+        }
+        @JavascriptInterface public void paymentsOpenSettings(){
+            runOnUiThread(()->{
+                if(!unlocked || !BuildValues.ONLINE || isDestroyed())return;
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));
+                } catch(android.content.ActivityNotFoundException ignored) {
+                    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(android.net.Uri.parse("package:"+getPackageName())));
+                }
+            });
         }
         @JavascriptInterface public void payments(boolean enable){
             runOnUiThread(()->changeCalendar(enable));

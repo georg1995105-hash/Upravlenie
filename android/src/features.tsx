@@ -1,6 +1,7 @@
 import {dayCaption} from './shopPeriods.mjs'
 import {makeReadController,isUnknownWrite} from './requestSafety.mjs'
 import {monthlyFinance} from './financeProjection.mjs'
+import {nextMonthDate} from './rentalDateInput.mjs'
 import {shopFeed,needsRefresh,shopTime,shopPaidTime} from './shopFreshness.mjs'
 import {civilDay,parsePayments,calendarBounds,legacyRange,normalizeRange,paymentDays,projectPeriod} from './shopPeriods.mjs'
 import {ShopPeriodPicker} from './ShopPeriodPicker'
@@ -247,20 +248,24 @@ function priceFields(value){
 const dateLabel=d=>d?.slice(0,10).split('-').reverse().join('.')
 const slotKey=id=>'slot-'+id
 const serviceKey=id=>'service-'+id
-function PaymentSwitch({disabled}){
+function PaymentSwitch({disabled,revision}){
+ const read=()=>{try{return JSON.parse(window.Device.paymentsStatus?.()||'{}')}catch{return {}}}
  const [active,setActive]=useState(()=>window.Device.paymentsEnabled())
+ const [status,setStatus]=useState(read)
  const [note,setNote]=useState('')
  useEffect(()=>{
-  const sync=(message='')=>{setActive(window.Device.paymentsEnabled());setNote(message)}
-  const resume=()=>{if(!document.hidden)setActive(window.Device.paymentsEnabled())}
+  const sync=(message='')=>{setActive(window.Device.paymentsEnabled());setStatus(read());setNote(message)}
+  const resume=()=>{if(!document.hidden){setActive(window.Device.paymentsEnabled());setStatus(read())}}
   window.paymentResult=sync
-  document.addEventListener('visibilitychange',resume)
-  return ()=>{delete window.paymentResult;document.removeEventListener('visibilitychange',resume)}
- },[])
+  resume()
+  document.addEventListener('visibilitychange',resume);window.addEventListener('focus',resume)
+  return ()=>{delete window.paymentResult;document.removeEventListener('visibilitychange',resume);window.removeEventListener('focus',resume)}
+ },[revision])
  return <div className="card stack">
   <label className="row"><b>Напомнить за 3 дня</b><input type="checkbox" role="switch" checked={active}
     disabled={disabled&& !active} onChange={()=>window.Device.payments(!active)}/></label>
-  <small>Ноды, инфраструктура и другие серверы. Телефон напомнит по сохранённым датам, даже если приложение закрыто.</small>
+  <small>В 09:00 МСК; Android может задержать доставку. Пропущенное напоминание появится при восстановлении работы до даты оплаты.</small>
+  {status.allowed===false?<div className="row"><small role="status">Уведомления отключены Android.</small><button type="button" className="small" onClick={()=>window.Device.paymentsOpenSettings?.()}>Настройки</button></div>:active&&<small role="status">{status.next?(status.catchup?'Ожидается сегодня: ':'Следующее напоминание: ')+dateLabel(status.next)+(status.catchup?'':' · 09:00 МСК'):'Нет предстоящих напоминаний'}</small>}
   {note&&<small role="status">{note}</small>}
  </div>
 }
@@ -298,14 +303,14 @@ function FinanceSummary({shop,budget,readAt,shopError,expenseError}){
 }
 export function Expenses(){
  const [s,e,run,,expenseReadAt,acceptExpense]=useLoad('expenses',60000),[shop,err]=useShopFeed()
- const [edit,select]=useState(location.hash.split('/')[1]||''),[form,fill]=useState({price:'',symbol:'₽',name:'',alias:'',due:'',url:''})
+ const [edit,select]=useState(location.hash.split('/')[1]||''),[form,fill]=useState({price:'',symbol:'₽',name:'',alias:'',due:'',dueTouched:false,url:''})
  const [msg,tell]=useState(''),[notice,setNotice]=useState(''),[busy,wait]=useState(false),[clear,confirmClear]=useState(false),[refreshNeeded,markRefresh]=useState(false)
  const budget=s?.budget
  useEffect(()=>{
   if(!edit||!budget)return
   const row=budget.nodes.find(n=>n.id===edit)||budget.services.find(n=>serviceKey(n.id)===edit)||budget.slots.find(n=>slotKey(n.id)===edit)
   if(!row)return
-  fill({...priceFields(row.price),name:row.name||'',alias:row.alias||'',due:row.due||'',url:row.url||''})
+  fill({...priceFields(row.price),name:row.name||'',alias:row.alias||'',due:row.due||'',dueTouched:false,url:row.url||''})
   requestAnimationFrame(()=>document.getElementById('p'+edit)?.scrollIntoView({block:'center'}))
  },[edit,!!budget])
  if(!s)return <Wait error={e} retry={run}/>
@@ -336,14 +341,20 @@ export function Expenses(){
  const price=()=>form.price===''?'':form.price+' '+form.symbol+' / месяц'
  const priceInput=<><label className="field">Стоимость в месяц<input type="number" step=".01" min="0" max="9999999" value={form.price} onChange={ev=>set('price',ev.target.value)}/></label>
  <Chips value={form.symbol} list={Object.values(costSymbols).map(v=>[v,v])} set={v=>set('symbol',v)}/></>
+  const setDue=value=>fill(v=>({...v,due:value,dueTouched:true}))
+  const proposal=nextMonthDate(form.due)
+  const dueInput=<><label className="field">Дата оплаты<input type="date" value={form.due} onChange={ev=>setDue(ev.target.value)}/></label>
+   {proposal&&<div className="row"><button type="button" className="small" onClick={()=>setDue(proposal)}>Продлено</button><small>Предложить {dateLabel(proposal)}; дата изменится после сохранения.</small></div>}</>
  function expenseRow(n,kind){
   const key=kind==='node'?n.id:serviceKey(n.id)
   const status=n.payment==='paused'?'Оплата на паузе':n.payment==='stopped'?'Не продлевается':n.payment==='review'?'Проверить оплату':''
+  const editableDate=n.dueEditable===true && !status
   function submit(ev){
    ev.preventDefault()
    const body={kind,id:n.id}, initial=priceFields(n.price)
    if(form.alias.trim()!==(n.alias||''))body.alias=form.alias.trim()
    if(form.price!==initial.price||form.symbol!==initial.symbol)body.price=price()
+   if(editableDate&&(form.dueTouched||form.due!==(n.due||'')||(n.dueSource==='legacy_name'&&!!form.due)))body.due=form.due
    if(Object.keys(body).length===2){select('');return}
    save('expenseRow',body)
   }
@@ -352,9 +363,10 @@ export function Expenses(){
     {n.provider?<div><b>{n.alias||n.name}</b><small>{n.provider}</small></div>:<b>{n.alias||n.name}</b>}
     <span>{status||n.price||'Указать цену'}</span><PenLine size={15}/>
    </button>
+   {edit!==key&&n.dueEditable===true&&!status&&<small>{n.due?'Оплата · '+dateLabel(n.due)+(n.dueSource==='legacy_name'?' · из названия':''):'Дата оплаты не указана'}</small>}
    {edit===key&&<form className="stack" onSubmit={submit}>
     <label className="field">Название<input value={form.alias} placeholder={n.name} maxLength={80} onChange={ev=>set('alias',ev.target.value)}/></label>
-    {kind==='service'&&<small>Для напоминания добавьте дату в конец названия, например «Панель 26.12.2026».</small>}
+    {editableDate?<>{dueInput}{n.dueSource==='legacy_name'&&<small>Дата из прежнего названия. Сохраните её отдельно или измените.</small>}</>:kind==='service'&&n.dueEditable!==true?<small>До обновления сервера для напоминания укажите дату в конце названия, например «Панель 26.12.2026».</small>:null}
     {priceInput}<small>Пустое название вернёт исходное. {kind==='service'?'Пустая цена вернёт исходную.':'Пустая цена удалит значение.'}</small>
     <button className="action main" disabled={busy}>Сохранить</button>{msg&&<small role="alert">{msg}</small>}
    </form>}
@@ -366,10 +378,10 @@ export function Expenses(){
  <section className="card balance"><small>Расходы в месяц</small><strong>{exclusions.length&&!monthly.priced?'Нет подтверждённых сумм':costText(monthly)}</strong>
  <p>{monthly.unpriced?'Без цены · '+monthly.unpriced:monthly.missingRate?'В исходных валютах':exclusions.length||optionalUnpriced?'По известным ценам':'Все цены учтены'}</p>
  {!!exclusions.length&&<p role="status">Проверь оплату: {exclusions.join(', ')}</p>}
- <div className="figures"><div><small>На 7 дней</small><b>{exclusions.length&&!nextSeven.priced?'Нет подтверждённых сумм':costText(nextSeven)}</b>{!!nextSeven.unpriced&&<small>Не все цены указаны</small>}</div><div><small>Ближайшая оплата{exclusions.length?' из известных':''}</small><b>{earliest?.name||'—'}</b><small>{dateLabel(earliest?.due)}{earliest?.estimated?' · по названию ноды':''}</small></div></div></section>
+ <div className="figures"><div><small>На 7 дней</small><b>{exclusions.length&&!nextSeven.priced?'Нет подтверждённых сумм':costText(nextSeven)}</b>{!!nextSeven.unpriced&&<small>Не все цены указаны</small>}</div><div><small>Ближайшая оплата{exclusions.length?' из известных':''}</small><b>{earliest?.name||'—'}</b><small>{dateLabel(earliest?.due)}{earliest?.estimated?' · из названия':''}</small></div></div></section>
  <FinanceSummary shop={shop} budget={budget} readAt={expenseReadAt} shopError={err} expenseError={e}/>
  <small>{fxState==='fresh'&&fxDate?'Курс ЦБ на '+dateLabel(fxDate):'Актуальный курс валют недоступен'}</small>
- <PaymentSwitch disabled={busy||refreshNeeded}/>
+ <PaymentSwitch disabled={busy||refreshNeeded} revision={budget}/>
  {budget.nodes.map(n=>expenseRow(n,'node'))}
  <small>Инфраструктура</small>
  {budget.services.map(n=>expenseRow(n,'service'))}
@@ -382,7 +394,7 @@ export function Expenses(){
  {edit===slotKey(n.id)&&<form className="stack" onSubmit={ev=>{ev.preventDefault();save('expenseSlot',{id:n.id,name:form.name,price:price(),due:form.due,url:form.url.trim()})}}>
  <label className="field">Название<input value={form.name} maxLength={80} required onChange={ev=>set('name',ev.target.value)}/></label>
  {priceInput}
- <label className="field">Дата оплаты<input type="date" value={form.due} onChange={ev=>set('due',ev.target.value)}/></label>
+ {dueInput}
  <label className="field">Сайт хостинга<input type="url" inputMode="url" placeholder="https://" value={form.url} maxLength={2048} onChange={ev=>set('url',ev.target.value)}/></label>
  <button className="action main" disabled={busy||!form.name.trim()}>Сохранить</button>
  {n.name&&(clear?<div className="stack"><small>Очистить это место?</small><div className="row"><button className="small" type="button" disabled={busy} onClick={()=>confirmClear(false)}>Отмена</button><button className="small" type="button" disabled={busy} onClick={()=>save('expenseSlot',{id:n.id,reset:true})}>Очистить</button></div></div>:<button className="small" type="button" disabled={busy} onClick={()=>confirmClear(true)}>Очистить место</button>)}

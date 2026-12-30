@@ -45,15 +45,17 @@ public final class PaymentCalendar extends BroadcastReceiver {
             .setAction(BuildValues.APP_ID+".PAYMENT"),PendingIntent.FLAG_IMMUTABLE);
     }
     static synchronized void disable(Context c) {
-        prefs(c).edit().putBoolean(ENABLED,false).remove(ROWS).apply();
+        prefs(c).edit().putBoolean(ENABLED,false).remove(ROWS).commit();
         c.getSystemService(AlarmManager.class).cancel(alarm(c));
         dismissObsolete(c,Collections.emptySet());
     }
-    static synchronized void save(Context c, String rows, boolean optIn) {
-        if (!optIn && !enabled(c)) return;
-        if (!allowed(c)) { disable(c); return; }
-        prefs(c).edit().putBoolean(ENABLED,true).putString(ROWS,rows).apply();
+    static synchronized boolean save(Context c, String rows, boolean optIn) {
+        if (!enabled(c) && (!optIn || !allowed(c))) return false;
+        if(!prefs(c).edit().putBoolean(ENABLED,true).putString(ROWS,rows).commit()) {
+            suspend(c);return false;
+        }
         refresh(c);
+        return true;
     }
     @Override public void onReceive(Context c,Intent intent) {
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) migrate(c);
@@ -67,15 +69,20 @@ public final class PaymentCalendar extends BroadcastReceiver {
                 nm.cancel(tag,NOTICE);
         }
     }
+    private static void suspend(Context c) {
+        c.getSystemService(AlarmManager.class).cancel(alarm(c));
+        dismissObsolete(c,Collections.emptySet());
+    }
     static synchronized void refresh(Context c) {
         if (!enabled(c)) return;
-        if (!allowed(c)) { disable(c); return; }
+        if (!allowed(c)) { suspend(c); return; }
         try {
             SharedPreferences p=prefs(c);
-            LocalDate today=RentalDates.today(Instant.now());
+            Instant now=Instant.now();
+            LocalDate today=RentalDates.today(now);
             JSONArray rows=new JSONArray(p.getString(ROWS,"[]"));
             Set<String> valid=new HashSet<>();
-            LocalDate next=null;
+            Instant next=null;
             for(int i=0;i<rows.length();i++){
                 JSONObject row=rows.getJSONObject(i);
                 LocalDate due=LocalDate.parse(row.getString("date"));
@@ -83,12 +90,13 @@ public final class PaymentCalendar extends BroadcastReceiver {
                 String tag=row.getString("tag");
                 valid.add(tag);
                 if (p.contains(tag)) continue;
-                if (RentalDates.shouldAlert(due,today)) {
-                    notifyPayment(c,row,due);
-                    p.edit().putLong(tag,today.toEpochDay()).apply();
+                if (RentalDates.shouldAlert(due,now)) {
+                    if (!notifyPayment(c,row,due)) { suspend(c); return; }
+                    if (!p.edit().putLong(tag,today.toEpochDay()).commit())
+                        android.util.Log.w("PaymentCalendar","Could not persist notification marker");
                 } else {
-                    LocalDate day=due.minusDays(3);
-                    if (day.isAfter(today) && (next==null || day.isBefore(next))) next=day;
+                    Instant at=RentalDates.reminderAt(due);
+                    if (at.isAfter(now) && (next==null || at.isBefore(next))) next=at;
                 }
             }
             dismissObsolete(c,valid);
@@ -99,19 +107,44 @@ public final class PaymentCalendar extends BroadcastReceiver {
             cleanup.apply();
             AlarmManager manager=c.getSystemService(AlarmManager.class);
             if(next==null) manager.cancel(alarm(c));
-            else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,
-                next.atTime(9,0).atZone(RentalDates.MOSCOW).toInstant().toEpochMilli(),alarm(c));
+            else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next.toEpochMilli(),alarm(c));
         } catch (JSONException | RuntimeException failure) {
             android.util.Log.w("PaymentCalendar","Local calendar unavailable");
-            disable(c);
+            suspend(c);
         }
     }
-    private static void notifyPayment(Context c,JSONObject item,LocalDate due) throws JSONException {
+    static synchronized String status(Context c) {
+        try {
+            boolean on=enabled(c), permitted=allowed(c);
+            JSONObject out=new JSONObject().put("enabled",on).put("allowed",permitted);
+            if(!on)return out.toString();
+            SharedPreferences p=prefs(c);
+            Instant now=Instant.now(), next=null;
+            LocalDate today=RentalDates.today(now);
+            JSONArray rows=new JSONArray(p.getString(ROWS,"[]"));
+            boolean catchup=false;
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.getJSONObject(i);
+                LocalDate due=LocalDate.parse(row.getString("date"));
+                if(due.isBefore(today)||p.contains(row.getString("tag")))continue;
+                Instant at=RentalDates.reminderAt(due);
+                if(!at.isAfter(now))catchup=true;
+                else if(next==null||at.isBefore(next))next=at;
+            }
+            out.put("catchup",catchup);
+            if(catchup)out.put("next",today.toString());
+            else if(next!=null)out.put("next",RentalDates.today(next).toString());
+            return out.toString();
+        } catch(JSONException|RuntimeException failure) {return "{}";}
+    }
+    private static boolean notifyPayment(Context c,JSONObject item,LocalDate due) throws JSONException {
+        if(!allowed(c))return false;
         NotificationManager nm=c.getSystemService(NotificationManager.class);
         NotificationChannel ch=new NotificationChannel(CHANNEL,"Сроки оплаты",NotificationManager.IMPORTANCE_DEFAULT);
         ch.setShowBadge(false);
         ch.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         nm.createNotificationChannel(ch);
+        if(!allowed(c))return false;
         Intent open=new Intent(c,MainActivity.class).setAction(Intent.ACTION_VIEW)
             .setData(Uri.parse(item.getString("path"))).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent tap=PendingIntent.getActivity(c,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
@@ -122,6 +155,7 @@ public final class PaymentCalendar extends BroadcastReceiver {
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(tap)
             .setAutoCancel(true).setOnlyAlertOnce(true).build();
         nm.notify(item.getString("tag"),NOTICE,notice);
+        return allowed(c);
     }
 
     static synchronized void invalidate(Context c,String key) throws JSONException {
@@ -149,8 +183,13 @@ public final class PaymentCalendar extends BroadcastReceiver {
             if(!key.startsWith("node:")){ result.put(existing); continue; }
             JSONObject node=byId.get(key);
             if(node==null) continue;
+            if(existing.optBoolean("canonical") && !node.has("expenseDueSource")) {
+                result.put(existing);continue; // Older/rolled-back backend cannot override a saved explicit date.
+            }
             JSONObject current=new JSONObject().put("id",node.getString("uuid")).put("payment","active")
-                .put("name",node.opt("name")).put("alias",node.opt("alias")).put("due",node.opt("due"));
+                .put("name",node.opt("name")).put("alias",node.opt("alias"));
+            if(node.has("expenseDueSource")) current.put("due",node.opt("expenseDue")).put("dueSource",node.opt("expenseDueSource"));
+            else current.put("due",node.opt("due"));
             collect(result,new JSONArray().put(current),"node",RentalDates.today(Instant.now()));
         }
         if(!old.equals(result.toString()))save(c,result.toString(),false);
@@ -186,8 +225,9 @@ public final class PaymentCalendar extends BroadcastReceiver {
             String alias = text(row,"alias");
             String label = alias.isEmpty() ? text(row,"name") : alias;
             if (label.isEmpty()) continue;
-            LocalDate date = "node".equals(kind)
-                ? RentalDates.nodeDue(alias,text(row,"name"),text(row,"due"))
+            boolean canonical = row.has("dueSource");
+            LocalDate date = canonical ? RentalDates.canonicalDue(text(row,"due"))
+                : "node".equals(kind) ? RentalDates.nodeDue(alias,text(row,"name"),text(row,"due"))
                 : RentalDates.due(label,text(row,"due"));
             if (date == null || date.isBefore(today)) continue;
             String title = RentalDates.title(label);
@@ -197,7 +237,7 @@ public final class PaymentCalendar extends BroadcastReceiver {
             StringBuilder tag = new StringBuilder("rental:");
             for (byte b : digest) tag.append(Character.forDigit((b & 255) >> 4,16)).append(Character.forDigit(b & 15,16));
             out.put(new JSONObject().put("tag",tag.toString()).put("title",title)
-                .put("date",date.toString()).put("path",path).put("key",kind+":"+id));
+                .put("date",date.toString()).put("path",path).put("key",kind+":"+id).put("canonical",canonical));
         }
     }
 

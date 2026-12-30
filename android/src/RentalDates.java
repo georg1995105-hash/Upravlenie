@@ -67,7 +67,15 @@ final class RentalDates {
         return shown.trim();
     }
 
-    static boolean shouldAlert(LocalDate due, LocalDate today) {
-        return due != null && due.equals(today.plusDays(3));
+    static LocalDate canonicalDue(String raw) {
+        return raw != null && ISO_DATE.matcher(raw).matches() ? structuredDue(raw) : null;
+    }
+
+    static Instant reminderAt(LocalDate due) {
+        return due.minusDays(3).atTime(9,0).atZone(MOSCOW).toInstant();
+    }
+
+    static boolean shouldAlert(LocalDate due, Instant now) {
+        return due != null && !today(now).isAfter(due) && !now.isBefore(reminderAt(due));
     }
 }
