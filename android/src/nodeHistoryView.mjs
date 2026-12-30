@@ -46,6 +46,12 @@ export function normalizeHistory(raw,uuid,period){
  if(Object.keys(METRICS).some(k=>!ids.has(k))||!raw.metrics.every(m=>validateMetric(m,raw.start,raw.end,width)))return null
  return raw
 }
+export function sourceFreshness(metric,projectedAt){
+ if(metric.latestAt===null)return 'missing'
+ if(!Number.isInteger(projectedAt)||!Number.isInteger(metric.latestAt)||metric.latestAt>projectedAt||
+    !Number.isInteger(metric.cadence)||metric.cadence<=0)return 'unknown'
+ return projectedAt-metric.latestAt>2*metric.cadence?'stale':'fresh'
+}
 export function selectedBucket(metric,ratio){
  const n=metric.buckets.length
  return Math.min(n-1,Math.max(0,Math.floor(Math.min(1,Math.max(0,ratio))*n)))

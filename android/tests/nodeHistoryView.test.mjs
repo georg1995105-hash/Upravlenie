@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {METRICS,TIMINGS,normalizeHistory,selectedBucket,mostRecentBucket,exactValue,chartCeiling,qualityLabel} from '../src/nodeHistoryView.mjs'
+import {METRICS,TIMINGS,normalizeHistory,selectedBucket,mostRecentBucket,exactValue,chartCeiling,qualityLabel,sourceFreshness} from '../src/nodeHistoryView.mjs'
 const uuid='12345678-0000-4000-8000-0123456789ab',end=1800000000
 function fixture(period='24h'){
  const [span,width]=TIMINGS[period],start=end-span
@@ -42,4 +42,12 @@ test('wrong node, period, malformed, invalid value and future timestamps fail cl
  assert.equal(normalizeHistory(gap,uuid,'24h'),null)
  assert.deepEqual(normalizeHistory({version:1,uuid,period:'24h',status:'unavailable'},uuid,'24h'),{status:'unavailable'})
  const stale=fixture();stale.status='stale';assert.equal(normalizeHistory(stale,uuid,'24h').status,'stale')
+})
+
+test('projection freshness is not freshness of the original source',()=>{
+ const metric=fixture().metrics[0]
+ assert.equal(sourceFreshness({...metric,latestAt:null},end),'missing')
+ assert.equal(sourceFreshness({...metric,latestAt:end-2400},end),'fresh')
+ assert.equal(sourceFreshness({...metric,latestAt:end-2401},end),'stale')
+ assert.equal(sourceFreshness({...metric,latestAt:end+1},end),'unknown')
 })

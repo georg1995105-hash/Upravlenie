@@ -1,6 +1,6 @@
 import React from 'react'
 import {api} from './request'
-import {METRICS,normalizeHistory,selectedBucket,mostRecentBucket,chartCeiling,qualityLabel,exactValue} from './nodeHistoryView.mjs'
+import {METRICS,normalizeHistory,selectedBucket,mostRecentBucket,chartCeiling,qualityLabel,exactValue,sourceFreshness} from './nodeHistoryView.mjs'
 
 const date = at => new Date(at*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'})
 const tick = at => new Date(at*1000).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'})
@@ -69,6 +69,7 @@ export function NodeHistory({uuid}){
  const metric=['ready','stale'].includes(phase)?state.data.metrics.find(m=>m.id===metricId):null
  const active=metric?(cursor?.key===key&&cursor?.id===metricId?Math.min(metric.buckets.length-1,cursor.index):mostRecentBucket(metric)):0
  const b=metric?.buckets[active]
+ const freshness=metric?sourceFreshness(metric,state.data.generatedAt):null
  const coverage=metric?metric.buckets.reduce((sum,b)=>sum+Math.min(b.expected,b.count),0):0
  const expected=metric?metric.buckets.reduce((sum,b)=>sum+b.expected,0):0
  return <section className="nodeHistory" aria-label="История ноды">
@@ -82,6 +83,9 @@ export function NodeHistory({uuid}){
     {Object.entries(METRICS).map(([id,info])=><button type="button" key={id} aria-pressed={id===metricId} onClick={()=>{setMetric(id);setCursor(null)}}>{info.label}</button>)}
    </div>
    {phase==='stale'&&<small className="nodeHistStale" role="status">История устарела · {date(state.data.generatedAt)}<button type="button" onClick={()=>retry(n=>n+1)}>Обновить</button></small>}
+   {freshness==='missing'&&<small role="status">Нет подтверждённых замеров за период</small>}
+   {freshness==='unknown'&&<small role="status">Свежесть источника неизвестна</small>}
+   {freshness==='stale'&&<small className="nodeHistStale" role="status">Последний подтверждённый замер: {date(metric.latestAt)} · новых подтверждённых данных нет</small>}
    <div className="nodeHistCaption"><small>{metricId==='users'?'Активные за 10 мин':metricId==='cpu'?'CPU за интервал, %':'Средняя скорость, Мбит/с'}</small><small>Покрытие {coverage}/{expected}</small></div>
    <Chart metric={metric} period={period} active={active} change={index=>setCursor({key,id:metricId,index})}/>
    <div className="nodeHistInspect" aria-live="polite">
