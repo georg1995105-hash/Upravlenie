@@ -56,7 +56,7 @@ def capture_view(name):
  f1=sh('dumpsys','window','windows');a=next((x for x in f1.splitlines() if 'mCurrentFocus' in x and pkg in x),'')
  if not a:a=next(x for x in sh('dumpsys','window').splitlines() if 'mCurrentFocus' in x and pkg in x)
  (proof/(name+'-before.txt')).write_text(a)
- ctx=js("({url:location.href.slice(0,120),visible:document.visibilityState,headers:[...document.querySelectorAll('h2')].map(e=>e.innerText),nodes:document.querySelectorAll('.nodeSlot').length,mode:document.querySelector('[aria-label=\\"Вид нод\\"] [aria-pressed=true]')?.getAttribute('aria-label')})")
+ ctx=js("""({url:location.href.slice(0,120),visible:document.visibilityState,headers:[...document.querySelectorAll('h2')].map(e=>e.innerText),nodes:document.querySelectorAll('.nodeSlot').length,mode:document.querySelector('.nodeViewSwitch button[aria-pressed=true]')?.getAttribute('aria-label')})""")
  assert ctx['visible']=='visible' and ctx['nodes']==6 and 'Ноды' in ctx['headers'],ctx
  try:p=cdp('Page.captureScreenshot',{'format':'png','fromSurface':True,'captureBeyondViewport':False})
  except Exception:p=cdp('Page.captureScreenshot',{'format':'png','fromSurface':False,'captureBeyondViewport':False})

@@ -1,0 +1,21 @@
+name: Home nodes QA · parse only (no emulator, package or release)
+on:
+  push:
+    branches: [qa-home-nodes-preflight-20261230]
+permissions: {contents: read}
+jobs:
+  syntax:
+    if: github.repository == 'georg1995105-hash/Upravlenie' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Parse the actual QA sources and verify the selector
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -m py_compile android/tests/run_home_nodes.py android/tests/build_home_nodes_fixture.py
+          grep -Fq '.nodeViewSwitch button[aria-pressed=true]' android/tests/run_home_nodes.py
+          sha256sum android/tests/run_home_nodes.py android/tests/build_home_nodes_fixture.py
