@@ -25,3 +25,5 @@ export function shopFeed(io){
  function wake(){if(io.visible())refresh();else clear()}
  return {refresh,wake,stop(){disposed=true;clear()}}
 }
+const msk=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})
+export const shopTime=seconds=>Number.isFinite(seconds)&&seconds>0?msk.format(seconds*1000):'Нет данных'

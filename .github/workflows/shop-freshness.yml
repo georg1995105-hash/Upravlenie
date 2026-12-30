@@ -15,4 +15,4 @@ jobs:
           persist-credentials: false
       - run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          node --test android/tests/shopFreshness.test.mjs
+          TZ=Pacific/Honolulu node --test android/tests/shopFreshness.test.mjs android/tests/shopConfirmation.contract.test.mjs

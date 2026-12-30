@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {shopFeed,needsRefresh,POLL_MS} from '../src/shopFreshness.mjs'
+import {shopFeed,needsRefresh,POLL_MS,shopTime} from '../src/shopFreshness.mjs'
 const snapshot=(at,rows=[])=>({at,clients:[],payments:rows})
 function harness(){
  let now=0,id=0,visible=true,reads=0,latest=null,err='',busy=false,timer=null,fulfill,reject
@@ -28,3 +28,5 @@ test('disconnect, hidden tab, re-open, stale/backward snapshot and disposal',asy
  await h.start();h.f.stop();await h.ok(snapshot(300));assert.equal(h.s.latest.at,200);assert.equal(h.s.timer,null)
  assert.equal(needsRefresh(200,259000),false);assert.equal(needsRefresh(200,261000),true)
 })
+
+test('Moscow source time is independent of handset timezone',()=>{assert.match(shopTime(1767223800),/02:30/);assert.equal(shopTime(0),'Нет данных')})

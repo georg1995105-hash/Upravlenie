@@ -1,4 +1,4 @@
-import {shopFeed,needsRefresh} from './shopFreshness.mjs'
+import {shopFeed,needsRefresh,shopTime} from './shopFreshness.mjs'
 import {nextCopy,copyChosen} from './subscriptionCopy.mjs'
 import React,{useEffect,useState} from 'react'
 import {api,dateText} from './request'
@@ -216,7 +216,7 @@ export function Shop(){
  <p>Оплат в рублях · {periodData.count}　Продлений · {periodData.renew}</p>
  <Chips list={periods} value={period} set={v=>{preferences.period=v;choose(v);more(15);set('');show('paid')}}/>
  </section>
-  <div className="row"><small aria-live="polite">{e||needsRefresh(s.at)?'Последние полученные данные':'Данные магазина'}: {df(s.at*1000)} · МСК</small>
+  <div className="row"><small aria-live="polite">{e||needsRefresh(s.at)?'Последние полученные данные':'Данные магазина'}: {shopTime(s.at)} · МСК</small>
   <button type="button" className="small" aria-label="Обновить платежи" title="Обновить платежи" disabled={busy} onClick={r}><RefreshCw size={18}/></button></div>
  <Chips value={tab} set={x=>{show(x);more(15);set('')}} list={[['paid','Платежи'],['clients','Клиенты'],['issues','Проверить · '+problems.length]]}/>
  {tab==='clients'&&<>
@@ -232,7 +232,7 @@ export function Shop(){
  {!list.length&&<p className="card">{tab==='issues'&&!q?'Зависших оплат не найдено':'Нет записей'}</p>}
  {list.slice(0,max).map((x,i)=>{
  const client=x.client?index.get(x.client):x
- return <button key={i} className="card row pay" disabled={!!focus||!client} onClick={()=>{view(client);more(15);window.scrollTo(0,0)}}><div><b>{label(client)}</b>{x.client?<><small>{x.plan||kinds[x.kind]} · {kinds[x.kind]||x.kind}</small><small>{df(x.date)}</small></>:<><small>Telegram ID · {x.tg||'—'}</small><small className={sort==='last'&&x.online?'lastVPN':''}>{sort==='last'&&x.online?vpnTime(x.online):'Регистрация · '+df(x.created)}</small></>}</div>{x.client?<b className="mint">{x.currency==='RUB'?money(x.price):x.price+' '+x.currency}</b>:<ChevronRight size={18}/>}</button>
+ return <button key={x.id??i} className="card row pay" disabled={!!focus||!client} onClick={()=>{view(client);more(15);window.scrollTo(0,0)}}><div><b>{label(client)}</b>{x.client?<><small>{x.plan||kinds[x.kind]} · {kinds[x.kind]||x.kind}</small><small>{df(x.date)}</small></>:<><small>Telegram ID · {x.tg||'—'}</small><small className={sort==='last'&&x.online?'lastVPN':''}>{sort==='last'&&x.online?vpnTime(x.online):'Регистрация · '+df(x.created)}</small></>}</div>{x.client?<b className="mint">{x.currency==='RUB'?money(x.price):x.price+' '+x.currency}</b>:<ChevronRight size={18}/>}</button>
  })}
  {max<list.length&&<button className="action" onClick={()=>more(max+30)}>Показать ещё</button>}</div>
 }
