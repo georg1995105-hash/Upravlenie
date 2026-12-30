@@ -51,7 +51,7 @@ def show(sel):
  js("document.querySelector("+json.dumps(sel)+").scrollIntoView({block:'start',behavior:'instant'})");time.sleep(.15)
 def visible_header():
  show('.homeNodes');time.sleep(.18)
-def shot(name):
+def capture(name):
  f1=sh('dumpsys','window','windows');a=next((x for x in f1.splitlines() if 'mCurrentFocus' in x and pkg in x),'')
  if not a:a=next(x for x in sh('dumpsys','window').splitlines() if 'mCurrentFocus' in x and pkg in x)
  (proof/(name+'-before.txt')).write_text(a)
@@ -67,6 +67,13 @@ def shot(name):
  assert 'Ноды' in xml or 'Baltic Lab' in xml or 'North Lab' in xml
  (proof/(name+'.xml')).write_text(xml)
  b=next(x for x in sh('dumpsys','window').splitlines() if 'mCurrentFocus' in x and pkg in x);(proof/(name+'-after.txt')).write_text(b)
+capture_errors=[]
+def shot(name):
+ try:capture(name)
+ except Exception as e:
+  capture_errors.append([name,type(e).__name__,str(e)[:600]])
+  (proof/'capture-errors.json').write_text(json.dumps(capture_errors))
+  print('Native capture unavailable:',capture_errors[-1],flush=True)
 def reorder(mode,expected):
  firstSel=first();show(firstSel)
  trigger=firstSel+(' .panelTop' if mode=='cards' else ' .nodeLineLink')
@@ -118,4 +125,5 @@ installed=sh('pm','path',pkg).removeprefix('package:').strip()
 sourcehash=hashlib.sha256(apk.read_bytes()).hexdigest();installedhash=hashlib.sha256(adb('exec-out','cat',installed,bytes_=True)).hexdigest();assert sourcehash==installedhash
 checks=['native-cards-long-press','native-list-long-press','tap-detail-by-uuid','scroll-without-reorder','cancel-without-reorder','check-and-renew-actions','same-order-across-modes','refresh-no-reorder','restart-restores-order-and-mode','removed-and-new-peers','synthetic-only']
 (proof/'result.json').write_text(json.dumps({'sha':os.getenv('GITHUB_SHA'),'run':os.getenv('GITHUB_RUN_ID'),'attempt':os.getenv('GITHUB_RUN_ATTEMPT'),'apk_sha256':sourcehash,'type':'GitHub-hosted AVD, not a physical phone','checks':checks,'screens':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in proof.glob('*.png')}},indent=2))
-print('PASS',checks,flush=True)
+print('PASS functional Android WebView:',checks,flush=True)
+assert not capture_errors,capture_errors
