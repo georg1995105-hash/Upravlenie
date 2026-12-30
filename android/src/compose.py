@@ -1,4 +1,6 @@
 from pathlib import Path
+Path("out/ui/requestSafety.mjs").write_bytes(Path(__file__).with_name("requestSafety.mjs").read_bytes())
+Path("out/ui/financeProjection.mjs").write_bytes(Path(__file__).with_name("financeProjection.mjs").read_bytes())
 Path("out/ui/shopFreshness.mjs").write_bytes(Path(__file__).with_name("shopFreshness.mjs").read_bytes())
 Path("out/ui/shopPeriods.mjs").write_bytes(Path(__file__).with_name("shopPeriods.mjs").read_bytes())
 Path("out/ui/subscriptionCopy.mjs").write_bytes(Path(__file__).with_name("subscriptionCopy.mjs").read_bytes())

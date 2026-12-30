@@ -154,7 +154,15 @@ function Editor({ teams, user }: { teams: Teams; user?: User }) {
           }),
         );
     } catch (e) {
-      fail((e as Error).message);
+      const problem=e as Error & { code?: string; readback?: any };
+      if(problem.code==='WRITE_UNKNOWN'&&problem.readback){
+        if(current&&problem.readback.id===current.id)update(problem.readback);
+        if(!current&&Array.isArray(problem.readback)){
+          const found=problem.readback.find(x=>x.username===username.trim());
+          if(found)problem.message+=' В текущем списке уже есть это имя · ID '+found.id+'. Откройте подписку из списка.';
+        }
+      }
+      fail(problem.message);
     } finally {
       wait(false);
       lock.current = false;

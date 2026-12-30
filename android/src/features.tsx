@@ -1,3 +1,6 @@
+import {dayCaption} from './shopPeriods.mjs'
+import {makeReadController,isUnknownWrite} from './requestSafety.mjs'
+import {monthlyFinance} from './financeProjection.mjs'
 import {shopFeed,needsRefresh,shopTime,shopPaidTime} from './shopFreshness.mjs'
 import {civilDay,parsePayments,calendarBounds,legacyRange,normalizeRange,paymentDays,projectPeriod} from './shopPeriods.mjs'
 import {ShopPeriodPicker} from './ShopPeriodPicker'
@@ -12,24 +15,22 @@ const states={ACTIVE:'Активна',EXPIRED:'Истекла',DISABLED:'Отк�
 const money=x=>Number(x).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽'
 const df=v=>v?dateText(v):'Нет данных'
 export function useLoad(path,interval=0){
- const [data,set]=useState(null),[error,fail]=useState('')
- const seq=React.useRef(0)
- async function run(){
-  const id=++seq.current
-  try{const x=await api(path);if(id===seq.current){set(x);fail('');return true}}
-  catch(e){if(id===seq.current)fail(e.message)}
-  return false
- }
+ const [data,set]=useState(null),[error,fail]=useState(''),[lastRead,readAt]=useState(null)
+ const active=React.useRef(null)
+ function run(force=false){return active.current?.refresh(force===true)||Promise.resolve(false)}
  useEffect(()=>{
-  set(null);fail('')
-  if(!path)return
-  run()
-  const tick=()=>{if(!document.hidden)run()}
-  const timer=interval?setInterval(tick,interval):null
-  if(interval)document.addEventListener('visibilitychange',tick)
-  return ()=>{++seq.current;clearInterval(timer);document.removeEventListener('visibilitychange',tick)}
+  set(null);fail('');readAt(null)
+  if(!path){active.current=null;return}
+  const controller=makeReadController({read:()=>api(path),now:()=>Date.now(),
+   ok:(x,at)=>{set(x);fail('');readAt(at)},fail})
+  active.current=controller;controller.refresh()
+  const tick=()=>{if(!document.hidden)controller.refresh()}
+  const timer=interval?window.setInterval(tick,interval):null
+  if(interval){document.addEventListener('visibilitychange',tick);window.addEventListener('online',tick)}
+  return ()=>{controller.stop();if(active.current===controller)active.current=null;window.clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('online',tick)}
  },[path,interval])
- return [data,error,run,set]
+ function accept(value,at=Date.now()){set(value);fail('');readAt(at)}
+ return [data,error,run,set,lastRead,accept]
 }
 function Wait({error,retry}){return <div className="card">{error||'Загрузка…'}{error&&<button type="button" className="small" onClick={retry}>Повторить</button>}</div>}
 export function Chrome({screen,theme}){
@@ -125,15 +126,16 @@ export function Devices({user}){
   try{
    const next=await api(remove?'detach':'rename','POST',{id:user.id,key:d.key,name,confirm:remove?d.key:null})
    set(prev=>({...prev,items:next}));toggle('');say(remove?'Устройство отвязано':'Имя сохранено')
-  }catch(e){say(e.message)}finally{wait(false)}
+  }catch(e){if(isUnknownWrite(e)&&Array.isArray(e.readback?.items))set(e.readback);say(e.message)}finally{wait(false)}
  }
  return <div className="card deviceList">
   <b className="userName">{user.username}</b>
   <div className="lastVPN">{vpnTime(last,snapshot?.never)}</div>
   <div className="row deviceHeader"><b>Устройства</b><span>{items?.length??'…'}{user.hwidDeviceLimit?' из '+user.hwidDeviceLimit:''}</span></div>
   {err&&<Wait error={err} retry={retry}/>}
+  {msg&&<p className="result" role="status">{msg}</p>}
   {!items?!err&&<Wait retry={retry}/>:!items.length?<p>Нет зарегистрированных устройств</p>:<>
-   {msg&&<p className="result" role="status">{msg}</p>}
+   
    {ordered.slice(0,all?undefined:4).map(d=>{
     const Icon=/Windows|Linux|Mac|TV/i.test(d.os||'')?Monitor:Smartphone
     return <div key={d.key} className="device">
@@ -260,10 +262,42 @@ function PaymentSwitch({disabled}){
   {note&&<small role="status">{note}</small>}
  </div>
 }
+function FinanceSummary({shop,budget,readAt,shopError,expenseError}){
+ if(!shop)return shopError?<small role="status">{shopError}</small>:null
+ let value
+ try{value=monthlyFinance(shop,budget,Date.now(),readAt)}catch(e){return <small role="alert">{e.message}</small>}
+ if(!value)return null
+ const {revenue,expenses,knownFees,unknownFees,net,daily,rangeLabel,incomplete,sameMonth,staleShop,staleExpenses}=value
+ const stale=staleShop||staleExpenses||!!shopError||!!expenseError
+ const visibleNet=stale?null:net
+ const maximum=Math.max(1,revenue,expenses||0),peak=Math.max(1,...daily.map(d=>d.cents))
+ const fmt=v=>money(v/100)
+ const bar=(label,amount,muted=false)=><div className="stack" style={{gap:4}}><div className="row"><small>{label}</small><b>{amount===null?'—':fmt(amount)}</b></div>
+  {amount!==null&&<div className="track" aria-hidden="true"><i style={{width:Math.min(100,amount/maximum*100)+'%',background:'var(--accent)',opacity:muted?0.55:1}}/></div>}</div>
+ return <section className="card stack financeSummary" aria-label="Финансы за месяц">
+  <div className="row"><b>{unknownFees?'Оценка до неизвестных комиссий':'Оценка месяца'}</b><b className="mint">{visibleNet===null?'—':fmt(visibleNet)}</b></div>
+  <small>{rangeLabel} · МСК</small>
+  {bar('Подтверждённая выручка',revenue)}
+  {bar('Месячный план расходов',expenses,true)}
+  <div className="row"><small>Известные комиссии</small><b>{fmt(knownFees)}</b></div>
+  {!!unknownFees&&<small>Комиссия неизвестна: {unknownFees} оплат. Итог не является точной прибылью.</small>}
+  {!!value.foreignCurrencies.length&&<small>Платежи в других валютах не переведены в рубли.</small>}
+  {incomplete&&<small>Не все расходы подтверждены, итог пока недоступен.</small>}
+  {!sameMonth&&<small>Снимок относится к прошлому месяцу; не смешиваем с текущим планом.</small>}
+  <div className="stack" style={{gap:4}}>
+   <small>Выручка по дням</small><div style={{display:'grid',gridTemplateColumns:'repeat('+Math.max(1,daily.length)+', minmax(0, 1fr))',gap:3,alignItems:'end',height:36}} role="img" aria-label={'Дневная выручка: '+daily.map(d=>dayCaption(d.day)+' '+fmt(d.cents)).join(', ')}>
+    {daily.map(d=><span key={d.day} title={dayCaption(d.day)+' · '+fmt(d.cents)} style={{height:(d.cents?Math.max(3,36*d.cents/peak):1)+'px',background:d.cents?'var(--accent)':'var(--wash)',borderRadius:3}}/>)}
+   </div><div className="row"><small>1</small><small>{daily.length}</small></div>
+  </div>
+  <small>{stale?'Последние полученные данные':'Снимок магазина'}: {shopTime(shop.at)} · МСК{Number.isFinite(readAt)?'; расходы получены '+shopTime(readAt/1000)+' · МСК':''}</small>
+  {(shopError||expenseError)&&<small role="status">{shopError||expenseError}</small>}
+  <small>Расходы — текущий план, а не история списаний.</small>
+ </section>
+}
 export function Expenses(){
- const [s,e,run]=useLoad('expenses'),[shop,err]=useLoad('shop')
+ const [s,e,run,,expenseReadAt,acceptExpense]=useLoad('expenses',60000),[shop,err]=useShopFeed()
  const [edit,select]=useState(location.hash.split('/')[1]||''),[form,fill]=useState({price:'',symbol:'₽',name:'',alias:'',due:'',url:''})
- const [msg,tell]=useState(''),[busy,wait]=useState(false),[clear,confirmClear]=useState(false),[refreshNeeded,markRefresh]=useState(false)
+ const [msg,tell]=useState(''),[notice,setNotice]=useState(''),[busy,wait]=useState(false),[clear,confirmClear]=useState(false),[refreshNeeded,markRefresh]=useState(false)
  const budget=s?.budget
  useEffect(()=>{
   if(!edit||!budget)return
@@ -276,21 +310,26 @@ export function Expenses(){
  if(!budget)return <div className="card">Обновление расчёта расходов пока недоступно на сервере. <button className="small" type="button" onClick={run}>Повторить</button></div>
  const {monthly,nextSeven,earliest,optionalUnpriced,fxDate,fxState,review}=budget
  const exclusions=review?.exclusions||[]
- const approximate=exclusions.length>0||monthly.unpriced>0||monthly.missingRate||optionalUnpriced>0
  function open(key){
-  tell('');confirmClear(false);select(edit===key?'':key)
+  tell('');setNotice('');confirmClear(false);select(edit===key?'':key)
  }
  const set=(key,value)=>fill(v=>({...v,[key]:value}))
- async function retry(){if(await run())markRefresh(false)}
+ async function retry(){if(await run(true)){markRefresh(false);if(notice)setNotice('Текущее состояние обновлено. Проверьте прежнюю операцию перед новым действием.')}}
  async function save(op,body){
   if(busy||refreshNeeded)return
-  wait(true);tell('')
+  wait(true);tell('');setNotice('')
   try{
    await api(op,'PUT',body)
    if(op==='expenseRow'&&body.kind==='node')window.dispatchEvent(new Event('upravlenie:nodes-changed'))
-   markRefresh(!(await run()));select('');confirmClear(false)
+   markRefresh(!(await run(true)));select('');confirmClear(false)
   }
-  catch(ex){tell(ex.message)}finally{wait(false)}
+  catch(ex){
+   if(isUnknownWrite(ex)){
+    setNotice(ex.message)
+    if(ex.readback?.budget){acceptExpense(ex.readback);select('');confirmClear(false);markRefresh(false)}
+    else markRefresh(true)
+   }else tell(ex.message)
+  }finally{wait(false)}
  }
  const price=()=>form.price===''?'':form.price+' '+form.symbol+' / месяц'
  const priceInput=<><label className="field">Стоимость в месяц<input type="number" step=".01" min="0" max="9999999" value={form.price} onChange={ev=>set('price',ev.target.value)}/></label>
@@ -320,13 +359,13 @@ export function Expenses(){
   </div>
  }
  return <div className="stack">
- {(e||refreshNeeded)&&<small role="alert">{refreshNeeded?'Сохранено. Не удалось обновить экран.':e} <button type="button" className="small" onClick={retry}>Повторить</button></small>}
+ {notice&&<small role="status">{notice}</small>}
+ {(e||refreshNeeded)&&<small role="alert">{refreshNeeded?(notice?'Требуется сверка текущих данных.':'Сохранено. Не удалось обновить экран.'):e} <button type="button" className="small" onClick={retry}>Обновить</button></small>}
  <section className="card balance"><small>Расходы в месяц</small><strong>{exclusions.length&&!monthly.priced?'Нет подтверждённых сумм':costText(monthly)}</strong>
  <p>{monthly.unpriced?'Без цены · '+monthly.unpriced:monthly.missingRate?'В исходных валютах':exclusions.length||optionalUnpriced?'По известным ценам':'Все цены учтены'}</p>
  {!!exclusions.length&&<p role="status">Проверь оплату: {exclusions.join(', ')}</p>}
  <div className="figures"><div><small>На 7 дней</small><b>{exclusions.length&&!nextSeven.priced?'Нет подтверждённых сумм':costText(nextSeven)}</b>{!!nextSeven.unpriced&&<small>Не все цены указаны</small>}</div><div><small>Ближайшая оплата{exclusions.length?' из известных':''}</small><b>{earliest?.name||'—'}</b><small>{dateLabel(earliest?.due)}{earliest?.estimated?' · по названию ноды':''}</small></div></div></section>
- {shop?<div className="card stack"><div className="row"><b>{approximate||shop.unknown?'Оценка за месяц':'Прибыль за месяц'}</b><b className="mint">{!monthly.priced||monthly.rub===null?'—':money((Math.round(shop.totals[2]*100)-Math.round(shop.fees*100)-monthly.rub)/100)}</b></div>
- <small>Выручка в рублях минус месячные расходы и известные комиссии ({money(shop.fees)}). {exclusions.length?'Неподтверждённые расходы не учтены. ':''}{shop.unknown?'Без данных о комиссии у '+shop.unknown+' платежей.':''}</small></div>:<small>{err}</small>}
+ <FinanceSummary shop={shop} budget={budget} readAt={expenseReadAt} shopError={err} expenseError={e}/>
  <small>{fxState==='fresh'&&fxDate?'Курс ЦБ на '+dateLabel(fxDate):'Актуальный курс валют недоступен'}</small>
  <PaymentSwitch disabled={busy||refreshNeeded}/>
  {budget.nodes.map(n=>expenseRow(n,'node'))}

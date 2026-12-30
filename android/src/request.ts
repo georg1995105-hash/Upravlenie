@@ -1,22 +1,12 @@
-let serial=0
-const waiting=new Map()
-window.answer=(id,text)=>{
- const entry=waiting.get(id)
- if(!entry)return
- waiting.delete(id)
- clearTimeout(entry.timer)
- try{
-  const reply=JSON.parse(text)
-  if(reply.error)entry.reject(new Error(reply.error))
-  else entry.resolve(reply)
- }catch(error){entry.reject(error)}
-}
-export function api(op,method='GET',body=null,timeout=50000){
- return new Promise((resolve,reject)=>{
-  const id=++serial
-  const timer=setTimeout(()=>{if(waiting.delete(id))reject(new Error('Время ожидания истекло. Проверьте результат перед повтором.'))},timeout)
-  waiting.set(id,{resolve,reject,timer})
-  try{window.Device.request(id,JSON.stringify({op,method,body}))}
-  catch(error){clearTimeout(timer);waiting.delete(id);reject(error)}
- })
+import {createBroker,recoverWriteError,isUnknownWrite} from './requestSafety.mjs'
+const broker=createBroker({timer:(f,ms)=>window.setTimeout(f,ms),clear:id=>window.clearTimeout(id),
+ send:(id,value)=>window.Device.request(id,value)})
+window.answer=(id,text)=>broker.answer(id,text)
+export async function api(op,method='GET',body=null,timeout=50000){
+ try{return await broker.request(op,method,body,timeout)}
+ catch(error){
+  if(method!=='GET'&&isUnknownWrite(error))
+   throw await recoverWriteError(error,op,body,path=>broker.freshRead(path,null,25000))
+  throw error
+ }
 }

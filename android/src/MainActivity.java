@@ -24,7 +24,19 @@ public final class MainActivity extends Activity {
     private static final String ENDPOINT=BuildValues.ENDPOINT;
     private static final String OFFLINE="Сервер не настроен: это автономная сборка.";
     private static final String ALIAS="owner-v1";
-    private final ExecutorService queue=Executors.newSingleThreadExecutor();
+    private final ExecutorService queue=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<Runnable>(RequestQueuePolicy.CAPACITY),new ThreadPoolExecutor.AbortPolicy());
+    private volatile long requestEpoch=0;
+    // Accessed only by the existing single worker. Never carried across operations.
+    private RequestQueuePolicy.Ticket executionTicket;
+    private static final class NotSent extends IOException {}
+    private void guardBeforeSend() throws NotSent {
+        if(executionTicket!=null&&!executionTicket.canStart(SystemClock.elapsedRealtime(),requestEpoch,unlocked))
+            throw new NotSent();
+    }
+    private static String localError(String code,String text){
+        return "{\"code\":"+JSONObject.quote(code)+",\"error\":"+JSONObject.quote(text)+"}";
+    }
     private WebView web;
     private String pending="";
     private volatile boolean unlocked=false;
@@ -108,11 +120,12 @@ public final class MainActivity extends Activity {
         super.onActivityResult(r,result,i);
         if(r==42){verifying=false;if(result==RESULT_OK)show();else {verifying=true;finish();}}
     }
-    @Override protected void onStop(){super.onStop();unlocked=false;background=SystemClock.elapsedRealtime();web.setVisibility(View.INVISIBLE);}
+    @Override protected void onStop(){super.onStop();unlocked=false;requestEpoch++;background=SystemClock.elapsedRealtime();web.setVisibility(View.INVISIBLE);}
     @Override public void onBackPressed(){web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
-    @Override protected void onDestroy(){queue.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){requestEpoch++;queue.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
     private static String base(byte[] data){return Base64.encodeToString(data,Base64.NO_WRAP);}
     private Object execute(String request) throws Exception{
+        guardBeforeSend();
         if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         if(!ks.containsAlias(ALIAS)){
@@ -133,6 +146,7 @@ public final class MainActivity extends Activity {
         c.setRequestProperty("Content-Type","application/json");
         c.setFixedLengthStreamingMode(body.length);
         try{
+            guardBeforeSend();
             try(OutputStream out=c.getOutputStream()){out.write(body);}
             int code=c.getResponseCode();
             try(InputStream in=code>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
@@ -269,8 +283,11 @@ public final class MainActivity extends Activity {
                     catch(Exception ignored){}
                 });return;
             }
-            queue.execute(()->{
+            final RequestQueuePolicy.Ticket ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),RequestQueuePolicy.DEFAULT_MS,requestEpoch,true);
+            try{queue.execute(()->{
+                executionTicket=ticket;
                 try{
+                    guardBeforeSend();
                     JSONObject pkg=(JSONObject)execute("{\"op\":\"package\",\"method\":\"GET\",\"body\":null}");
                     byte[] data=Base64.decode(pkg.getString("apk"),Base64.DEFAULT);
                     StringBuilder hash=new StringBuilder();
@@ -289,24 +306,45 @@ public final class MainActivity extends Activity {
                             progress("Подтвердите установку в Android.");
                         }catch(Exception e){progress("Не удалось открыть установщик.");}
                     });
-                }catch(Exception e){progress("Не удалось проверить обновление.");}
-            });
+                }catch(Exception e){progress("Не удалось проверить обновление.");}finally{executionTicket=null;}
+            });}catch(RejectedExecutionException e){progress("Очередь занята. Загрузка не начата.");}
         }
 
+        private void answer(int id,String reply) {
+            final String safe=JSONObject.quote(reply);
+            runOnUiThread(()->{if(!isDestroyed()&&web!=null)web.evaluateJavascript("window.answer("+id+","+safe+")",null);});
+        }
         @JavascriptInterface public void request(int id,String value){
-            if(value==null||value.length()>30000)return;
-            queue.execute(()->{
-                String reply;
-                try{
-                    if(!unlocked)throw new IOException();
-                    Object response=execute(value);
-                    reply=response.toString();
-                    syncCalendar(value,response);
-                }
-                catch(Exception e){reply="{\"error\":\"Нет ответа от сервера. Проверьте соединение и повторите запрос.\"}";}
-                final String safe=JSONObject.quote(reply);
-                runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript("window.answer("+id+","+safe+")",null);});
-            });
+            final String raw;
+            final RequestQueuePolicy.Ticket ticket;
+            try{
+                if(value==null||value.length()>30000)throw new NotSent();
+                JSONObject msg=new JSONObject(value);
+                long timeout=msg.optLong("_queueTimeoutMs",RequestQueuePolicy.DEFAULT_MS);
+                msg.remove("_queueTimeoutMs"); // local scheduling metadata is never signed or sent to the server
+                String method=msg.optString("method","GET");
+                if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
+                raw=msg.toString();
+                ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),timeout,requestEpoch,"GET".equals(method));
+            }catch(Exception e){answer(id,localError("NOT_SENT","Запрос не отправлен: неверные параметры."));return;}
+            try{
+                queue.execute(()->{
+                    String reply;
+                    executionTicket=ticket;
+                    try{
+                        guardBeforeSend();
+                        Object response=execute(raw);
+                        reply=response.toString();
+                        syncCalendar(raw,response);
+                    }catch(NotSent e){
+                        reply=localError("NOT_SENT","Запрос не отправлен: истекло ожидание очереди или экран закрыт.");
+                    }catch(Exception e){
+                        reply=ticket.read?localError("READ_FAILED","Нет ответа от сервера."):
+                              localError("WRITE_UNKNOWN","Результат записи не подтверждён.");
+                    }finally{executionTicket=null;}
+                    answer(id,reply);
+                });
+            }catch(RejectedExecutionException e){answer(id,localError("NOT_SENT","Очередь занята. Запрос не отправлен."));}
         }
         @JavascriptInterface public void copy(String value){
             if(unlocked)runOnUiThread(()->{

@@ -24,7 +24,7 @@ cd "$work"
 mkdir -p out/{ui,classes,dex,compiled} assets src
 cp -R "$project/res" .
 cp "$project/assets"/{index.html,Onest-LICENSE.txt} assets/
-cp "$project/src"/{MainActivity.java,ApkProvider.java,PaymentCalendar.java,RentalDates.java} src/
+cp "$project/src"/{MainActivity.java,ApkProvider.java,PaymentCalendar.java,RentalDates.java,RequestQueuePolicy.java} src/
 ln -s "$modules" out/node_modules
 cp "$repo/management/app"/{mobile.tsx,model.ts,globals.css,graphics.tsx,subscription.tsx} out/ui/
 cp "$project/src"/{start.tsx,request.ts,features.tsx,Servers.tsx,Choice.tsx,Panel.tsx,HomeNodes.tsx,ShopPeriodPicker.tsx,Art.tsx,skin.css,fonts.css} out/ui/
