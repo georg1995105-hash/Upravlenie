@@ -1,4 +1,4 @@
-name: Management · integrated Home/Shop Android 17 acceptance
+name: Management · integrated Home/Shop Android 15 (API 35) acceptance
 on:
   push:
     branches: [candidate-home-shop-20261230]
@@ -47,7 +47,7 @@ jobs:
           gh api repos/georg1995105-hash/Upravlenie/actions/artifacts/18257593025/zip > "$RUNNER_TEMP/exact-ab.zip"
           unzip -q "$RUNNER_TEMP/exact-ab.zip" -d "$RUNNER_TEMP/fixture-pair"
           (cd "$RUNNER_TEMP/fixture-pair"; printf '%s  %s\n' 80a1a789c9c2428ea2f6e6c6fc679740b2d79d0d9af89f9bd1570806816212c2 candidate.apk fc468cd024649d655cb29ddd0130642e5d639f0b1f41c617dd8193c439ae2df1 previous.apk | sha256sum -c -)
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator platform-tools 'system-images;android-37.0;default;x86_64'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator platform-tools 'system-images;android-35;google_apis;x86_64'
           python3 -m venv "$RUNNER_TEMP/nodes-qa"
           "$RUNNER_TEMP/nodes-qa/bin/pip" -q install websocket-client==1.8.0
       - name: Exercise actual Android touch, persistence, refresh and collect synthetic screenshots
@@ -59,8 +59,8 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/upravlenie-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
-          printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;default;x86_64' --device pixel_6
-          config="$ANDROID_AVD_HOME/UpravlenieAPI37.avd/config.ini"
+          printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI35 --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          config="$ANDROID_AVD_HOME/UpravlenieAPI35.avd/config.ini"
           sed -i '/^disk.dataPartition.size[[:space:]]*=/d' "$config"
           printf '%s\n' 'disk.dataPartition.size = 4G' >> "$config"
           test -c /dev/kvm
@@ -72,7 +72,7 @@ jobs:
           "$adb" keygen "$HOME/.android/adbkey"
           "$adb" start-server
           export ANDROID_SERIAL=emulator-5554
-          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -partition-size 4096 -memory 3072 -no-snapshot -no-boot-anim \
+          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI35 -port 5554 -accel on -partition-size 4096 -memory 3072 -no-snapshot -no-boot-anim \
             -no-window -no-audio -no-metrics -gpu software > "$proof/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
@@ -82,6 +82,9 @@ jobs:
           fi
           export QA_ADB="$adb"
           timeout 240 bash -c 'until "$QA_ADB" shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 3; done'
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          adb shell dumpsys webviewupdate > "$proof/verified-webview.txt"
+          adb shell getprop ro.build.fingerprint > "$proof/android-platform.txt"
           adb shell df -k /data
           free_kib=$(adb shell df -k /data | awk 'END {print $4}' | tr -d '\r')
           test "${free_kib:-0}" -ge 409600 || { echo "Insufficient disposable AVD /data before install: $free_kib KiB" >&2; exit 1; }
