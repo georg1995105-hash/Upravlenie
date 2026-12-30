@@ -353,3 +353,19 @@ dialog::backdrop{background:#060d1ba3}
 @media(min-height:750px){.shopCalDay,.shopCalEmpty{min-height:44px}}
 @media(max-width:350px){.shopCalendarBody{padding:12px;gap:9px}.shopCalDay,.shopCalEmpty{min-height:36px;font-size:14px}.shopCalQuick button{font-size:11px}.shopCalMonthLabel{font-size:14px}}
 @media(prefers-reduced-motion:reduce){.shopCalendarDialog *{transition:none!important;animation:none!important}}
+
+/* Existing node card, compact touch-inspect history; inherits the chosen theme. */
+.nodeHistory{display:grid;gap:8px;margin:12px 0 2px;padding:12px;border:1px solid var(--line);border-radius:16px;background:color-mix(in srgb,var(--panel) 90%,var(--hi));min-width:0}
+.nodeHistHeadline,.nodeHistCaption,.nodeHistValues,.nodeHistEmpty{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.nodeHistHeadline strong{font-size:15px}.nodeHistory small{font-size:11px;color:var(--quiet);line-height:1.35}
+.nodeHistPeriods,.nodeHistMetrics{display:flex;gap:4px;flex-wrap:wrap}
+.nodeHistPeriods button,.nodeHistMetrics button,.nodeHistEmpty button,.nodeHistStale button{border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--quiet);font:inherit;font-size:12px;min-height:34px;padding:4px 8px;white-space:nowrap}
+.nodeHistMetrics button{flex:1;min-width:0;padding:4px;font-size:11px}.nodeHistory button[aria-pressed=true]{color:var(--fg);background:var(--hi);border-color:color-mix(in srgb,var(--accent) 58%,transparent)}
+.nodeHistChart{display:block;width:100%;height:auto;max-height:160px;touch-action:pan-y;outline:0}.nodeHistChart:focus-visible{outline:2px solid var(--accent);border-radius:8px}
+.nodeHistGrid{stroke:var(--line);stroke-width:1}.nodeHistTick{fill:var(--quiet);font-size:9px}
+.nodeHistSelect{fill:var(--wash)}.nodeHistGap{stroke:var(--quiet);stroke-width:1;opacity:.34;stroke-dasharray:1.2 1.5}.nodeHistGap.offline{stroke:#f6a8b2}.nodeHistGap.invalid{stroke:#ffd3a0}
+.nodeHistSample{stroke:var(--accent);fill:var(--accent)}.nodeHistSample.partial{opacity:.55}
+.nodeHistFocusedPoint{fill:var(--panel);stroke:var(--accent);stroke-width:1.8}
+.nodeHistInspect{display:grid;gap:3px;padding:6px 0 0;border-top:1px solid var(--line);min-height:48px;overflow-wrap:anywhere}
+.nodeHistValues strong{font-size:14px;color:var(--fg)}.nodeHistValues small{text-align:right}
+.nodeHistRange{display:flex;gap:12px;flex-wrap:wrap}.nodeHistStale{color:#ffd3a0!important;display:flex;justify-content:space-between;align-items:center;gap:8px}

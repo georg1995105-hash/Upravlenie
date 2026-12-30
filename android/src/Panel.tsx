@@ -2,6 +2,7 @@ import React from 'react'
 import {Clock3,Users,ChevronRight,Plus,Activity,MemoryStick,ArrowUpRight,ScanLine,CalendarDays,PenLine,MoreHorizontal} from 'lucide-react'
 import {term} from './model'
 import {api} from './request'
+import {NodeHistory} from './NodeHistory'
 export function Flag({cc}){
  const stripes={NL:['#b72840','#fff','#2552a4'],RU:['white','#184db8','#e73b45'],DE:['#222','#e33540','#ffce46'],PL:['white','#ec325a'],FI:['white'],SE:['#087ab7']}
  const colors=stripes[cc]
@@ -56,6 +57,7 @@ export function Panel({n,detail,compact=false}){
  <a href={link} className="statLine"><Users size={16}/> <b aria-label={'Пользователей: '+(n.online??'нет данных')}>{n.online??'—'}</b><span/><Clock3 size={15}/> Xray <b>{n.uptime>0?(n.uptime>=86400?Math.floor(n.uptime/86400)+' д '+Math.floor(n.uptime/3600%24)+' ч':n.uptime>=3600?Math.floor(n.uptime/3600)+' ч':Math.floor(n.uptime/60)+' мин'):'—'}</b><ChevronRight size={16}/></a>
  <div className="meters"><Meter Icon={Activity} label="CPU" value={n.load}/><Meter Icon={MemoryStick} label="Память" value={n.memory}/></div>
  <small className="cpuStamp">{n.cpuAt?'CPU за '+n.cpuMinutes+' мин · замер в '+new Date(n.cpuAt*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):n.cpuReason==='systemd'?'Замер отклонён: системная проверка не пройдена':n.cpuReason==='collector'?'Замер отклонён проверкой состояния':'Нет свежего замера CPU'}</small>
+ {detail&&<NodeHistory key={n.uuid} uuid={n.uuid}/>}
  <div className="billing"><a href={'#expenses/'+n.uuid}><small>Стоимость</small><b className="mint">{n.price||'Указать цену'}</b></a><a href={link}><small>{n.source?'Дата из названия':'Срок действия'}</small><b className={left!==null&&left<=3*86400000?'soon':''}>{term(n.due)}</b></a></div>
  {!detail&&<><div className="panelActions"><button disabled={busy} onClick={inspect}><ScanLine size={16}/>{busy?'Проверка…':'Проверить'}</button><a href={n.url||link} rel="noreferrer">Продлить<ArrowUpRight size={16}/></a></div>{report&&<small className="result">{report}</small>}</>}
  </article>
