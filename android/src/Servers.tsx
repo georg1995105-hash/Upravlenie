@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
-import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Play, Plus, Search, Server, TriangleAlert} from 'lucide-react'
-import {api} from './request'
-import {Chips} from './features'
+import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
+import {api,readFresh} from './request'
+import {normalizePanelInventory,rosterPresentation,recordPresentation,matchesSearch,archiveRequest,archiveReceipt,archivedRows,archiveReadback} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
 type VpsForm = {name: string, ip: string, currentPort: number, newPort: number}
@@ -32,9 +32,17 @@ type Vps = {
  canEdit?: boolean
  canInstallNode?: boolean
  serverId?: string
- node?: {state: string, reason?: string}
+ node?: {state: string, reason?: string, uuid?: string}
+ nodeUuid?: string
+ linked?: boolean
+ linkedActive?: boolean
+ archived?: boolean
+ canArchiveEnrollment?: boolean
+ archiveRevision?: string
+ archiveProofHash?: string
+ archiveProofExpiresAt?: number
 }
-type Status = {enabled: boolean, canEnroll?: boolean, items?: Vps[]}
+type Status = {enabled: boolean, canEnroll?: boolean, canArchiveEnrollment?: boolean, items?: Vps[], archivedItems?: {id:string, name?:string, ip?:string, archived:boolean, recordRetained:boolean, archivedAt:number, archiveRevision:string}[]}
 const labels = {
  awaiting_fingerprint: 'Подтвердите SSH-отпечаток',
  awaiting_owner: 'Подтвердите новый вход',
@@ -142,7 +150,8 @@ function address(item: Vps) {
 }
 function statusLabel(item: Vps) {
  if (blocked(item)) return 'Откат не подтверждён'
- if (item.mode === 'safe' && item.state === 'ready') return 'Сервер подготовлен'
+ const recorded=recordPresentation(item,Math.floor(Date.now()/1000)).status
+ if(recorded)return recorded
  return labels[item.state] || 'Состояние неизвестно'
 }
 function actionError(error: unknown) {
@@ -342,10 +351,13 @@ function Diagnosis({item}: {item: Vps}) {
  return <p className="error" role="alert">{hint}</p>
 }
 
-function ServerDetail({item, disabled, busy, reload, act}: {
- item: Vps, disabled: boolean, busy: boolean, reload: () => void, act: (op: string, body: object) => Promise<boolean>
+function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archive}: {
+ item: Vps, disabled: boolean, busy: boolean, reload: () => void, act: (op: string, body: object) => Promise<boolean>,
+ archiveAllowed:boolean, archive:()=>Promise<void>
 }) {
  const [editing, setEditing] = useState(false)
+ const [confirmArchive,setConfirmArchive]=useState(false)
+ useEffect(()=>{setConfirmArchive(false)},[archiveAllowed,item.archiveRevision,item.archiveProofHash])
  const canEdit = item.canEdit === true && item.state === 'awaiting_fingerprint'
  useEffect(() => { if (!canEdit) setEditing(false) }, [canEdit])
  const reason = item.reason || item.node?.reason
@@ -356,10 +368,10 @@ function ServerDetail({item, disabled, busy, reload, act}: {
  return <div className="stack">
   <div className="card stack serverForm">
    <div className="row serverIdentity"><b>{item.name || item.ip}</b><small>{address(item)}</small></div>
-   <small>Статус VPS обновлён в CONTROL — {age(item.updatedAt)}</small>
+   <small>{recordPresentation(item,Math.floor(Date.now()/1000)).record} · {timestamp(recordPresentation(item,Math.floor(Date.now()/1000)).at??undefined)} · доступность VPS не проверяется этой записью</small>
    {reason && <Diagnosis item={item}/>}
    {!disabled && !reason && item.mode === 'safe' && item.state === 'ready' &&
-    <p>UFW закрыл порт 22. Для входа с телефона используйте SSH на порту {item.newPort}. Способ авторизации сохранён.</p>}
+    <p>По записи подготовки UFW закрыл порт 22, последний настроенный SSH-порт — {item.newPort}. Это не подтверждает текущую доступность VPS.</p>}
    {item.rebootRequired && reason !== 'manual_restart_required' && <p>После обновления системы требуется ручная перезагрузка.</p>}
   </div>
   {canEdit && editing && <VpsEditor enabled={!disabled} busy={busy} server={item} cancel={() => setEditing(false)}
@@ -382,8 +394,88 @@ function ServerDetail({item, disabled, busy, reload, act}: {
   {canInstall && <button className="action main" disabled={disabled} onClick={() => act('vpsInstallNode', {id: item.serverId})}>
     <Play size={16}/> Установить ноду
   </button>}
+  <section className="serverRecordActions" aria-label="Действия с записью подготовки">
+   {archiveAllowed?confirmArchive?<><small>Убирается только сохранённая запись. VPS у хостинга, нода в панели и DNS не изменяются.</small>
+    <div className="row"><button type="button" className="small" disabled={disabled||busy} onClick={archive}>Убрать запись</button><button type="button" className="small" disabled={busy} onClick={()=>setConfirmArchive(false)}>Отмена</button></div></>:
+    <button type="button" className="small" disabled={disabled||busy} onClick={()=>setConfirmArchive(true)}>Убрать из списка</button>:
+    <small>Убрать запись из списка сейчас недоступно: нужна подтверждённая возможность от CONTROL.</small>}
+  </section>
   <a href="#servers" className="action">К серверам</a>
  </div>
+}
+
+// Deliberately separate from enrollment records. Existing Home/Node screen's
+// nodes poll stops when Servers is opened. Reuse shared read coalescing.
+function PanelInventory({needle, refreshKey}: {needle:string, refreshKey:number}) {
+ const [rows,setRows]=useState<ReturnType<typeof normalizePanelInventory>>(null)
+ const [at,setAt]=useState(0),[stale,setStale]=useState(true),[loading,setLoading]=useState(false),[failure,setFailure]=useState(false)
+ const reload=useRef<(force?:boolean)=>void>(()=>{})
+ const seenRefresh=useRef(refreshKey)
+ useEffect(()=>{
+  let alive=true,pending=false,rerun=false,generation=0,last=0,mode=''
+  const visible=()=>navigator.onLine!==false&&!document.hidden
+  async function load(force=false){
+   if(!alive||!visible())return
+   if(pending){if(force)rerun=true;return}
+   if(!force&&last&&Date.now()-last<60000)return
+   pending=true;const ticket=++generation
+   setLoading(true)
+   try{
+    const reply=await api('nodes','GET',null,35000)
+    const inventory=normalizePanelInventory(reply)
+    if(inventory===null)throw new Error('invalid_inventory')
+    if(!alive||ticket!==generation||!visible())return
+    last=Date.now();setAt(last/1000);setRows(inventory);setFailure(false);setStale(false)
+   }catch{
+    if(alive&&ticket===generation){setFailure(true);setStale(true)}
+   }finally{
+    pending=false
+    if(alive){setLoading(false);if(rerun&&visible()){rerun=false;void load(true)}}
+   }
+  }
+  reload.current=load
+  const lifecycle=()=>{
+   const next=navigator.onLine===false?'offline':document.hidden?'hidden':'visible'
+   if(next===mode)return
+   mode=next
+   if(next!=='visible'){++generation;setStale(true);if(pending)rerun=true}
+   else void load(true)
+  }
+  lifecycle()
+  const timer=setInterval(()=>void load(),60000)
+  document.addEventListener('visibilitychange',lifecycle)
+  window.addEventListener('online',lifecycle);window.addEventListener('offline',lifecycle)
+  return ()=>{alive=false;++generation;clearInterval(timer);document.removeEventListener('visibilitychange',lifecycle);window.removeEventListener('online',lifecycle);window.removeEventListener('offline',lifecycle);reload.current=()=>{}}
+ },[])
+ useEffect(()=>{
+  if(seenRefresh.current===refreshKey)return
+  seenRefresh.current=refreshKey;reload.current(true)
+ },[refreshKey])
+ const fresh=rows!==null&&!stale&&navigator.onLine!==false&&Date.now()/1000-at<=120
+ const shown=rows?.filter(row=>matchesSearch([row.name,row.place,row.provider,row.state],needle))
+ return <section className="serverGroup stack" aria-label="Ноды панели">
+  <div className="serverGroupTitle"><h2>Ноды панели</h2><small>{at?(fresh?'Ответ панели · ':'Последние данные · ')+timestamp(at):loading?'Получение…':'Нет ответа'}</small></div>
+  {failure&&<small role="status">Не удалось обновить список нод. {rows!==null?'Показаны последние подтверждённые данные.':''}</small>}
+  {rows===null?<small>{loading?'Загружаем ноды…':'Список нод пока недоступен.'}</small>:shown?.length?
+   <div className="card serverList">{shown.map(row=>{
+    const presentation=rosterPresentation(row,fresh)
+    return <a key={row.uuid} href={'#node/'+row.uuid} className="serverRow">
+     <Server className={presentation.positive?'mint':''} size={19} aria-hidden="true"/>
+     <span><b>{row.name}</b>{(row.place||row.provider)&&<small>{[row.place,row.provider].filter(Boolean).join(' · ')}</small>}
+      <small className={presentation.positive?'mint':''}>{presentation.status}</small></span><ChevronRight size={17} aria-hidden="true"/>
+    </a>
+   })}</div>:<small>{rows.length?'Ноды по этому запросу не найдены.':'В панели нет нод.'}</small>}
+ </section>
+}
+
+function ControlSummary({responded,received,loading,disabled,refresh}: {responded:boolean,received:number,loading:boolean,disabled:boolean,refresh:()=>void}){
+ return <section className="card serverControl" aria-label="CONTROL, центральный сервер">
+  <Server size={23} className={responded?'mint':''} aria-hidden="true"/>
+  <div className="serverControlText"><b>CONTROL</b><small>Центральный сервер</small>
+   <small className={responded?'mint':''}>{responded?'Ответ подтверждён':received?'Последний ответ':'Ответ не подтверждён'}{received?' · '+timestamp(received):''}</small>
+  </div>
+  <button type="button" className="small serverRefresh" aria-label="Обновить серверы" disabled={disabled} onClick={refresh}><RefreshCw size={17} aria-hidden="true"/><span>{loading?'…':'Обновить'}</span></button>
+ </section>
 }
 
 export function Servers({route}: {route?: string}) {
@@ -396,7 +488,8 @@ export function Servers({route}: {route?: string}) {
  const [busy, setBusy] = useState(false)
  const [error, setError] = useState('')
  const [search, setSearch] = useState('')
- const [filter, setFilter] = useState('all')
+ const [archiveNotice,setArchiveNotice]=useState('')
+ const [rosterRefreshKey,setRosterRefreshKey]=useState(0)
  const sequence = useRef(0)
  const polling = useRef(false)
  const inFlightScope = useRef<string | null>(null)
@@ -416,7 +509,7 @@ export function Servers({route}: {route?: string}) {
   setStale(true)
  }
 
- async function refresh() {
+ async function refresh(forceFresh=false) {
   if (!mounted.current || navigator.onLine === false || document.hidden) return
   // A read can reconcile an interrupted write; it never replays the write.
   if (mutation.current && !interruptedMutation.current) return
@@ -429,7 +522,8 @@ export function Servers({route}: {route?: string}) {
   setLoading(true)
   try {
    const started = performance.now()
-   const next = await api('vpsWorkflowStatus', 'GET', requestedScope ? {workflowId: requestedScope} : null, 35000)
+   const statusBody=requestedScope ? {workflowId:requestedScope} : null
+   const next=forceFresh===true?await readFresh('vpsWorkflowStatus',statusBody,35000):await api('vpsWorkflowStatus','GET',statusBody,35000)
    if (typeof next?.enabled !== 'boolean' || (next.enabled && !Array.isArray(next.items))) throw new Error('invalid_reply')
    if (request !== sequence.current) return
    if (next.enabled) for (const row of next.items) {
@@ -529,44 +623,89 @@ export function Servers({route}: {route?: string}) {
   }
  }
 
- const needle = search.trim().toLowerCase()
- const shown = rows?.filter(row => {
-  const match = !needle || [row.name, row.ip, address(row)].some(value => value?.toLowerCase().includes(needle))
-  const category = preparation.has(row.state) ? 'preparation' : ['ready', 'installed'].includes(row.state) ? 'ready' : row.state
-  return match && (filter === 'all' || filter === category)
- })
- const heading = route === 'new' ? 'Добавить VPS' : item ? statusLabel(item) : 'Серверы'
- const canAdd = ready && currentSnapshot.canEnroll === true
+ async function archiveEnrollment(row:Vps){
+  if(mutation.current||latestRoute.current!==row.id||navigator.onLine===false)return
+  const request=archiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000))
+  if(!request){setError('CONTROL не подтвердил возможность убрать эту запись. Обновите состояние.');return}
+  mutation.current=true
+  interruptedMutation.current=false
+  invalidate()
+  setBusy(true);setError('');setArchiveNotice('')
+  const initialRoute=latestRoute.current
+  let confirmed=false
+  try{
+   const result=await api('vpsArchiveEnrollment','POST',request)
+   const receipt=archiveReceipt(result,request)
+   if(!receipt)throw new Error('archive_receipt_unconfirmed')
+   // A write receipt alone never hides the item. Obtain a fresh, unscoped
+   // owner list and exact retained archived marker, with no active item.
+   const next=await readFresh('vpsWorkflowStatus',null,35000)
+   if(!archiveReadback(next,receipt,Math.floor(Date.now()/1000)))throw new Error('archive_readback_unconfirmed')
+   if(mounted.current&&initialRoute===latestRoute.current&&navigator.onLine!==false&&!document.hidden){
+    confirmed=true
+    setSnapshot(next);setLoadedScope(null);setReceived(Date.now()/1000);setStale(false);setUnavailable('')
+    setArchiveNotice('Запись убрана из списка. VPS у хостинга, нода и DNS не изменялись.')
+    location.hash='#servers'
+   }
+  }catch{
+   if(mounted.current&&initialRoute===latestRoute.current)setError('CONTROL не подтвердил, что запись убрана. Обновите список перед повтором.')
+  }finally{
+   mutation.current=false;interruptedMutation.current=false
+   if(mounted.current&&!document.hidden&&!confirmed)await refresh(true)
+   if(mounted.current)setBusy(false)
+  }
+ }
+
+ const needle=search.trim()
+ const nowSec=Math.floor(Date.now()/1000)
+ const shown=rows?.filter(row=>matchesSearch([row.name,row.ip,address(row)],needle))
+ const heading=route==='new'?'Новый VPS':'Серверы'
+ const canAdd=ready&&currentSnapshot.canEnroll===true
+ const archiveAllowed=!!item&&!!archiveRequest(currentSnapshot,item,ready&&!busy,nowSec)
+ const archived=archivedRows(currentSnapshot,nowSec)
+ const archiveShown=archived?.filter(row=>matchesSearch([row.name],needle))
+ const responded=!!currentSnapshot&&!stale&&!offline
+ const refreshAll=()=>{if(!route)setRosterRefreshKey(k=>k+1);void refresh()}
  return <section className="stack serverScreen" aria-label={heading}>
-  <header className="serverHeader">
-   <a className="small serverBack" href={route ? '#servers' : '#home'} aria-label="Назад"><ChevronLeft size={22}/></a>
-   <Server size={23} className="mint" aria-hidden="true"/>
+  <header className={'serverHeader'+(!route&&canAdd?' hasAdd':'')}>
+   <a className="small serverBack" href={route?'#servers':'#home'} aria-label="Назад"><ChevronLeft size={22}/></a>
    <h1 className="page-title">{heading}</h1>
-   {!route && canAdd && <a className="small serverEntry" href="#servers/new"><Plus size={16}/> Добавить VPS</a>}
+   {!route&&canAdd&&<a className="small serverEntry" href="#servers/new" aria-label="Добавить VPS"><Plus size={16} aria-hidden="true"/><span className="serverAddLong">Добавить VPS</span><span className="serverAddShort">VPS</span></a>}
   </header>
-  <div className="row serverIdentity">
-   <small>{currentSnapshot ? 'Последний ответ CONTROL — ' + timestamp(received) : 'Ожидание ответа CONTROL'}</small>
-   <button className="small" disabled={busy || loading || offline} onClick={refresh}>{loading ? 'Обновление…' : 'Обновить'}</button>
-  </div>
-  {unavailable && <p className="error" role="alert">{unavailable} {currentSnapshot && 'Показаны последние данные.'}</p>}
-  {currentSnapshot?.enabled === false && !stale && <p>{reasons.feature_disabled}</p>}
-  {error && <p className="error" role="alert">{error}</p>}
-  {route === 'new' && currentSnapshot?.enabled && currentSnapshot.canEnroll === true &&
-   <VpsEditor enabled={canAdd} busy={busy} save={form => act('vpsStartWorkflow', {...form, mode:'safe'})}/>}
-  {route === 'new' && ready && currentSnapshot.canEnroll !== true && <p>CONTROL пока не поддерживает добавление VPS из этой версии приложения.</p>}
-  {item && <ServerDetail key={item.id} item={item} disabled={!ready || busy} busy={busy} act={act} reload={refresh}/>}
-  {route && route !== 'new' && !item && ready && <p>Сервер пока отсутствует в списке CONTROL.</p>}
-  {!route && currentSnapshot?.enabled && <>
-   {currentSnapshot.canEnroll !== true && <small>CONTROL пока не поддерживает добавление VPS из этой версии приложения.</small>}
-   <Chips value={filter} set={setFilter} list={[[ 'all','Все'],['ready','Готовые'],['preparation','Подготовка'],['offline','Офлайн']]}/>
-   <label className="field serverSearch"><Search size={17} aria-hidden="true"/><input type="search" aria-label="Поиск серверов" placeholder="Поиск по названию или IP" value={search} onChange={e => setSearch(e.target.value)}/></label>
-   {shown?.length ? <div className="card serverList">
-    {shown.map(row => <a key={row.id} href={'#servers/' + row.id} className="serverRow">
-     <Server className="mint" size={19} aria-hidden="true"/>
-     <span><b>{row.name || row.ip}</b><small>{address(row)}</small><small>{statusLabel(row)}</small><small>Статус VPS — {age(row.updatedAt)}</small></span>
-     <ChevronRight size={17} aria-hidden="true"/>
-    </a>)}
-   </div> : <p>{rows?.length ? 'По этому запросу серверы не найдены.' : 'Серверы ещё не добавлены.'}</p>}
+  <ControlSummary responded={responded} received={received} loading={loading} disabled={busy||loading||offline} refresh={refreshAll}/>
+  {unavailable&&<p className="error" role="alert">{unavailable} {currentSnapshot&&'Показаны последние данные.'}</p>}
+  {currentSnapshot?.enabled===false&&!stale&&<p>{reasons.feature_disabled}</p>}
+  {error&&<p className="error" role="alert">{error}</p>}
+  {!route&&archiveNotice&&<small className="mint" role="status">{archiveNotice}</small>}
+  {route==='new'&&currentSnapshot?.enabled&&currentSnapshot.canEnroll===true&&
+   <VpsEditor enabled={canAdd} busy={busy} save={form=>act('vpsStartWorkflow',{...form,mode:'safe'})}/>}
+  {route==='new'&&ready&&currentSnapshot.canEnroll!==true&&<p>CONTROL пока не поддерживает добавление VPS из этой версии приложения.</p>}
+  {item&&<ServerDetail key={item.id} item={item} disabled={!ready||busy} busy={busy} act={act} reload={refresh}
+   archiveAllowed={archiveAllowed} archive={()=>archiveEnrollment(item)}/>}
+  {route&&route!=='new'&&!item&&ready&&<p>Запись подготовки отсутствует в текущем списке CONTROL.</p>}
+  {!route&&<>
+   <label className="field serverSearch"><Search size={17} aria-hidden="true"/><input type="search" aria-label="Поиск серверов" placeholder="Поиск по названию или IP" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+   <PanelInventory needle={needle} refreshKey={rosterRefreshKey}/>
+   <section className="serverGroup stack" aria-label="Подготовка VPS">
+    <div className="serverGroupTitle"><h2>Подготовка VPS</h2><small>Записи, не проверка доступности</small></div>
+    {currentSnapshot?.enabled&&currentSnapshot.canEnroll!==true&&<small>Добавление VPS пока недоступно на CONTROL.</small>}
+    {currentSnapshot?.enabled?(shown?.length?<div className="card serverList">
+     {shown.map(row=>{
+      const record=recordPresentation(row,nowSec)
+      return <a key={row.id} href={'#servers/'+row.id} className="serverRow">
+       <Server size={19} aria-hidden="true"/>
+       <span><b>{row.name||row.ip}</b><small>{address(row)}</small>
+        <small>{statusLabel(row)}</small><small>{record.record} · {record.at?timestamp(record.at):'дата неизвестна'}</small></span>
+       <ChevronRight size={17} aria-hidden="true"/>
+      </a>
+     })}
+    </div>:<small>{rows?.length?'Записи по этому запросу не найдены.':'Записей подготовки пока нет.'}</small>):
+    <small>Список записей подготовки пока недоступен.</small>}
+   </section>
+   {!!archiveShown?.length&&<details className="card serverArchive">
+    <summary>Архив записей подготовки ({archiveShown.length})</summary>
+    {archiveShown.map(row=><div key={row.id} className="serverRow"><Server size={17} aria-hidden="true"/><span><b>{row.name}</b><small>Запись сохранена в архиве · {timestamp(row.archivedAt)}</small></span></div>)}
+   </details>}
   </>}
  </section>
 }

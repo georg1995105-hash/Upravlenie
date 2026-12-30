@@ -80,8 +80,9 @@ body,button,input,textarea,select{font-family:Onest,system-ui,sans-serif}
 .listHeader span{font-size:13px;color:var(--quiet)}
 .small.serverEntry{background:var(--accent);color:var(--bg);min-height:44px}
 .serverScreen{gap:14px}
-.serverHeader{display:flex;align-items:center;gap:8px;min-height:48px;flex-wrap:wrap}
-.serverHeader .page-title{margin:0;flex:1;font-size:clamp(20px,5.7vw,32px);overflow-wrap:anywhere;line-height:1.13}
+.serverHeader{display:grid;grid-template-columns:44px minmax(0,1fr) max-content;align-items:center;gap:8px;min-height:44px;min-width:0}
+.serverHeader:not(.hasAdd){grid-template-columns:44px minmax(0,1fr)}
+.serverHeader .page-title{margin:0;min-width:0;font-size:clamp(20px,5vw,27px);line-height:1.12;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
 .serverBack{width:44px;height:44px;padding:0}
 .serverForm :is(h2,p){margin:0}
 .serverPorts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -369,3 +370,18 @@ dialog::backdrop{background:#060d1ba3}
 .nodeHistInspect{display:grid;gap:3px;padding:6px 0 0;border-top:1px solid var(--line);min-height:48px;overflow-wrap:anywhere}
 .nodeHistValues strong{font-size:14px;color:var(--fg)}.nodeHistValues small{text-align:right}
 .nodeHistRange{display:flex;gap:12px;flex-wrap:wrap}.nodeHistStale{color:#ffd3a0!important;display:flex;justify-content:space-between;align-items:center;gap:8px}
+
+
+/* Unified Servers section: actual panel roster is separate from enrollment history. */
+.serverHeader .serverEntry{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:6px 10px;white-space:nowrap;font-size:13px;min-height:44px}
+.serverAddShort{display:none}
+.serverControl{display:grid;grid-template-columns:24px minmax(0,1fr) max-content;align-items:center;gap:10px;padding:12px}
+.serverControlText{display:grid;gap:3px;min-width:0}.serverControlText b{font-size:16px}.serverControlText small{overflow-wrap:normal;font-size:11px;line-height:1.35;color:var(--quiet)}
+.serverControlText small.mint{color:var(--accent)}
+.serverRefresh{display:inline-flex;align-items:center;gap:5px;padding:6px 9px;min-height:36px;font-size:12px;white-space:nowrap}
+.serverGroup{gap:7px;min-width:0}.serverGroupTitle{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.serverGroupTitle h2,.serverGroupTitle small{margin:0}.serverGroupTitle h2{font-size:16px}.serverGroupTitle small{font-size:11px;color:var(--quiet)}
+.serverGroup .serverRow{min-width:0}.serverRecordActions{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:8px}.serverRecordActions small{color:var(--quiet)}
+.serverRecordActions .row{flex-wrap:wrap;gap:8px}.serverRecordActions .row button{flex:1}
+.serverArchive summary{cursor:pointer;font-size:13px;font-weight:600}.serverArchive .serverRow{grid-template-columns:20px minmax(0,1fr)}
+@media(max-width:350px){.serverAddLong{display:none}.serverAddShort{display:inline}.serverHeader .serverEntry{min-width:70px;padding:6px 8px}.serverRefresh span{display:none}.serverRefresh{width:36px;justify-content:center;padding:0}}
