@@ -55,7 +55,14 @@ def shot(name):
  f1=sh('dumpsys','window','windows');a=next((x for x in f1.splitlines() if 'mCurrentFocus' in x and pkg in x),'')
  if not a:a=next(x for x in sh('dumpsys','window').splitlines() if 'mCurrentFocus' in x and pkg in x)
  (proof/(name+'-before.txt')).write_text(a)
- png=adb('exec-out','screencap','-p',bytes_=True);assert png.startswith(b'\x89PNG');(proof/(name+'.png')).write_bytes(png)
+ dest=proof/(name+'.png'); remote='/data/local/tmp/home-nodes-'+name+'.png'
+ # On this Android 17 emulator exec-out mixes a diagnostic with the stream. Pull the actual on-device PNG.
+ sh('screencap','-p',remote);adb('pull',remote,dest)
+ png=dest.read_bytes()
+ if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+  surf=sh('dumpsys','SurfaceFlinger','--display-id');raise AssertionError(('invalid captured PNG',len(png),png[:120],surf[:250]))
+ # Keep capture tied to a real visible display, not a 0x0 frame.
+ assert int.from_bytes(png[16:20],'big')>=320 and int.from_bytes(png[20:24],'big')>=480
  sh('uiautomator','dump','/sdcard/home-node-qa.xml');xml=sh('cat','/sdcard/home-node-qa.xml')
  assert 'Ноды' in xml or 'Baltic Lab' in xml or 'North Lab' in xml
  (proof/(name+'.xml')).write_text(xml)
