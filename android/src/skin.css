@@ -265,3 +265,50 @@ dialog::backdrop{background:#060d1ba3}
 .serverForm{overflow-wrap:anywhere}
 .serverShare>*+*{display:block;margin-top:12px}
 .serverShare summary{font-weight:600;cursor:pointer}
+
+/* Home only: same identities and node actions in either view. */
+.homeNodes .listHeader{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.homeNodes .listHeader .section-title{margin-right:auto}
+.homeNodes .nodeViewSwitch{display:inline-flex;align-items:center;padding:2px;gap:0;border-radius:999px;background:var(--panel,#132d49);border:1px solid var(--line,#43617a);flex-shrink:0}
+.nodeViewSwitch button{display:grid;place-items:center;min-width:44px;height:44px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--quiet,#b6cadd)}
+.nodeViewSwitch button[aria-pressed=true]{background:var(--accent,#66d7fc);color:#082a40}
+.homeNodes .nodeDeck{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.homeNodes .nodeDeck.list{gap:7px}
+.homeNodes .nodeSlot{min-width:0;position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.homeNodes .nodeSlot>.panel{margin:0}
+.homeNodes .nodeSlot.shifting{transition:transform 150ms ease}
+.homeNodes .nodeSlot.lifted{z-index:3;filter:drop-shadow(0 6px 12px rgba(0,0,0,.28))}
+.homeNodes .nodeSlot.lifted>.panel{outline:2px solid var(--accent,#65d8ff)}
+.homeNodes :is(.nodeSlot,.nodeMore,.nodeViewSwitch button,.nodeLineLink):focus-visible{outline:2px solid var(--accent,#65d8ff);outline-offset:2px}
+.homeNodes .nodeLine{display:block;padding:6px 8px 6px 12px;border-radius:16px}
+.nodeLineMain{display:flex;align-items:center;gap:4px}
+.nodeLineLink{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:54px;color:inherit;text-decoration:none}
+.nodeLineLink .country{flex:none;width:29px;height:22px;border-radius:4px}
+.nodeLineInfo{display:grid;gap:3px;min-width:0}
+.nodeLineInfo>strong{font-size:1rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2}
+.nodeLineInfo>small{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;font-size:.78rem;color:var(--quiet,#b6cadd);line-height:1.25}
+.nodeState{display:inline-flex;align-items:center;gap:5px}
+.nodeState:before{content:'';width:7px;height:7px;border-radius:50%;background:#df925d;flex:none}
+.nodeState.up:before{background:#45dfa1}
+.nodeMore{min-width:44px;min-height:44px;display:grid;place-items:center;color:inherit;background:transparent;border:0;border-radius:12px}
+.nodeLineActions{padding:0 4px 5px}
+.homeNodes .nodeSr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.homeNodes .nodeSlot.shifting{transition:none}}
+
+/* A single moving indicator, with a quiet pressed state in the current theme. */
+.homeNodes .nodeViewSwitch{position:relative;isolation:isolate;background:var(--panel);overflow:hidden}
+.homeNodes .nodeViewSwitch::before{
+ content:"";position:absolute;z-index:-1;left:2px;top:2px;bottom:2px;width:calc((100% - 4px)/2);border-radius:999px;
+ background:var(--accent);transform:translateX(0);transition:transform 180ms cubic-bezier(.2,.8,.2,1);pointer-events:none
+}
+.homeNodes .nodeViewSwitch[data-view="list"]::before{transform:translateX(100%)}
+.homeNodes .nodeViewSwitch button{min-width:48px;background:transparent;transition:color 130ms ease}
+.homeNodes .nodeViewSwitch button[aria-pressed=true]{background:transparent;color:#082a40}
+.homeNodes :is(.nodeViewSwitch button,.nodeLineLink,.panelTop,.statLine,.nodeMore,.panelActions button,.panelActions a){-webkit-tap-highlight-color:rgba(94,218,255,.14)}
+.homeNodes .nodeSlot>.panel{transition:transform 130ms cubic-bezier(.2,.8,.2,1),box-shadow 130ms ease}
+.homeNodes .nodeSlot.lifted{filter:none}
+.homeNodes .nodeSlot.lifted>.panel{transform:scale(1.008);box-shadow:0 6px 16px rgba(0,0,0,.24);outline-width:1px}
+@media (prefers-reduced-motion:reduce){
+ .homeNodes .nodeSlot>.panel,.homeNodes .nodeViewSwitch::before,.homeNodes .nodeViewSwitch button{transition:none}
+ .homeNodes .nodeSlot.lifted>.panel{transform:none}
+}

@@ -1,5 +1,5 @@
 import React from 'react'
-import {Clock3,Users,ChevronRight,Plus,Activity,MemoryStick,ArrowUpRight,ScanLine,CalendarDays,PenLine} from 'lucide-react'
+import {Clock3,Users,ChevronRight,Plus,Activity,MemoryStick,ArrowUpRight,ScanLine,CalendarDays,PenLine,MoreHorizontal} from 'lucide-react'
 import {term} from './model'
 import {api} from './request'
 export function Flag({cc}){
@@ -12,7 +12,8 @@ function Meter({label,value,Icon}){
  const pct=Number.isFinite(value)?Math.round(value):null
  return <div><div className="metric"><Icon size={15}/>{label}<b>{pct===null?'—':pct+'%'}</b></div><div className="track"><i style={{width:Math.min(100,pct||0)+'%',background:pct>85?'#ffab84':undefined}}/></div></div>
 }
-export function Panel({n,detail}){
+export function Panel({n,detail,compact=false}){
+ const [more,setMore]=React.useState(false)
  const [report,set]=React.useState('')
  const [busy,wait]=React.useState(false)
  const [renaming,rename]=React.useState(false),[alias,setAlias]=React.useState('')
@@ -36,6 +37,14 @@ export function Panel({n,detail}){
  }
  const title=<a href={link} className="panelTop"><Flag cc={n.cc}/><div className="nodeInfo"><strong>{n.alias||n.name}</strong><small>{[n.place,n.provider].filter(Boolean).join(' · ')}</small></div>
  <div className="signal">{online?<i role="img" aria-label="Нода доступна"/>:<><i/>{n.state==='Онлайн'?'Проверить':n.state}</>}</div></a>
+ if(compact&&!detail){
+  const pct=v=>Number.isFinite(v)?Math.round(v)+'%':'—'
+  return <article className={'panel nodeLine '+(online?'':'down')}>
+   <div className="nodeLineMain"><a className="nodeLineLink" href={link}><Flag cc={n.cc}/><div className="nodeLineInfo"><strong>{n.alias||n.name}</strong><small><span className={'nodeState '+(online?'up':'')} aria-label={online?'В сети':n.state}>{online?'В сети':(n.state==='Онлайн'?'Проверить':n.state||'Нет данных')}</span><span className="nodePerf">CPU {pct(n.load)} · RAM {pct(n.memory)}</span></small></div></a>
+   <button className="nodeMore" type="button" aria-label={'Действия: '+(n.alias||n.name)} aria-expanded={more} onClick={()=>setMore(!more)}><MoreHorizontal aria-hidden="true" size={20}/></button></div>
+   {more&&<div className="nodeLineActions" data-skip-drag><div className="panelActions"><button disabled={busy} onClick={inspect}><ScanLine size={16}/>{busy?'Проверка…':'Проверить'}</button><a href={n.url||link} rel="noreferrer">Продлить<ArrowUpRight size={16}/></a></div>{report&&<small className="result">{report}</small>}</div>}
+  </article>
+ }
  return <article className={'panel '+(online?'':'down')}>
  {detail?<div className="row">{title}<button type="button" className="small" aria-label="Изменить название" aria-expanded={renaming} disabled={saving} onClick={()=>{setAlias(n.alias||'');showRenameStatus('');rename(!renaming)}}><PenLine size={15}/></button></div>:title}
  {renaming&&<form className="stack" onSubmit={saveAlias}>

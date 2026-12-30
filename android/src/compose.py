@@ -29,7 +29,11 @@ s=s.replace('if (screen === "home")','''const chrome=<Chrome screen={screen} the
  if (screen === "home")''')
 s=s.replace('<Hero demo={data?.demo ?? null} />','{chrome}<Banner data={data} theme={theme}/>').replace('<div className="topbar">','{chrome}<div className="topbar">').replace('screen === "edit" ? "#search"','screen === "edit" ? "#"+from').replace(': "Изменить или продлить"',': screen==="search"?"Подписки":"Изменить или продлить"').replace('<Search q={q} change={change} />','<People q={q} change={change} filter={filter} select={select}/>')
 s='import {Panel} from "./Panel";\n'+s[:s.index('function Card(')]+'function Card({node,detail=false}){return <Panel n={node} detail={detail}/>}\n'+s[s.index('function Detail('):]
-s=s.replace('<h2 className="section-title">Ноды</h2>','<div className="row listHeader"><h2 className="section-title">Ноды</h2><a href="#servers" className="small serverEntry">+ Сервер</a></div>')
+start = s.index('<section className="records" aria-label="Ноды">')
+end = s.index('</section>', start) + len('</section>')
+assert s.count('<section className="records" aria-label="Ноды">') == 1
+assert '<Card key={n.uuid} node={n} />' in s[start:end]
+s = 'import {HomeNodes} from "./HomeNodes";\n' + s[:start] + '<HomeNodes nodes={data?.nodes} error={error} loaded={Boolean(data)}/>' + s[end:]
 s=s.replace('className="topbar"','className="topbar brandbar"')
 p.write_text(s)
 p=Path('out/ui/subscription.tsx')

@@ -224,6 +224,30 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public boolean locked(){return prefs().getBoolean("lock",true);}
         @JavascriptInterface public void lock(boolean value){prefs().edit().putBoolean("lock",value).apply();}
+        @JavascriptInterface public String homeNodeViewPrefs(){
+            return unlocked ? prefs().getString("home.nodes.view.v1","{}") : "{}";
+        }
+        @JavascriptInterface public boolean saveHomeNodeViewPrefs(String payload){
+            if(!unlocked || payload==null || payload.length()>262144) return false;
+            try{
+                JSONObject input=new JSONObject(payload);
+                String mode=input.getString("mode");
+                if(!"cards".equals(mode) && !"list".equals(mode)) return false;
+                JSONArray ids=input.getJSONArray("ids");
+                if(ids.length()>4096) return false;
+                JSONArray cleaned=new JSONArray();
+                java.util.HashSet<String> seen=new java.util.HashSet<>();
+                for(int i=0;i<ids.length();i++){
+                    Object value=ids.get(i);
+                    if(!(value instanceof String)) return false;
+                    String id=(String)value;
+                    if(id.isEmpty() || id.length()>128 || !id.matches("[A-Za-z0-9._:-]+")) return false;
+                    if(seen.add(id)) cleaned.put(id);
+                }
+                String next=new JSONObject().put("mode",mode).put("ids",cleaned).toString();
+                return prefs().edit().putString("home.nodes.view.v1",next).commit();
+            }catch(JSONException | RuntimeException e){return false;}
+        }
         @JavascriptInterface public String theme(){return prefs().getString("theme","taiga");}
         @JavascriptInterface public void paint(String value){
             prefs().edit().putString("theme",value).apply();
