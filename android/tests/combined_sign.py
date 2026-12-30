@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,os,secrets,subprocess,sys,zipfile
 previous,current,dest=map(Path,sys.argv[1:]);dest.mkdir(parents=True,exist_ok=True)
 bt=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
-expected='429ae1f30bcfb824aecc9d33a61eb22a681c0b28643415437b1bd42b300603db'
+expected='cd9c22d4f95d2433e08414d73dfcb262522782e0d3397f045b9d5b929b03a85d'
 assert hashlib.sha256(previous.read_bytes()).hexdigest()==expected
 def run(*a,**kw):return subprocess.check_output(list(map(str,a)),text=True,**kw)
 def payload(f):
