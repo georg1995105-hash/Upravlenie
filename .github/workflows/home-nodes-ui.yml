@@ -71,9 +71,9 @@ jobs:
           fi
           export QA_ADB="$adb"
           timeout 240 bash -c 'until "$QA_ADB" shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 3; done'
-          adb shell df -Pm /data
-          free_mb=$(adb shell df -Pm /data | awk 'END {print $4}' | tr -d '\r')
-          test "${free_mb:-0}" -ge 400 || { echo "Insufficient disposable AVD /data before install: $free_mb MiB" >&2; exit 1; }
+          adb shell df -k /data
+          free_kib=$(adb shell df -k /data | awk 'END {print $4}' | tr -d '\r')
+          test "${free_kib:-0}" -ge 409600 || { echo "Insufficient disposable AVD /data before install: $free_kib KiB" >&2; exit 1; }
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb shell settings put secure show_ime_with_hard_keyboard 1
