@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
-import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
+import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
 type VpsForm = {name: string, ip: string, currentPort: number, newPort: number}
@@ -371,7 +371,7 @@ function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archiv
   try{window.Device.copy(item.ip);setDetailCopy('IP скопирован')}
   catch{setDetailCopy('Не удалось скопировать IP')}
  }
- useEffect(()=>{setConfirmArchive(false)},[archiveAllowed,item.archiveRevision,item.archiveProofHash])
+ useEffect(()=>{setConfirmArchive(false)},[archiveAllowed,item.id,item.archiveRevision])
  const canEdit = item.canEdit === true && item.state === 'awaiting_fingerprint'
  useEffect(() => { if (!canEdit) setEditing(false) }, [canEdit])
  const reason = item.reason || item.node?.reason
@@ -426,7 +426,7 @@ function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archiv
     <Play size={16}/> Установить ноду
   </button>}
    {archiveAllowed&&<section className="serverRecordActions" aria-label="Действия с записью подготовки">
-    {confirmArchive?<><small>Запись будет удалена из активного списка и сохранена в архиве. Сам VPS, нода в панели и DNS не изменяются.</small>
+    {confirmArchive?<><small>Запись исчезнет из списка подготовки. Сам VPS у хостинга, нода в панели и DNS не изменяются.</small>
      <div className="row"><button type="button" className="small" disabled={disabled||busy} onClick={archive}>Удалить запись</button><button type="button" className="small" disabled={busy} onClick={()=>setConfirmArchive(false)}>Отмена</button></div></>:
      <button type="button" className="small" disabled={disabled||busy} onClick={()=>setConfirmArchive(true)}>Удалить запись</button>}
    </section>}
@@ -607,10 +607,10 @@ function ControlInventory({needle,control,detachEnabled,onDetach}: {needle:strin
        {!!others.length&&<optgroup label="Другие страны">{others.map(c=><option key={c} value={c}>{controlCountryFlag(c)} {controlCountryName(c)}</option>)}</optgroup>}
       </select></label><button type="button" className="small" onClick={()=>setCountryTarget(null)}>Закрыть</button>
      </div>}
-     {allowed&&<button type="button" className="small controlDetach" onClick={()=>onDetach(row.id)}>Убрать регистрацию</button>}
+     {allowed&&<button type="button" className="small controlDetach" onClick={()=>onDetach(row.id)}>Удалить из CONTROL</button>}
     </div>
    })}</div>:<small>{roster.items.length?'Серверы по этому запросу не найдены.':'В реестре CONTROL нет зарегистрированных VPS.'}</small>}
-  {shown?.some(row=>row.managementAdmission==='allowed')&&<small className="controlRosterNote">Для допущенных VPS отвязка требует снять допуск.</small>}
+  {shown?.some(row=>row.managementAdmission==='allowed')&&<small className="controlRosterNote">Перед удалением регистрации допущенного VPS нужно снять допуск.</small>}
  </section>
 }
 
@@ -668,7 +668,7 @@ function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPl
  async function prepare(){
   if(!target||busy)return
   const request=controlPlanRequest(target,name,control.raw,Math.floor(Date.now()/1000))||controlOnDemandPlanRequest(target,name,control.raw,Math.floor(Date.now()/1000))
-  if(!request){setError(kind==='add'?'Проверьте имя и актуальность разрешения CONTROL.':'CONTROL не подтвердил возможность убрать регистрацию.');return}
+  if(!request){setError(kind==='add'?'Проверьте имя и актуальность разрешения CONTROL.':'CONTROL не подтвердил возможность удалить регистрацию.');return}
   setError('');setPlan(null)
   try{
    const result=await runPlan(request.op,request.body)
@@ -678,32 +678,32 @@ function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPl
   }catch{setError('Не удалось получить подтверждённый план. Автоматический повтор не выполнялся.')}
  }
  return <section className="card stack serverForm controlRegistrationPanel" aria-label={kind==='add'?'Регистрация в CONTROL':'Удаление регистрации CONTROL'}>
-  <h2>{kind==='add'?'Регистрация в CONTROL':'Отвязка от CONTROL'}</h2>
+  <h2>{kind==='add'?'Регистрация в CONTROL':'Удаление регистрации в CONTROL'}</h2>
   {!target?<small role="status">Разрешение CONTROL устарело или больше недоступно. Обновите реестр.</small>:<>
    <small>{endpointText(target.address,target.port)}</small>
    {kind==='add'&&!plan&&<label className="field">Имя SSH-регистрации<input autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={63} placeholder="vps-001" value={alias} disabled={busy} onChange={e=>{setAlias(e.target.value);setError('')}}/></label>}
    {kind==='detach'&&<b>{target.alias}</b>}
    {target.preflightOnly&&<small>Сначала проверка и точный план. Изменений без вашего подтверждения не будет.</small>}
-   <small>{kind==='add'?'Добавляется только запись CONTROL. Новые права управления не выдаются.':'Удаляется только регистрация CONTROL. VPS у хостинга и нода в панели остаются.'} Изменений у провайдера и на удалённом сервере не будет.</small>
+   <small>{kind==='add'?'Добавляется только запись CONTROL. Новые права управления не выдаются.':'Удаляется только регистрация в CONTROL. VPS у хостинга, нода в панели и DNS не изменяются.'} Изменений у провайдера и на удалённом сервере не будет.</small>
    {plan&&<div className="controlPlanExact"><b>{plan.alias} · {endpointText(plan.address,plan.port)}</b><small>Точный план CONTROL · действует до {timestamp(plan.expiresAt)}</small></div>}
    {plan&&!checked&&<small role="status">План устарел. Получите свежий план.</small>}
   </>}
   {error&&<p className="error" role="alert">{error}</p>}
   <div className="row">
-   {checked?<button type="button" className="action main" disabled={busy||!target} onClick={()=>{if(target)void commit(checked,target)}}>{kind==='add'?'Подтвердить регистрацию':'Подтвердить отвязку'}</button>:
+   {checked?<button type="button" className="action main" disabled={busy||!target} onClick={()=>{if(target)void commit(checked,target)}}>{kind==='add'?'Подтвердить регистрацию':'Подтвердить удаление регистрации'}</button>:
     target&&<button type="button" className="small" disabled={busy} onClick={()=>void prepare()}>{busy?'Проверка…':target.preflightOnly?'Проверить и получить план':'Получить план'}</button>}
    <button type="button" className="small" disabled={busy} onClick={cancel}>Отмена</button>
   </div>
  </section>
 }
 function PendingControlPanel({pending,invalid,busy,check}: {pending:ControlPending|null,invalid:boolean,busy:boolean,check:()=>void}){
- if(invalid)return <section className="card stack"><small role="alert">Сохранённая локальная запись операции не подтверждена. Новая регистрация или отвязка заблокирована.</small></section>
+ if(invalid)return <section className="card stack"><small role="alert">Сохранённая локальная запись операции не подтверждена. Новая регистрация или удаление регистрации заблокированы.</small></section>
  if(!pending)return null
  const state=pending.outcome==='COMMITTED'?'CONTROL подтвердил операцию. Ожидается новый реестр.':
   pending.outcome==='ROLLED_BACK'?'CONTROL отменил изменения.':
   pending.outcome==='HOLD'?'CONTROL остановил операцию: требуется подтверждение состояния.':'Результат операции пока неизвестен.'
  return <section className="card stack controlRegistrationPanel" aria-label="Незавершённая проверка операции CONTROL">
-  <h2>{pending.operation==='add'?'Регистрация CONTROL':'Отвязка CONTROL'}</h2>
+  <h2>{pending.operation==='add'?'Регистрация CONTROL':'Удаление регистрации в CONTROL'}</h2>
   <b>{pending.alias} · {endpointText(pending.address,pending.port)}</b>
   <small role="status">{state} Запись операции сохранена. Повтор записи не выполняется.</small>
   <button type="button" className="small" disabled={busy} onClick={check}>{pending.outcome==='COMMITTED'?'Проверить реестр':pending.outcome==='ROLLED_BACK'?'Завершить проверку':'Проверить состояние'}</button>
@@ -749,7 +749,7 @@ function PreparedInventory({rows,enabled,canEnroll,needle,nowSec,busy,archiveReq
    <div className="controlRosterCards" role="list">{shown.map(row=>{
     const record=recordPresentation(row,nowSec),country=info(row),flag=controlCountryFlag(country.code),tagId=preparedCountryTagId(row)
     const name=row.name||row.ip,request=busy?null:archiveRequest(row)
-    const key=request?request.expectedRevision+':'+request.proofHash:''
+    const key=request?request.expectedRevision:''
     const confirming=!!request&&confirm?.id===row.id&&confirm.key===key
     const title=country.code?'Страна для '+name+': '+controlCountryName(country.code)+' · '+countrySourceLabel(country):'Страна для '+name+': автоматически не определена; можно исправить'
     return <article key={row.id} className="card controlRosterRow preparedRosterRow" role="listitem">
@@ -775,7 +775,7 @@ function PreparedInventory({rows,enabled,canEnroll,needle,nowSec,busy,archiveReq
       </select></label><button type="button" className="small" onClick={()=>setCountryTarget(null)}>Закрыть</button>
      </div>}
      {request&&(confirming?<div className="preparedArchiveConfirm" role="group" aria-label={'Подтвердить удаление записи '+name}>
-      <small>Удалить «{name}» из активного списка? Запись останется в архиве. VPS, нода и DNS не изменяются.</small>
+      <small>Удалить «{name}» из списка подготовки? Сам VPS у хостинга, нода в панели и DNS не изменяются.</small>
       <div className="row"><button type="button" className="small" disabled={busy} onClick={()=>{setConfirm(null);void archive(row)}}>Подтвердить удаление</button>
        <button type="button" className="small" disabled={busy} onClick={()=>setConfirm(null)}>Отмена</button></div>
      </div>:<button type="button" className="small controlDetach" onClick={()=>setConfirm({id:row.id,key})}>Удалить запись</button>)}
@@ -944,15 +944,24 @@ export function Servers({route}: {route?: string}) {
 
  async function archiveEnrollment(row:Vps,fromList=false){
   if(mutation.current||(fromList?!!latestRoute.current:latestRoute.current!==row.id)||navigator.onLine===false||document.hidden||pendingControl.current?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return
-  const request=controlArchiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw)
-  if(!request){setError('CONTROL не подтвердил возможность убрать эту запись. Обновите состояние.');return}
+  const intended=controlArchiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw)
+  if(!intended){setError('CONTROL не подтвердил удаление этой записи. Обновите состояние.');return}
   mutation.current=true
   interruptedMutation.current=false
   invalidate()
   setBusy(true);setError('');setArchiveNotice('')
-  const initialRoute=latestRoute.current
-  let confirmed=false
+  const initialRoute=latestRoute.current,initialHash=location.hash
+  let confirmed=false,sent=false
   try{
+   // Proof changes as the authoritative snapshot refreshes. Do not send the old token.
+   const fresh=await readFresh('vpsWorkflowStatus',null,35000)
+   if(!mounted.current||interruptedMutation.current||initialRoute!==latestRoute.current||location.hash!==initialHash||navigator.onLine===false||document.hidden||pendingControl.current?.enrollmentId===row.id)throw new Error('archive_preflight_changed')
+   const matches=Array.isArray(fresh?.items)?fresh.items.filter((candidate:Vps)=>candidate?.id===row.id):[]
+   const actual=matches.length===1?matches[0]:null
+   const request=actual&&controlArchiveRequest(fresh,actual,true,Math.floor(Date.now()/1000),control.raw)
+   if(!actual||actual.id!==row.id||actual.name!==row.name||actual.ip!==row.ip||actual.newPort!==row.newPort||!request||
+      request.workflowId!==intended.workflowId||request.expectedRevision!==intended.expectedRevision||request.confirmAction!==intended.confirmAction)throw new Error('archive_preflight_changed')
+   sent=true
    const result=await api('vpsArchiveEnrollment','POST',request)
    const receipt=archiveReceipt(result,request)
    if(!receipt)throw new Error('archive_receipt_unconfirmed')
@@ -960,14 +969,14 @@ export function Servers({route}: {route?: string}) {
    // owner list and exact retained archived marker, with no active item.
    const next=await readFresh('vpsWorkflowStatus',null,35000)
    if(!archiveReadback(next,receipt,Math.floor(Date.now()/1000)))throw new Error('archive_readback_unconfirmed')
-   if(mounted.current&&initialRoute===latestRoute.current&&navigator.onLine!==false&&!document.hidden){
+   if(mounted.current&&!interruptedMutation.current&&initialRoute===latestRoute.current&&location.hash===initialHash&&navigator.onLine!==false&&!document.hidden){
     confirmed=true
     setSnapshot(next);setLoadedScope(null);setStale(false);setUnavailable('')
-    setArchiveNotice('Запись удалена из активного списка и сохранена в архиве. VPS, нода и DNS не изменялись.')
+    setArchiveNotice('Запись удалена из списка подготовки. VPS, нода и DNS не изменялись.')
     location.hash='#servers'
    }
   }catch{
-   if(mounted.current&&initialRoute===latestRoute.current)setError('CONTROL не подтвердил, что запись убрана. Обновите список перед повтором.')
+   if(mounted.current&&initialRoute===latestRoute.current)setError(sent?'CONTROL не подтвердил, что запись удалена. Обновите список перед повтором.':'Запись изменилась или CONTROL не подтвердил актуальность. Запрос удаления не отправлен. Обновите список.')
   }finally{
    mutation.current=false;interruptedMutation.current=false
    if(mounted.current&&!document.hidden&&!confirmed)await refresh(true)
@@ -1044,7 +1053,7 @@ export function Servers({route}: {route?: string}) {
   }
   setRegistryNotice(pending.operation==='add'?
    'Регистрация '+pending.alias+' ('+endpoint+') подтверждена актуальным реестром CONTROL.':
-   'Регистрация '+pending.alias+' ('+endpoint+') убрана из CONTROL. VPS, панель и провайдер не изменены.')
+   'Регистрация '+pending.alias+' ('+endpoint+') удалена из CONTROL. VPS, панель, DNS и провайдер не изменены.')
  }
  async function verifyNativeReadback(pending:ControlPending){
   if(controlRosterReadback(pending,control.raw,Math.floor(Date.now()/1000))){markRegistryVerified(pending);return}
@@ -1167,8 +1176,6 @@ export function Servers({route}: {route?: string}) {
   if(pendingValue?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return 'Завершите действие с этой записью.'
   return 'CONTROL пока не подтвердил удаление этой записи.'
  }
- const archived=archivedRows(currentSnapshot,nowSec)
- const archiveShown=archived?.filter(row=>matchesSearch([row.name],needle))
  const refreshAll=()=>{control.refresh();void refresh(true)}
  return <section className="stack serverScreen" aria-label={heading}>
   <header className={'serverHeader'+(!route&&canAdd?' hasAdd':'')}>
@@ -1197,10 +1204,6 @@ export function Servers({route}: {route?: string}) {
     needle={needle} nowSec={nowSec} busy={busy} archiveRequest={archiveRequestFor} archiveReason={archiveReasonFor} archive={row=>archiveEnrollment(row,true)}/>
    {((control.raw?.items.some(row=>row.countrySource==='dbip_lite'))||rows?.some(row=>row.countrySource==='dbip_lite'))&&
     <small className="controlRosterNote">{'Страны «по IP»: DB-IP Country Lite · '}<a href="https://db-ip.com/" target="_blank" rel="noreferrer">DB-IP</a></small>}
-   {!!archiveShown?.length&&<details className="card serverArchive">
-    <summary>Архив записей подготовки ({archiveShown.length})</summary>
-    {archiveShown.map(row=><div key={row.id} className="serverRow"><Server size={17} aria-hidden="true"/><span><b>{row.name}</b><small>Запись сохранена в архиве · {timestamp(row.archivedAt)}</small></span></div>)}
-   </details>}
   </>}
  </section>
 }
