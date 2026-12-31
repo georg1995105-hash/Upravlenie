@@ -86,7 +86,7 @@ const protectedAliases=new Set(['control','remnawave','remnashop','pl-alterra','
 const newAliasPattern=/^[a-z0-9][a-z0-9-]{0,62}$/
 const validNewAlias=v=>typeof v==='string'&&newAliasPattern.test(v)&&!protectedAliases.has(v)
 const nativeActions={add:'REGISTER_CONTROL_SERVER',detach:'DETACH_CONTROL_REGISTRATION_ONLY'}
-const literalAlias=v=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=160&&!/[^@-^_\u007f]/.test(v)
+const literalAlias=v=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=160&&!/[\u0000-\u001f\u007f]/.test(v)
 function literalIp(v){
  if(typeof v!=='string'||!v||v.length>46)return false
  if(!v.includes(':'))return v.split('.').length===4&&v.split('.').every(p=>/^(0|[1-9]\d{0,2})$/.test(p)&&Number(p)<=255)

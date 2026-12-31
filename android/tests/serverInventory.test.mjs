@@ -282,3 +282,17 @@ test('compact roster wiring uses explicit local stable tags, bare IP copy, and s
  assert.match(java,/tags\.length\(\)>=256/)
  assert.match(java,/putString\("control\.registry\.country\.v1",tags\.toString\(\)\)\.commit\(\)/)
 })
+test('CONTROL literal aliases preserve lowercase and reject every C0/DEL control byte',()=>{
+ for(const alias of ['cloud-nl','express','qa-vps-2','Cloud-NL']){
+  const got=normalizeControlRoster({...rootRoster,items:[{...registered,alias},proxy]},now)
+  assert.ok(got,alias);assert.equal(got.items[0].alias,alias);assert.equal(got.items.length,2)
+  assert.equal(got.canRegister,false);assert.equal(got.canDetach,false)
+ }
+ for(const cp of [...Array.from({length:32},(_,i)=>i),127]){
+  const alias='cloud'+String.fromCharCode(cp)+'-nl'
+  assert.equal(normalizeControlRoster({...rootRoster,items:[{...registered,alias}]},now),null,'control byte '+cp)
+ }
+ for(const alias of [' cloud-nl','cloud-nl ','CONTROL','github-kb']){
+  assert.equal(normalizeControlRoster({...rootRoster,items:[{...registered,alias}]},now),null)
+ }
+})
