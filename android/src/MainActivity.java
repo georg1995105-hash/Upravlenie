@@ -177,6 +177,7 @@ public final class MainActivity extends Activity {
         // A visual-only cover must consume taps rather than forward them to a
         // transparent WebView under an app-owned native popup.
         curtain.setClickable(true);
+        curtain.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         curtainCard=new LinearLayout(this);curtainCard.setOrientation(LinearLayout.VERTICAL);
         curtainCard.setGravity(Gravity.CENTER);curtainCard.setPadding(dp(20),dp(18),dp(20),dp(18));
         curtainCard.setMinimumWidth(dp(208));curtainCard.setElevation(dp(6));
