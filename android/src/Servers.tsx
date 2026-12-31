@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
-import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
+import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
 type VpsForm = {name: string, ip: string, currentPort: number, newPort: number}
@@ -37,6 +37,7 @@ type Vps = {
  linked?: boolean
  linkedActive?: boolean
  archived?: boolean
+ archiveConflict?: boolean
  canArchiveEnrollment?: boolean
  archiveRevision?: string
  archiveProofHash?: string
@@ -46,7 +47,54 @@ type Vps = {
  countryDataVersion?: string
  countryTagId?: string
 }
-type Status = {enabled: boolean, canEnroll?: boolean, canArchiveEnrollment?: boolean, items?: Vps[], archivedItems?: {id:string, name?:string, ip?:string, archived:boolean, recordRetained:boolean, archivedAt:number, archiveRevision:string}[]}
+type ArchivedVps=Vps & {archived:boolean,recordRetained:boolean,archivedAt:number,archiveRevision:string}
+type Status = {enabled: boolean, canEnroll?: boolean, canArchiveEnrollment?: boolean, items?: Vps[], archivedItems?: ArchivedVps[]}
+type PendingArchive={row:Vps,expectedRevision:string,attemptedAt:number,settled:boolean,receipt:{workflowId:string,archiveRevision:string}|null}
+
+// Compare the immutable native identity and all common ready-row fields from
+// CONTROL's list/detail projection. Detail-only events/steps are not identity.
+function sameArchiveIdentity(a:Vps,b:Vps){
+ return a.id===b.id&&a.name===b.name&&a.ip===b.ip&&a.currentPort===b.currentPort&&
+  a.newPort===b.newPort&&a.port===b.port&&a.updatedAt===b.updatedAt&&a.mode===b.mode&&
+  a.state===b.state&&a.stage===b.stage&&a.reason===b.reason&&a.rebootRequired===b.rebootRequired&&
+  a.fingerprint===b.fingerprint&&a.candidateFingerprint===b.candidateFingerprint&&a.serverId===b.serverId&&
+  a.linked===b.linked&&a.linkedActive===b.linkedActive&&a.nodeUuid===b.nodeUuid&&
+  a.node?.uuid===b.node?.uuid&&a.node?.state===b.node?.state&&a.node?.reason===b.node?.reason
+}
+function archiveVisibleRows(rows:Vps[]|undefined,pending:Map<string,PendingArchive>){
+ return [...(Array.isArray(rows)?rows:[]).filter(row=>!pending.has(row.id)),...Array.from(pending.values(),value=>value.row)]
+}
+function reconcileArchivePending(snapshot:Status,pending:Map<string,PendingArchive>,now:number){
+ const remaining=new Map(pending)
+ let removed=0,active=0
+ if(snapshot?.enabled!==true||!Array.isArray(snapshot.items))return {remaining,removed,active}
+ const markers=archivedRows(snapshot,now)
+ if(!markers)return {remaining,removed,active}
+ for(const [id,value] of pending){
+  // Never clear a pending row while its one explicit POST is still in flight.
+  if(!value.settled)continue
+  if(value.receipt){
+   if(archiveReadback(snapshot,value.receipt,now)){remaining.delete(id);removed++;continue}
+  }else{
+   // A lost receipt cannot prove our POST or its original revision. The
+   // authoritative current marker is sufficient only for the exact same row.
+   const rows=snapshot.archivedItems?.filter(row=>row.id===id)||[]
+   const marker=rows.length===1?rows[0]:null
+   if(marker&&marker.archiveConflict!==true&&marker.archivedAt>=value.attemptedAt&&
+      markers.some(row=>row.id===id&&row.archiveRevision===marker.archiveRevision)&&sameArchiveIdentity(value.row,marker)){
+    remaining.delete(id);removed++;continue
+   }
+  }
+  const matches=snapshot.items.filter(row=>row.id===id)
+  const row=matches.length===1?matches[0]:null
+  const request=row&&row.archiveConflict!==true&&sameArchiveIdentity(value.row,row)&&archiveRequest(snapshot,row,true,now)
+  if(request&&request.workflowId===id&&request.expectedRevision===value.expectedRevision){
+   // A fresh eligible active row permits only a new explicit owner action.
+   remaining.delete(id);active++
+  }
+ }
+ return {remaining,removed,active}
+}
 const labels = {
  awaiting_fingerprint: 'Подтвердите SSH-отпечаток',
  awaiting_owner: 'Подтвердите новый вход',
@@ -799,6 +847,8 @@ export function Servers({route}: {route?: string}) {
  }
  const [search, setSearch] = useState('')
  const [archiveNotice,setArchiveNotice]=useState('')
+ const [archivePending,setArchivePending]=useState(()=>new Map<string,PendingArchive>())
+ const archivePendingRef=useRef(archivePending)
  const control=useControlRoster()
  const [nativeChoice,setNativeChoice]=useState<{operation:'add'|'detach',id:string}|null>(null)
  const [pendingState,setPendingState]=useState(nativeControlPending)
@@ -812,6 +862,12 @@ export function Servers({route}: {route?: string}) {
  const mounted = useRef(false)
  const latestRoute = useRef(route)
  latestRoute.current = route
+ function rememberArchivePending(id:string,value:PendingArchive|null){
+  const next=new Map(archivePendingRef.current)
+  if(value)next.set(id,value);else next.delete(id)
+  archivePendingRef.current=next
+  if(mounted.current)setArchivePending(next)
+ }
  const scope = route && route !== 'new' ? route : null
  const currentSnapshot = loadedScope === scope ? snapshot : null
  const offline = navigator.onLine === false
@@ -836,8 +892,11 @@ export function Servers({route}: {route?: string}) {
   setLoading(true)
   try {
    const started = performance.now()
-   const statusBody=requestedScope ? {workflowId:requestedScope} : null
-   const freshRead=forceFresh===true||(requestedScope!==null&&pendingErrorScope.current===requestedScope)
+   const pendingAtRead=archivePendingRef.current
+   const hasPending=pendingAtRead.size>0
+   // Only a new unscoped owner-authenticated status can reconcile deletion.
+   const statusBody=hasPending?null:requestedScope ? {workflowId:requestedScope} : null
+   const freshRead=hasPending||forceFresh===true||(requestedScope!==null&&pendingErrorScope.current===requestedScope)
    const next=freshRead?await readFresh('vpsWorkflowStatus',statusBody,35000):await api('vpsWorkflowStatus','GET',statusBody,35000)
    if (typeof next?.enabled !== 'boolean' || (next.enabled && !Array.isArray(next.items))) throw new Error('invalid_reply')
    if (request !== sequence.current) return
@@ -848,7 +907,15 @@ export function Servers({route}: {route?: string}) {
     row.commandDeadline = !row.bootstrapCommand ? 0 : legacy ? started + 10000
      : Number.isFinite(ttl) && ttl > 0 ? started + Math.min(ttl, 1800) * 1000 : 0
    }
-   if(clearScopedSafePendingBanner(pendingErrorScope.current,requestedScope,latestRoute.current,next,freshRead))setError('')
+   if(hasPending&&archivePendingRef.current===pendingAtRead){
+    const checked=reconcileArchivePending(next,pendingAtRead,Math.floor(Date.now()/1000))
+    if(checked.remaining.size!==pendingAtRead.size){
+     archivePendingRef.current=checked.remaining;setArchivePending(checked.remaining)
+     if(checked.removed)setArchiveNotice('CONTROL подтвердил удаление из списка подготовки.')
+     else if(checked.active)setArchiveNotice('CONTROL подтвердил, что запись остаётся в списке. Можно снова подтвердить удаление вручную.')
+    }
+   }
+   if((!hasPending||requestedScope===null)&&clearScopedSafePendingBanner(pendingErrorScope.current,requestedScope,latestRoute.current,next,freshRead))setError('')
    setSnapshot(next)
    setLoadedScope(requestedScope)
    setUnavailable('')
@@ -903,11 +970,11 @@ export function Servers({route}: {route?: string}) {
   if (!document.hidden && !mutation.current) void refresh()
  }, [route])
 
- const rows = currentSnapshot?.enabled ? currentSnapshot.items : []
+ const rows = archiveVisibleRows(currentSnapshot?.enabled ? currentSnapshot.items : [],archivePending)
  const item = route && route !== 'new' ? rows?.find(row => row.id === route) : null
 
  async function act(op: string, body: object) {
-  if (mutation.current || !ready || navigator.onLine === false) return false
+  if (mutation.current || !ready || navigator.onLine === false || (item&&archivePendingRef.current.has(item.id))) return false
   mutation.current = true
   interruptedMutation.current = false
   invalidate()
@@ -943,7 +1010,7 @@ export function Servers({route}: {route?: string}) {
  }
 
  async function archiveEnrollment(row:Vps,fromList=false){
-  if(mutation.current||(fromList?!!latestRoute.current:latestRoute.current!==row.id)||navigator.onLine===false||document.hidden||pendingControl.current?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return
+  if(mutation.current||archivePendingRef.current.has(row.id)||(fromList?!!latestRoute.current:latestRoute.current!==row.id)||navigator.onLine===false||document.hidden||pendingControl.current?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return
   const intended=controlArchiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw)
   if(!intended){setError('CONTROL не подтвердил удаление этой записи. Обновите состояние.');return}
   mutation.current=true
@@ -952,6 +1019,7 @@ export function Servers({route}: {route?: string}) {
   setBusy(true);setError('');setArchiveNotice('')
   const initialRoute=latestRoute.current,initialHash=location.hash
   let confirmed=false,sent=false
+  let operation:PendingArchive|null=null
   try{
    // Proof changes as the authoritative snapshot refreshes. Do not send the old token.
    const fresh=await readFresh('vpsWorkflowStatus',null,35000)
@@ -959,16 +1027,21 @@ export function Servers({route}: {route?: string}) {
    const matches=Array.isArray(fresh?.items)?fresh.items.filter((candidate:Vps)=>candidate?.id===row.id):[]
    const actual=matches.length===1?matches[0]:null
    const request=actual&&controlArchiveRequest(fresh,actual,true,Math.floor(Date.now()/1000),control.raw)
-   if(!actual||actual.id!==row.id||actual.name!==row.name||actual.ip!==row.ip||actual.newPort!==row.newPort||!request||
+   if(!actual||!sameArchiveIdentity(row,actual)||!request||
       request.workflowId!==intended.workflowId||request.expectedRevision!==intended.expectedRevision||request.confirmAction!==intended.confirmAction)throw new Error('archive_preflight_changed')
+   operation={row:actual,expectedRevision:request.expectedRevision,attemptedAt:Math.floor(Date.now()/1000),settled:false,receipt:null}
+   rememberArchivePending(row.id,operation)
    sent=true
    const result=await api('vpsArchiveEnrollment','POST',request)
    const receipt=archiveReceipt(result,request)
    if(!receipt)throw new Error('archive_receipt_unconfirmed')
+   operation={...operation,receipt}
+   rememberArchivePending(row.id,operation)
    // A write receipt alone never hides the item. Obtain a fresh, unscoped
    // owner list and exact retained archived marker, with no active item.
    const next=await readFresh('vpsWorkflowStatus',null,35000)
    if(!archiveReadback(next,receipt,Math.floor(Date.now()/1000)))throw new Error('archive_readback_unconfirmed')
+   if(archivePendingRef.current.get(row.id)===operation)rememberArchivePending(row.id,null)
    if(mounted.current&&!interruptedMutation.current&&initialRoute===latestRoute.current&&location.hash===initialHash&&navigator.onLine!==false&&!document.hidden){
     confirmed=true
     setSnapshot(next);setLoadedScope(null);setStale(false);setUnavailable('')
@@ -976,8 +1049,10 @@ export function Servers({route}: {route?: string}) {
     location.hash='#servers'
    }
   }catch{
-   if(mounted.current&&initialRoute===latestRoute.current)setError(sent?'CONTROL не подтвердил, что запись удалена. Обновите список перед повтором.':'Запись изменилась или CONTROL не подтвердил актуальность. Запрос удаления не отправлен. Обновите список.')
+   if(mounted.current&&initialRoute===latestRoute.current&&!sent)setError('Запись изменилась или CONTROL не подтвердил актуальность. Запрос удаления не отправлен. Обновите список.')
+   // The retained row itself shows the unresolved POST; no success or replay.
   }finally{
+   if(operation&&archivePendingRef.current.get(row.id)===operation)rememberArchivePending(row.id,{...operation,settled:true})
    mutation.current=false;interruptedMutation.current=false
    if(mounted.current&&!document.hidden&&!confirmed)await refresh(true)
    if(mounted.current)setBusy(false)
@@ -1010,6 +1085,7 @@ export function Servers({route}: {route?: string}) {
   }catch{return false}
  }
  function openRegister(row:Vps){
+  if(archivePendingRef.current.has(row.id))return
   if(nativeReady&&(controlRegisterTarget(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw)||controlPreflightRegisterTarget(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw))){
    setRegistryNotice('');setNativeChoice({operation:'add',id:row.id})
   }
@@ -1155,13 +1231,13 @@ export function Servers({route}: {route?: string}) {
  const nowSec=Math.floor(Date.now()/1000)
  const heading=route==='new'?'Подготовка VPS':'Серверы'
  const canAdd=ready&&currentSnapshot.canEnroll===true
- const archiveRequestFor=(row:Vps)=>pendingValue?.enrollmentId!==row.id&&
+ const archiveRequestFor=(row:Vps)=>!archivePending.has(row.id)&&pendingValue?.enrollmentId!==row.id&&
    !(nativeChoice?.operation==='add'&&nativeChoice.id===row.id)?
    controlArchiveRequest(currentSnapshot,row,ready&&!busy,nowSec,control.raw):null
  const archiveAllowed=!!item&&!!archiveRequestFor(item)
- const registerAllowed=!!item&&nativeReady&&!nativeChoice&&!!(controlRegisterTarget(currentSnapshot,item,ready,nowSec,control.raw)||controlPreflightRegisterTarget(currentSnapshot,item,ready,nowSec,control.raw))
+ const registerAllowed=!!item&&!archivePending.has(item.id)&&nativeReady&&!nativeChoice&&!!(controlRegisterTarget(currentSnapshot,item,ready,nowSec,control.raw)||controlPreflightRegisterTarget(currentSnapshot,item,ready,nowSec,control.raw))
  const registerState=controlRegisterAvailability(currentSnapshot,item,ready,nowSec,control.raw)
- const registerReason=registerAllowed?'':offline?'Нет связи с CONTROL.':
+ const registerReason=registerAllowed?'':item&&archivePending.has(item.id)?'Сначала дождитесь подтверждения удаления записи.':offline?'Нет связи с CONTROL.':
    pendingState.invalid?'Не подтверждён статус предыдущей операции. Проверьте незавершённое действие.':
    !pendingState.available?'Проверка сохранённой операции недоступна на устройстве.':
    pendingValue||nativeChoice?'Сначала завершите текущее действие с регистрацией.':
@@ -1170,6 +1246,7 @@ export function Servers({route}: {route?: string}) {
    registerState==='mismatch'?'CONTROL не подтвердил точное соответствие записи и сервера.':
    registrationHoldText(control.raw?.registrationAvailability?.reason)||'CONTROL не выдал разрешение на регистрацию этой записи. Нажмите «Обновить» сверху.'
  const archiveReasonFor=(row:Vps)=>{
+  if(archivePending.has(row.id))return 'Удаление записи не подтверждено. Показана исходная запись. Обновите список.'
   if(row.mode!=='safe'||row.state!=='ready'||row.archived===true)return ''
   if(controlRegisterAvailability(currentSnapshot,row,ready,nowSec,control.raw)==='registered')return 'IP уже используется в реестре CONTROL. Требуется проверка соответствия записи.'
   if(!ready||!control.raw)return 'Обновите данные для удаления записи.'
@@ -1194,13 +1271,14 @@ export function Servers({route}: {route?: string}) {
   {route==='new'&&currentSnapshot?.enabled&&currentSnapshot.canEnroll===true&&
    <VpsEditor enabled={canAdd} busy={busy} save={form=>act('vpsStartWorkflow',{...form,mode:'safe'})}/>}
   {route==='new'&&ready&&currentSnapshot.canEnroll!==true&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}
-  {item&&<ServerDetail key={item.id} item={item} disabled={!ready||busy} busy={busy} act={act} reload={refresh}
+  {item&&archivePending.has(item.id)&&<p role="status">Удаление записи не подтверждено. Показана исходная запись; действия с ней заблокированы до проверки CONTROL.</p>}
+  {item&&<ServerDetail key={item.id} item={item} disabled={!ready||busy||archivePending.has(item.id)} busy={busy} act={act} reload={refresh}
    archiveAllowed={archiveAllowed} archive={()=>archiveEnrollment(item)} registerAllowed={registerAllowed} register={()=>openRegister(item)} registerState={registerState} registerReason={registerReason}/>}
   {route&&route!=='new'&&!item&&ready&&<p>Запись подготовки отсутствует в текущем списке CONTROL.</p>}
   {!route&&<>
    <label className="field serverSearch"><Search size={17} aria-hidden="true"/><input type="search" aria-label="Поиск серверов" placeholder="Поиск по названию или IP" value={search} onChange={e=>setSearch(e.target.value)}/></label>
    <ControlInventory needle={needle} control={control} detachEnabled={nativeReady&&!nativeChoice} onDetach={openDetach}/>
-   <PreparedInventory rows={rows||[]} enabled={currentSnapshot?.enabled===true} canEnroll={currentSnapshot?.canEnroll===true}
+   <PreparedInventory rows={rows||[]} enabled={currentSnapshot?.enabled===true||archivePending.size>0} canEnroll={currentSnapshot?.canEnroll===true}
     needle={needle} nowSec={nowSec} busy={busy} archiveRequest={archiveRequestFor} archiveReason={archiveReasonFor} archive={row=>archiveEnrollment(row,true)}/>
    {((control.raw?.items.some(row=>row.countrySource==='dbip_lite'))||rows?.some(row=>row.countrySource==='dbip_lite'))&&
     <small className="controlRosterNote">{'Страны «по IP»: DB-IP Country Lite · '}<a href="https://db-ip.com/" target="_blank" rel="noreferrer">DB-IP</a></small>}
