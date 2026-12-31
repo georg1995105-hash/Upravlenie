@@ -27,11 +27,33 @@ public final class MainActivity extends Activity {
     private final ExecutorService queue=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<Runnable>(RequestQueuePolicy.CAPACITY),new ThreadPoolExecutor.AbortPolicy());
     private volatile long requestEpoch=0;
+    // Only the main thread publishes a usable bridge generation. A single
+    // volatile capture cannot see a future epoch during a closed→open transition.
+    private volatile long publishedBridgeEpoch=EntryVisibilityPolicy.CLOSED_BRIDGE_EPOCH;
+    private void closeBridgeGate(){
+        if(EntryVisibilityPolicy.bridgePublished(publishedBridgeEpoch)){
+            publishedBridgeEpoch=EntryVisibilityPolicy.CLOSED_BRIDGE_EPOCH;requestEpoch++;
+        }
+    }
+    private void openBridgeGate(){
+        if(!EntryVisibilityPolicy.bridgePublished(publishedBridgeEpoch)){
+            requestEpoch++;publishedBridgeEpoch=requestEpoch;
+        }
+    }
+    private boolean bridgeAllowed(long epoch){
+        long current=requestEpoch;
+        boolean owner=unlocked;
+        long published=publishedBridgeEpoch; // final volatile observation of the gate
+        return EntryVisibilityPolicy.bridgeAllowed(epoch,current,published,owner);
+    }
+    private boolean bridgeAllowedOnMain(long epoch){
+        return bridgeAllowed(epoch)&&presentationReady();
+    }
     // Accessed only by the existing single worker. Never carried across operations.
     private RequestQueuePolicy.Ticket executionTicket;
     private static final class NotSent extends IOException {}
     private void guardBeforeSend() throws NotSent {
-        if(executionTicket!=null&&!executionTicket.canStart(SystemClock.elapsedRealtime(),requestEpoch,unlocked))
+        if(executionTicket!=null&&!executionTicket.canStart(SystemClock.elapsedRealtime(),requestEpoch,bridgeAllowed(executionTicket.epoch)))
             throw new NotSent();
     }
     private static String localError(String code,String text){
@@ -40,10 +62,19 @@ public final class MainActivity extends Activity {
     private WebView web;
     private String pending="";
     private volatile boolean unlocked=false;
+    private long softFocusLostAt=0;
+    private int legacyRequestCode=-1;
+    private long legacyRequestGeneration=-1;
+    private final Handler entryHandler=new Handler(Looper.getMainLooper());
+    private final Runnable softFocusExpiry=()->expireSoftFocus();
     private long background=0;
     private boolean verifying=false;
     // Ephemeral UI state only. Never persist an authentication result.
     private boolean resumed,credentialInFlight,grantOnResume,manualRetry;
+    // A resumed activity can still be a live Overview preview. On API29+ the
+    // top-resumed owner is a distinct lifecycle signal; window focus can change
+    // earlier (including while an app-owned popup is open).
+    private boolean topResumed=Build.VERSION.SDK_INT<29,windowFocused;
     private long grantAt,generation;
     private CancellationSignal challenge;
     private LinearLayout curtain;
@@ -59,6 +90,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        applyProtectionFlags(prefs().getBoolean("lock",true));
         if(BuildValues.ONLINE)PaymentCalendar.migrate(this);
 
         readLink(getIntent());
@@ -102,24 +134,48 @@ public final class MainActivity extends Activity {
             }
         });
         web.addJavascriptInterface(new Bridge(),"Device");
-        web.setVisibility(View.INVISIBLE);
+        web.setAlpha(0f);web.setVisibility(View.INVISIBLE);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         root.addView(web);makeCurtain(root);palette(prefs().getString("theme","taiga"));
     }
+    private boolean presentationReady(){
+        return web!=null&&curtain!=null&&!isFinishing()&&!isDestroyed()&&
+            EntryVisibilityPolicy.ready(Build.VERSION.SDK_INT,resumed,topResumed,windowFocused);
+    }
+    private void applyProtectionFlags(boolean protect){
+        // Android13+ has a separate Recents snapshot control; normal screenshots
+        // in the actual focused app remain available. Older releases require the
+        // secure-window flag for reliable exclusion of a protected task snapshot.
+        if(Build.VERSION.SDK_INT>=33){
+            setRecentsScreenshotEnabled(!protect);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }else if(EntryVisibilityPolicy.useLegacySecure(Build.VERSION.SDK_INT,protect)){
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
     private void show(){
-        if(!resumed||isFinishing()||isDestroyed())return;
-        unlocked=true;manualRetry=false;background=0;
-        curtain.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);
+        // A real credential callback is not permission to draw into an unfocused
+        // task/Overview surface. Deferred grants are processed on owner return.
+        if(!presentationReady())return;
+        unlocked=true;manualRetry=false;background=0;grantOnResume=false;clearSoftFocusLoss();
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        web.setVisibility(View.VISIBLE);web.setAlpha(1f);curtain.setVisibility(View.GONE);
         getWindow().setStatusBarColor(normalTop);getWindow().setNavigationBarColor(normalBottom);
+        openBridgeGate();
+        if(web.getUrl()!=null)notifyEntryLockChanged();
         if(web.getUrl()==null)web.loadUrl(HOME+pending);
         else if(!pending.isEmpty())web.evaluateJavascript("location.hash="+JSONObject.quote(pending),null);
         pending="";
     }
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);readLink(i);if(unlocked)show();}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);readLink(i);if(unlocked)updatePresentation();}
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private void makeCurtain(FrameLayout root){
         // The translucent element is above a solid, app-owned surface, never above account data.
         curtain=new LinearLayout(this);curtain.setOrientation(LinearLayout.VERTICAL);
         curtain.setGravity(Gravity.CENTER);curtain.setPadding(dp(20),dp(20),dp(20),dp(20));
+        // A visual-only cover must consume taps rather than forward them to a
+        // transparent WebView under an app-owned native popup.
+        curtain.setClickable(true);
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);card.setPadding(dp(20),dp(14),dp(20),dp(14));
         android.graphics.drawable.GradientDrawable plate=new android.graphics.drawable.GradientDrawable();
@@ -138,9 +194,83 @@ public final class MainActivity extends Activity {
         curtain.addView(card,new LinearLayout.LayoutParams(-2,-2));
         root.addView(curtain,new FrameLayout.LayoutParams(-1,-1));
     }
-    private void maskContent(){
-        web.setVisibility(View.INVISIBLE);curtain.setVisibility(View.VISIBLE);
+    private void coverContent(boolean hard){
+        if(web==null||curtain==null||isDestroyed())return;
+        closeBridgeGate();
+        // Alpha + an opaque native curtain cover the live Overview surface as
+        // soon as focus is lost. For an app-owned popup, leave its WebView anchor
+        // attached (soft cover), but hide account accessibility descendants.
+        web.setAlpha(0f);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        if(hard){web.clearFocus();web.setVisibility(View.INVISIBLE);}
+        curtain.setVisibility(View.VISIBLE);
         getWindow().setStatusBarColor(protectedTop);getWindow().setNavigationBarColor(normalBottom);
+    }
+    private void maskContent(){coverContent(true);}
+    private void clearSoftFocusLoss(){
+        softFocusLostAt=0;entryHandler.removeCallbacks(softFocusExpiry);
+    }
+    private void beginSoftFocusLoss(){
+        if(softFocusLostAt!=0)return;
+        softFocusLostAt=EntryVisibilityPolicy.firstLoss(0,SystemClock.elapsedRealtime());
+        entryHandler.postDelayed(softFocusExpiry,EntryVisibilityPolicy.GRACE_MS+1);
+    }
+    private void expireSoftFocus(){
+        if(softFocusLostAt==0||!unlocked||isDestroyed()||isFinishing())return;
+        if(!prefs().getBoolean("lock",true)){clearSoftFocusLoss();return;}
+        long now=SystemClock.elapsedRealtime();
+        if(EntryVisibilityPolicy.softExpired(softFocusLostAt,now)){
+            suspendOwnerSession();updatePresentation();
+        }else entryHandler.postDelayed(softFocusExpiry,Math.max(1L,EntryVisibilityPolicy.GRACE_MS+1-(now-softFocusLostAt)));
+    }
+    private void suspendOwnerSession(){
+        closeBridgeGate();
+        // Preserve the first soft or hard loss, not a later duplicate callback.
+        background=EntryVisibilityPolicy.backgroundAfterLoss(background,unlocked,
+                EntryVisibilityPolicy.lossTime(softFocusLostAt,SystemClock.elapsedRealtime()));
+        clearSoftFocusLoss();
+        if(unlocked){unlocked=false;requestEpoch++;}
+        maskContent();
+    }
+    private void notifyEntryLockChanged(){
+        if(web!=null&&!isDestroyed()&&presentationReady()&&unlocked)
+            web.evaluateJavascript("window.dispatchEvent(new Event('entryLockChanged'))",null);
+    }
+    private void updatePresentation(){
+        if(web==null||curtain==null||isDestroyed()||isFinishing())return;
+        boolean protect=prefs().getBoolean("lock",true);
+        boolean ready=presentationReady();
+        if(!ready)closeBridgeGate();
+        if(protect&&EntryVisibilityPolicy.ownerLost(Build.VERSION.SDK_INT,resumed,topResumed)){
+            suspendOwnerSession();
+        }else if(EntryVisibilityPolicy.mask(protect,Build.VERSION.SDK_INT,resumed,topResumed,windowFocused)){
+            // Native public-label select/IME keeps its owner anchor only for
+            // the same bounded interval. A sensitive roster picker is app-owned.
+            if(unlocked)beginSoftFocusLoss();
+            coverContent(!unlocked);
+        }
+        if(!ready)return;
+        if(!protect){
+            clearSoftFocusLoss();
+            if(verifying||credentialInFlight||grantOnResume)clearChallenge();
+            show();return;
+        }
+        if(EntryVisibilityPolicy.softExpired(softFocusLostAt,SystemClock.elapsedRealtime()))
+            suspendOwnerSession();
+        else clearSoftFocusLoss();
+        long now=SystemClock.elapsedRealtime();
+        if(grantOnResume&&!EntryVisibilityPolicy.freshGrant(true,grantAt,now))grantOnResume=false;
+        EntryVisibilityPolicy.Next next=EntryVisibilityPolicy.next(true,true,hasCredential(),verifying,unlocked,
+                manualRetry,background,grantOnResume,grantAt,now);
+        switch(next){
+            case SHOW:show();return;
+            case CONFIGURE:
+                if(unlocked)requestEpoch++;
+                unlocked=false;background=0;clearChallenge();
+                lockedMessage("Сначала настройте код блокировки телефона.",true);return;
+            case AUTHENTICATE:beginUnlock();return;
+            default:maskContent();
+        }
     }
     private void lockedMessage(String message,boolean configure){
         manualRetry=true;maskContent();
@@ -152,20 +282,22 @@ public final class MainActivity extends Activity {
         return km!=null&&km.isDeviceSecure();
     }
     private void clearChallenge(){
-        generation++;verifying=false;credentialInFlight=false;grantOnResume=false;
+        generation++;verifying=false;credentialInFlight=false;grantOnResume=false;clearLegacyRequest();
         CancellationSignal cancel=challenge;challenge=null;if(cancel!=null)cancel.cancel();
     }
     private void accepted(long id){
         if(!verifying||id!=generation||isFinishing()||isDestroyed())return;
-        verifying=false;credentialInFlight=false;challenge=null;manualRetry=false;
-        if(!hasCredential()){grantOnResume=false;return;}
-        // Android may deliver a credential result just before onStart/onResume. Keep it only
-        // for the immediate return; no WebView is exposed while paused, and onStop clears it.
-        if(resumed)show();else{grantOnResume=true;grantAt=SystemClock.elapsedRealtime();}
+        verifying=false;credentialInFlight=false;challenge=null;manualRetry=false;clearLegacyRequest();
+        if(!hasCredential()){grantOnResume=false;updatePresentation();return;}
+        // Only a SUCCESS from this current generation creates an ephemeral,
+        // short-lived grant. Native prompt focus loss does not cancel it or
+        // expose content. The actual owner return consumes it once.
+        grantOnResume=true;grantAt=SystemClock.elapsedRealtime();
+        updatePresentation();
     }
     private void refused(long id){
         if(!verifying||id!=generation||isFinishing()||isDestroyed())return;
-        verifying=false;credentialInFlight=false;challenge=null;grantOnResume=false;
+        verifying=false;credentialInFlight=false;challenge=null;grantOnResume=false;clearLegacyRequest();
         lockedMessage("Вход не подтверждён",false);
     }
     @android.annotation.TargetApi(30)
@@ -188,8 +320,17 @@ public final class MainActivity extends Activity {
             // A non-matching fingerprint is not a terminal result: Android keeps the same prompt.
         });
     }
+    private void clearLegacyRequest(){legacyRequestCode=-1;legacyRequestGeneration=-1;}
+    private int reserveLegacyRequest(){
+        // Request codes are never reused in this installation, including after
+        // process death/Activity recreation. A failed reservation stays closed.
+        int last=prefs().getInt("entry.legacy.request.last",EntryVisibilityPolicy.LEGACY_FIRST-1);
+        int next=EntryVisibilityPolicy.nextLegacyRequestCode(last);
+        if(next<0||!prefs().edit().putInt("entry.legacy.request.last",next).commit())return -1;
+        return next;
+    }
     private void beginUnlock(){
-        if(!resumed||verifying||unlocked||isFinishing()||isDestroyed())return;
+        if(!presentationReady()||verifying||unlocked)return;
         maskContent();background=0;
         if(!hasCredential()){lockedMessage("Сначала настройте код блокировки телефона.",true);return;}
         curtainStatus.setText("Вход защищён");retryAuth.setVisibility(View.GONE);securitySettings.setVisibility(View.GONE);
@@ -197,36 +338,59 @@ public final class MainActivity extends Activity {
         try{
             if(Build.VERSION.SDK_INT>=30){systemPrompt(id);return;}
             Intent auth=getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent("Подтвердите вход",null);
-            if(auth!=null){credentialInFlight=true;startActivityForResult(auth,42);return;}
+            if(auth!=null){
+                int code=reserveLegacyRequest();
+                if(code>=0){legacyRequestCode=code;legacyRequestGeneration=id;credentialInFlight=true;
+                    startActivityForResult(auth,code);return;}
+            }
         }catch(RuntimeException ignored){}
         refused(id);
     }
     @Override protected void onResume(){
-        super.onResume();resumed=true;
+        super.onResume();resumed=true;windowFocused=hasWindowFocus();
+        if(Build.VERSION.SDK_INT<29)topResumed=true;
         if(BuildValues.ONLINE)PaymentCalendar.refresh(this);
-        boolean protect=prefs().getBoolean("lock",true);
-        if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(!protect);
-        if(!protect){clearChallenge();show();return;}
-        if(!hasCredential()){unlocked=false;background=0;clearChallenge();lockedMessage("Сначала настройте код блокировки телефона.",true);return;}
-        long now=SystemClock.elapsedRealtime();
-        if(grantOnResume){grantOnResume=false;if(now-grantAt<5000){show();return;}}
-        if(verifying)return;
-        if(unlocked||(background!=0&&now-background<=60000)){show();return;}
-        if(!manualRetry)beginUnlock();
+        applyProtectionFlags(prefs().getBoolean("lock",true));
+        updatePresentation();
     }
-    @Override protected void onPause(){resumed=false;if(prefs().getBoolean("lock",true))maskContent();super.onPause();}
+    @Override public void onWindowFocusChanged(boolean hasFocus){
+        super.onWindowFocusChanged(hasFocus);
+        windowFocused=hasFocus;
+        updatePresentation();
+    }
+    @android.annotation.TargetApi(29)
+    @Override public void onTopResumedActivityChanged(boolean isTopResumedActivity){
+        super.onTopResumedActivityChanged(isTopResumedActivity);
+        topResumed=isTopResumedActivity;
+        updatePresentation();
+    }
+    @Override protected void onPause(){
+        resumed=false;windowFocused=false;
+        updatePresentation();
+        super.onPause();
+    }
     @Override protected void onActivityResult(int r,int result,Intent i){
         super.onActivityResult(r,result,i);
-        if(r==42&&credentialInFlight){if(result==RESULT_OK)accepted(generation);else refused(generation);}
+        if(EntryVisibilityPolicy.legacyResultMatches(verifying,credentialInFlight,
+                r,legacyRequestCode,legacyRequestGeneration,generation)){
+            long id=legacyRequestGeneration;clearLegacyRequest();
+            if(result==RESULT_OK)accepted(id);else refused(id);
+        }
     }
     @Override protected void onStop(){
-        super.onStop();grantOnResume=false;
-        // Only a previously unlocked screen earns a grace interval. Failed/cancelled prompts cannot reset it.
-        background=unlocked?SystemClock.elapsedRealtime():0;
-        unlocked=false;requestEpoch++;maskContent();
+        super.onStop();resumed=false;windowFocused=false;
+        if(Build.VERSION.SDK_INT>=29)topResumed=false;
+        // A successful current native callback may arrive around the pause/stop
+        // transition. Keep only its brief ephemeral grant; never manufacture one
+        // from lifecycle state, and never extend a background grace timestamp.
+        if(grantOnResume&&!EntryVisibilityPolicy.freshGrant(true,grantAt,SystemClock.elapsedRealtime()))grantOnResume=false;
+        closeBridgeGate();
+        background=EntryVisibilityPolicy.backgroundAfterLoss(background,unlocked,
+                EntryVisibilityPolicy.lossTime(softFocusLostAt,SystemClock.elapsedRealtime()));
+        clearSoftFocusLoss();unlocked=false;requestEpoch++;maskContent();
     }
     @Override public void onBackPressed(){if(!unlocked){finish();return;}web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
-    @Override protected void onDestroy(){clearChallenge();requestEpoch++;queue.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){closeBridgeGate();clearSoftFocusLoss();clearChallenge();requestEpoch++;queue.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
     private static String base(byte[] data){return Base64.encodeToString(data,Base64.NO_WRAP);}
     private Object execute(String request) throws Exception{
         guardBeforeSend();
@@ -363,9 +527,15 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public boolean locked(){return prefs().getBoolean("lock",true);}
         @JavascriptInterface public void lock(boolean value){
-            if(!unlocked)return;
-            prefs().edit().putBoolean("lock",value).apply();
-            if(Build.VERSION.SDK_INT>=33)runOnUiThread(()->setRecentsScreenshotEnabled(!value));
+            final long epoch=publishedBridgeEpoch;
+            if(!bridgeAllowed(epoch))return;
+            runOnUiThread(()->{
+                if(!bridgeAllowedOnMain(epoch)){notifyEntryLockChanged();return;}
+                prefs().edit().putBoolean("lock",value).apply();
+                applyProtectionFlags(prefs().getBoolean("lock",true));
+                updatePresentation();
+                notifyEntryLockChanged();
+            });
         }
         @JavascriptInterface public String homeNodeViewPrefs(){
             return unlocked ? prefs().getString("home.nodes.view.v1","{}") : "{}";
@@ -509,16 +679,18 @@ public final class MainActivity extends Activity {
             }catch(Exception e){return "{}";}
         }
         @JavascriptInterface public void upgrade(){
-            if(!unlocked)return;
+            final long epoch=publishedBridgeEpoch;
+            if(!bridgeAllowed(epoch))return;
             if(!BuildValues.ONLINE){progress(OFFLINE);return;}
             if(!getPackageManager().canRequestPackageInstalls()){
                 runOnUiThread(()->{
+                    if(!bridgeAllowedOnMain(epoch))return;
                     progress("Разрешите установку и нажмите «Скачать и установить» ещё раз.");
                     try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
                     catch(Exception ignored){}
                 });return;
             }
-            final RequestQueuePolicy.Ticket ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),RequestQueuePolicy.DEFAULT_MS,requestEpoch,true);
+            final RequestQueuePolicy.Ticket ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),RequestQueuePolicy.DEFAULT_MS,epoch,true);
             try{queue.execute(()->{
                 executionTicket=ticket;
                 try{
@@ -535,7 +707,7 @@ public final class MainActivity extends Activity {
                     android.content.pm.PackageInfo next=pm.getPackageArchiveInfo(file.getPath(),64);
                     if(next==null||!self.packageName.equals(next.packageName)||next.versionCode<=self.versionCode||next.versionCode!=pkg.getInt("code")||next.signatures==null||next.signatures.length!=1||!java.util.Arrays.equals(self.signatures,next.signatures))throw new IOException();
                     runOnUiThread(()->{
-                        if(!unlocked)return;
+                        if(!bridgeAllowedOnMain(epoch))return;
                         try{
                             startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(ApkProvider.URI,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
                             progress("Подтвердите установку в Android.");
@@ -550,6 +722,8 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(!isDestroyed()&&web!=null)web.evaluateJavascript("window.answer("+id+","+safe+")",null);});
         }
         @JavascriptInterface public void request(int id,String value){
+            final long epoch=publishedBridgeEpoch;
+            if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             final String raw;
             final RequestQueuePolicy.Ticket ticket;
             try{
@@ -560,8 +734,9 @@ public final class MainActivity extends Activity {
                 String method=msg.optString("method","GET");
                 if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
                 raw=msg.toString();
-                ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),timeout,requestEpoch,"GET".equals(method));
+                ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),timeout,epoch,"GET".equals(method));
             }catch(Exception e){answer(id,localError("NOT_SENT","Запрос не отправлен: неверные параметры."));return;}
+            if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             try{
                 queue.execute(()->{
                     String reply;
@@ -582,7 +757,9 @@ public final class MainActivity extends Activity {
             }catch(RejectedExecutionException e){answer(id,localError("NOT_SENT","Очередь занята. Запрос не отправлен."));}
         }
         @JavascriptInterface public void copy(String value){
-            if(unlocked)runOnUiThread(()->{
+            final long epoch=publishedBridgeEpoch;
+            if(bridgeAllowed(epoch))runOnUiThread(()->{
+                if(!bridgeAllowedOnMain(epoch))return;
                 ClipData clip=ClipData.newPlainText("VPN",value);
                 if(Build.VERSION.SDK_INT>=33){PersistableBundle data=new PersistableBundle();data.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);clip.getDescription().setExtras(data);}
                 getSystemService(ClipboardManager.class).setPrimaryClip(clip);

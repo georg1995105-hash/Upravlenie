@@ -84,7 +84,18 @@ function Editor({ teams, user }: { teams: Teams; user?: User }) {
     [created, done] = useState<Result>(),
     [saving, wait] = useState(false);
   const lock = useRef(false),
-    extra = useRef<HTMLDetailsElement>(null);
+    extra = useRef<HTMLDetailsElement>(null),
+    external = useRef<HTMLDetailsElement>(null);
+  function closeExternal(refocus = false) {
+    const picker = external.current;
+    if (!picker) return;
+    picker.open = false;
+    if (refocus) picker.querySelector("summary")?.focus();
+  }
+  function chooseExternal(value: string | null) {
+    change("externalSquadUuid", value);
+    closeExternal(true);
+  }
   function change<K extends keyof Fields>(key: K, v: Fields[K]) {
     set((prev) => ({ ...prev, [key]: v }));
     report("");
@@ -349,23 +360,48 @@ function Editor({ teams, user }: { teams: Teams; user?: User }) {
         <details ref={extra} className="card extras">
           <summary>Дополнительные настройки</summary>
           <div className="pair">
-            <label className="field">
-              Внешний сквад
-              <select
-                name="external"
-                value={fields.externalSquadUuid || ""}
-                onChange={(e) =>
-                  change("externalSquadUuid", e.target.value || null)
-                }
+            <div className="field">
+              <span id="externalSquadLabel">Внешний сквад</span>
+              {/* Team names can be sensitive. Keep this picker inside the WebView
+                  rather than Android's separate native select popup. */}
+              <details ref={external} className="squads"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && external.current?.open) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeExternal(true);
+                  }
+                }}
+                onBlur={(e) => {
+                  if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node))
+                    closeExternal();
+                }}
               >
-                <option value="">Не выбран</option>
-                {teams.external.map((t) => (
-                  <option key={t.uuid} value={t.uuid}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <summary aria-label={"Внешний сквад: " + display("externalSquadUuid", fields)}>
+                  {display("externalSquadUuid", fields)}
+                </summary>
+                <div role="radiogroup" aria-labelledby="externalSquadLabel">
+                  <label>
+                    <input type="radio" name="external" value=""
+                      checked={!fields.externalSquadUuid}
+                      onChange={() => chooseExternal(null)}
+                      onClick={() => { if (!fields.externalSquadUuid) closeExternal(true); }}
+                    />
+                    Не выбран
+                  </label>
+                  {teams.external.map((t) => (
+                    <label key={t.uuid}>
+                      <input type="radio" name="external" value={t.uuid}
+                        checked={fields.externalSquadUuid === t.uuid}
+                        onChange={() => chooseExternal(t.uuid)}
+                        onClick={() => { if (fields.externalSquadUuid === t.uuid) closeExternal(true); }}
+                      />
+                      {t.name}
+                    </label>
+                  ))}
+                </div>
+              </details>
+            </div>
             <label className="field">
               Сброс трафика
               <select

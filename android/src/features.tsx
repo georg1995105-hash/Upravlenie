@@ -50,10 +50,10 @@ export function Chips({list,value,set}){return <div className="chips">{list.map(
 export function Settings({theme,choose}){
  const [lock,setLock]=useState(window.Device.locked()),[info,err,retry]=useLoad('version'),[message,tell]=useState('')
  const [local]=useState(JSON.parse(window.Device.version()))
- useEffect(()=>{window.updateProgress=tell;return()=>{delete window.updateProgress}},[])
+ useEffect(()=>{window.updateProgress=tell;const sync=()=>setLock(window.Device.locked());window.addEventListener('entryLockChanged',sync);return()=>{delete window.updateProgress;window.removeEventListener('entryLockChanged',sync)}},[])
  return <div className="stack"><h2>Оформление</h2><div className="themes">{styles.map(([key,title,desc])=><button key={key} type="button" data-color={key} aria-pressed={theme===key} onClick={()=>choose(key)}>
  <div className="mini"><Art theme={key} id={key}/>{theme===key&&<Check size={18}/>}</div><b>{title}</b><small>{desc}</small></button>)}</div>
- <div className="card"><label className="row"><b>Подтверждать вход</b><input type="checkbox" role="switch" checked={lock} onChange={()=>{window.Device.lock(!lock);setLock(!lock)}}/></label><small>{lock?'Android предложит доступную защищённую биометрию или код телефона. Повторный вход нужен спустя минуту вне приложения.':'Приложение открывается без подтверждения входа.'}</small></div>
+ <div className="card"><label className="row"><b>Подтверждать вход</b><input type="checkbox" role="switch" checked={lock} onChange={()=>window.Device.lock(!lock)}/></label><small>{lock?'Android предложит доступную защищённую биометрию или код телефона. Повторный вход нужен спустя минуту вне приложения. На Android 12L и старше защита также отключает снимки экрана.':'Приложение открывается без подтверждения входа.'}</small></div>
  <div className="card stack"><div className="row"><b>Обновление</b><small>Версия {local.name}</small></div>
  {info?<>{info.code>local.code?<><p>Доступна версия {info.name}</p><button className="action main" onClick={()=>{tell('Загрузка…');window.Device.upgrade()}}>Скачать и установить</button></>:<small>Установлена последняя версия</small>}</>:<small>{err||'Проверка…'}</small>}
  {message&&<p className="result">{message}</p>}<button className="small" onClick={()=>{tell('');retry()}}>Проверить обновления</button></div>

@@ -120,9 +120,11 @@ jobs:
           python3 -IB android/tests/test_build_profiles.py
           mkdir -m 700 "$CI_ROOT/work/calendar"
           javac -J-Xmx220m --release 8 -encoding UTF-8 -d "$CI_ROOT/work/calendar" \
-            android/src/RentalDates.java android/tests/RentalDatesTest.java
+            android/src/RentalDates.java android/tests/RentalDatesTest.java \
+            android/src/EntryVisibilityPolicy.java android/tests/EntryVisibilityPolicyTest.java
           java -cp "$CI_ROOT/work/calendar" pro.veor.upravlenie.RentalDatesTest
-          printf '%s\n' 'android-fixture-ci: profile and rental-date tests pass' >&3
+          java -cp "$CI_ROOT/work/calendar" pro.veor.upravlenie.EntryVisibilityPolicyTest
+          printf '%s\n' 'android-fixture-ci: profile, rental-date and entry-visibility tests pass' >&3
           phase=fixture_build
           bash android/build.sh --fixture
           phase=apk_static_gate
