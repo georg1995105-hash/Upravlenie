@@ -77,7 +77,7 @@ public final class MainActivity extends Activity {
     private boolean topResumed=Build.VERSION.SDK_INT<29,windowFocused;
     private long grantAt,generation;
     private CancellationSignal challenge;
-    private LinearLayout curtain;
+    private LinearLayout curtain,curtainCard;
     private TextView curtainStatus;
     private Button retryAuth,securitySettings;
     private int normalTop,normalBottom,protectedTop;
@@ -170,29 +170,50 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);readLink(i);if(unlocked)updatePresentation();}
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private void makeCurtain(FrameLayout root){
-        // The translucent element is above a solid, app-owned surface, never above account data.
+        // All translucent decoration sits ABOVE the opaque theme-owned cover,
+        // never above the WebView/account data. This is not a biometric dialog.
         curtain=new LinearLayout(this);curtain.setOrientation(LinearLayout.VERTICAL);
         curtain.setGravity(Gravity.CENTER);curtain.setPadding(dp(20),dp(20),dp(20),dp(20));
         // A visual-only cover must consume taps rather than forward them to a
         // transparent WebView under an app-owned native popup.
         curtain.setClickable(true);
-        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER);card.setPadding(dp(20),dp(14),dp(20),dp(14));
+        curtain.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        curtainCard=new LinearLayout(this);curtainCard.setOrientation(LinearLayout.VERTICAL);
+        curtainCard.setGravity(Gravity.CENTER);curtainCard.setPadding(dp(20),dp(18),dp(20),dp(18));
+        curtainCard.setMinimumWidth(dp(208));curtainCard.setElevation(dp(6));
         android.graphics.drawable.GradientDrawable plate=new android.graphics.drawable.GradientDrawable();
-        plate.setCornerRadius(dp(22));plate.setColor(0x18ffffff);plate.setStroke(dp(1),0x38ffffff);
-        card.setBackground(plate);
+        plate.setCornerRadius(dp(26));plate.setColor(0x20ffffff);plate.setStroke(dp(1),0x30ffffff);
+        curtainCard.setBackground(plate);
         curtainStatus=new TextView(this);curtainStatus.setText("Вход защищён");curtainStatus.setTextSize(17);
-        curtainStatus.setGravity(Gravity.CENTER);curtainStatus.setTextColor(0xfff6f7fa);card.addView(curtainStatus);
+        curtainStatus.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
+        curtainStatus.setGravity(Gravity.CENTER);curtainStatus.setTextColor(0xfff6f7fa);curtainStatus.setMaxWidth(dp(288));
+        curtainCard.addView(curtainStatus,new LinearLayout.LayoutParams(-1,-2));
         retryAuth=new Button(this);retryAuth.setText("Разблокировать");retryAuth.setAllCaps(false);
-        retryAuth.setVisibility(View.GONE);retryAuth.setOnClickListener(v->{manualRetry=false;beginUnlock();});card.addView(retryAuth);
+        retryAuth.setMinHeight(dp(48));retryAuth.setTextColor(0xfff6f7fa);
+        retryAuth.setVisibility(View.GONE);retryAuth.setOnClickListener(v->{manualRetry=false;beginUnlock();});
+        LinearLayout.LayoutParams retryParams=new LinearLayout.LayoutParams(-1,-2);retryParams.topMargin=dp(12);
+        curtainCard.addView(retryAuth,retryParams);
         securitySettings=new Button(this);securitySettings.setText("Настроить защиту экрана");securitySettings.setAllCaps(false);
+        securitySettings.setMinHeight(dp(48));securitySettings.setTextColor(0xfff6f7fa);
         securitySettings.setVisibility(View.GONE);securitySettings.setOnClickListener(v->{
             manualRetry=false;
             try{startActivity(new Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS));}
             catch(ActivityNotFoundException e){lockedMessage("Откройте настройки безопасности Android.",false);}
-        });card.addView(securitySettings);
-        curtain.addView(card,new LinearLayout.LayoutParams(-2,-2));
+        });
+        LinearLayout.LayoutParams securityParams=new LinearLayout.LayoutParams(-1,-2);securityParams.topMargin=dp(6);
+        curtainCard.addView(securitySettings,securityParams);
+        curtain.addView(curtainCard,new LinearLayout.LayoutParams(-2,-2));
         root.addView(curtain,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void refreshCurtainCard(){
+        if(curtainCard==null)return;
+        // A native challenge is the existing in-flight SystemUI prompt; only
+        // suppress our duplicate decorative card, never the opaque cover.
+        // On refusal/cancel/error the existing lifecycle clears challenge and
+        // coverContent restores the real retry/setup UI. No auth-state writes.
+        boolean nativePrompt=verifying&&challenge!=null;
+        curtainCard.setVisibility(nativePrompt?View.INVISIBLE:View.VISIBLE);
+        curtainCard.setImportantForAccessibility(nativePrompt?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void coverContent(boolean hard){
         if(web==null||curtain==null||isDestroyed())return;
@@ -203,7 +224,7 @@ public final class MainActivity extends Activity {
         web.setAlpha(0f);
         web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         if(hard){web.clearFocus();web.setVisibility(View.INVISIBLE);}
-        curtain.setVisibility(View.VISIBLE);
+        curtain.setVisibility(View.VISIBLE);refreshCurtainCard();
         getWindow().setStatusBarColor(protectedTop);getWindow().setNavigationBarColor(normalBottom);
     }
     private void maskContent(){coverContent(true);}
@@ -319,6 +340,7 @@ public final class MainActivity extends Activity {
             @Override public void onAuthenticationError(int code,CharSequence ignored){refused(id);}
             // A non-matching fingerprint is not a terminal result: Android keeps the same prompt.
         });
+        refreshCurtainCard();
     }
     private void clearLegacyRequest(){legacyRequestCode=-1;legacyRequestGeneration=-1;}
     private int reserveLegacyRequest(){
@@ -425,6 +447,29 @@ public final class MainActivity extends Activity {
         }finally{c.disconnect();}
     }
     private SharedPreferences prefs(){return getSharedPreferences("settings",MODE_PRIVATE);}
+    private static int blendVisualColor(int a,int b,float weight){
+        return Color.rgb(Math.round(Color.red(a)*weight+Color.red(b)*(1f-weight)),
+            Math.round(Color.green(a)*weight+Color.green(b)*(1f-weight)),
+            Math.round(Color.blue(a)*weight+Color.blue(b)*(1f-weight)));
+    }
+    private static int visualTint(int color,int alpha){
+        return Color.argb(alpha,Color.red(color),Color.green(color),Color.blue(color));
+    }
+    private android.graphics.drawable.Drawable protectedBackdrop(int top,int centre,int bottom){
+        // Base is unconditionally opaque. The soft light is a separate alpha
+        // layer over that SAFE base; it does not sample/blur the hidden WebView.
+        android.graphics.drawable.GradientDrawable base=new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            new int[]{protectedTop,blendVisualColor(centre,bottom,0.76f),bottom});
+        int light=blendVisualColor(top,Color.WHITE,0.72f);
+        android.graphics.drawable.GradientDrawable glow=new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{visualTint(light,36),Color.TRANSPARENT});
+        glow.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+        glow.setGradientCenter(0.18f,0.08f);
+        android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
+        glow.setGradientRadius(Math.max((float)dp(240),Math.min(metrics.widthPixels,metrics.heightPixels)*0.82f));
+        return new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{base,glow});
+    }
     private void palette(String v){
         int c=Color.parseColor(v.equals("tide")?"#0f1a33":v.equals("iris")?"#211921":v.equals("stone")?"#15181f":"#0e1e25");
         int top=Color.parseColor(v.equals("tide")?"#0f4388":v.equals("iris")?"#603215":v.equals("stone")?"#273546":"#08462e");
@@ -432,9 +477,19 @@ public final class MainActivity extends Activity {
         web.setBackgroundColor(Color.TRANSPARENT);((View)web.getParent()).setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{top,centre,c}));
         normalTop=top;normalBottom=c;
         if(curtain!=null){
-            int shade=Color.rgb((Color.red(top)+3*Color.red(c))/4,(Color.green(top)+3*Color.green(c))/4,(Color.blue(top)+3*Color.blue(c))/4);
-            protectedTop=shade;
-            curtain.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{shade,c}));
+            protectedTop=blendVisualColor(top,c,0.52f);
+            curtain.setBackground(protectedBackdrop(top,centre,c));
+            if(curtainCard!=null){
+                int highlight=blendVisualColor(top,Color.WHITE,0.72f);
+                android.graphics.drawable.GradientDrawable glass=new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                    new int[]{visualTint(highlight,42),visualTint(blendVisualColor(centre,Color.WHITE,0.88f),22)});
+                glass.setCornerRadius(dp(26));
+                glass.setStroke(dp(1),visualTint(blendVisualColor(top,Color.WHITE,0.55f),49));
+                curtainCard.setBackground(glass);
+            }
+            if(retryAuth!=null)retryAuth.setBackgroundTintList(android.content.res.ColorStateList.valueOf(blendVisualColor(top,c,0.80f)));
+            if(securitySettings!=null)securitySettings.setBackgroundTintList(android.content.res.ColorStateList.valueOf(blendVisualColor(centre,c,0.80f)));
         }
         getWindow().setStatusBarColor(unlocked?top:protectedTop);getWindow().setNavigationBarColor(c);
     }

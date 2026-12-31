@@ -97,6 +97,40 @@ function validObservation(row,at){
  return observationKinds.has(row?.observedStatus)&&
   (row.observedAt===null?row.observedStatus==='unknown':validEpoch(row.observedAt)&&row.observedAt<=at)
 }
+// Optional, display-only metadata on an already authenticated CONTROL projection.
+const countryCode=v=>typeof v==='string'&&/^[A-Z]{2}$/.test(v)&&v!=='ZZ'&&v!=='XX'
+export function normalizeAutomaticCountry(row){
+ if(!countryCode(row?.countryCode))return {}
+ if(row.countrySource==='panel_endpoint')return {countryCode:row.countryCode,countrySource:'panel_endpoint'}
+ if(row.countrySource==='dbip_lite'&&typeof row.countryDataVersion==='string'&&/^20\d\d-(0[1-9]|1[0-2])$/.test(row.countryDataVersion))
+  return {countryCode:row.countryCode,countrySource:'dbip_lite',countryDataVersion:row.countryDataVersion}
+ return {}
+}
+export function controlCountryPresentation(row,ownerCode=''){
+ if(countryCode(ownerCode))return {code:ownerCode,source:'owner',version:''}
+ const auto=normalizeAutomaticCountry(row)
+ return {code:auto.countryCode||'',source:auto.countrySource||'unknown',version:auto.countryDataVersion||''}
+}
+export function preparedCountryTagId(row){
+ // Server supplies namespaced stable tag ID, not enrollment identity or permission.
+ return workflowId(row?.id)&&revision(row?.countryTagId)?row.countryTagId:null
+}
+
+const planAvailabilityReasons=new Set(['PROOF_ON_DEMAND','AUTHORITY_EXPIRED','PREP_NOT_READY','WORKER_BUSY','FENCE_CONFLICT','DEPENDENCY_DRIFT','ROOT_PROOF_INVALID','PIN_OR_SSH_CHECK_FAILED','TRANSPORT_UNAVAILABLE','STALE_PLAN','UNAVAILABLE'])
+function normalizePlanAvailability(value,raw,items,now){
+ const fields=['schema','kind','status','sourceRevision','observedAt','expiresAt','planReadyWorkflowIds','planReadyDetachIds','reason']
+ if(!exactFields(value,fields)||value.schema!==1||value.kind!=='control-registry-plan-only-v1'||
+    !['PLAN_READY','HOLD'].includes(value.status)||value.sourceRevision!==raw.sourceRevision||
+    !validEpoch(value.observedAt)||!validEpoch(value.expiresAt)||raw.generatedAt>value.observedAt||
+    value.observedAt>now||value.expiresAt<=now||value.expiresAt>Math.min(raw.expiresAt,value.observedAt+1200)||
+    !planAvailabilityReasons.has(value.reason)||!Array.isArray(value.planReadyWorkflowIds)||!Array.isArray(value.planReadyDetachIds))return null
+ const adds=value.planReadyWorkflowIds,dels=value.planReadyDetachIds
+ if(adds.length+dels.length>4||!adds.every(workflowId)||!dels.every(revision)||new Set(adds).size!==adds.length||new Set(dels).size!==dels.length||
+    !dels.every(id=>items.some(row=>row.id===id&&row.routeKind==='direct'&&row.managementAdmission==='not_admitted'&&!protectedAliases.has(row.alias.toLowerCase()))))return null
+ if(value.status==='PLAN_READY'?(value.reason!=='PROOF_ON_DEMAND'||adds.length+dels.length===0):(value.reason==='PROOF_ON_DEMAND'||adds.length+dels.length!==0))return null
+ return {...value,planReadyWorkflowIds:[...adds],planReadyDetachIds:[...dels]}
+}
+
 export function normalizeControlRoster(raw,nowSec){
  if(raw?.schema!==1||raw.source!==CONTROL_ROSTER_SOURCE||raw.complete!==true||
     !revision(raw.sourceRevision)||!validEpoch(nowSec)||!validEpoch(raw.generatedAt)||
@@ -115,7 +149,7 @@ export function normalizeControlRoster(raw,nowSec){
   ids.add(row.id);aliases.add(row.alias.toLowerCase())
   items.push({id:row.id,alias:row.alias,address:row.address,port:row.port,registered:true,
    managementAdmission:row.managementAdmission,routeKind:row.routeKind,reachability:'unknown',
-   observedStatus:row.observedStatus,observedAt:row.observedAt,canDetach:row.canDetach})
+   observedStatus:row.observedStatus,observedAt:row.observedAt,canDetach:row.canDetach,...normalizeAutomaticCountry(row)})
  }
  const registerIds=raw.registerableWorkflowIds,detach=items.filter(row=>row.canDetach)
  // Optional root capability overlay: source-bound at the signed BFF; fail closed
@@ -128,6 +162,7 @@ export function normalizeControlRoster(raw,nowSec){
   registerIds.length+detach.length<=4&&(registerIds.length+detach.length)>0&&
   raw.canRegister===(registerIds.length>0)&&raw.canDetach===(detach.length>0)&&
   detach.every(row=>row.routeKind==='direct'&&row.managementAdmission==='not_admitted'&&!protectedAliases.has(row.alias.toLowerCase()))
+ const availability=capable?null:normalizePlanAvailability(raw.registrationAvailability,raw,items,nowSec)
  const overlay=capable?{capabilityProofRevision:raw.capabilityProofRevision,
   capabilityGeneratedAt:raw.capabilityGeneratedAt,capabilityExpiresAt:raw.capabilityExpiresAt,
   registerableWorkflowIds:[...registerIds]}:{}
@@ -135,7 +170,7 @@ export function normalizeControlRoster(raw,nowSec){
   expiresAt:raw.expiresAt,complete:true,control:{id:'CONTROL',alias:'CONTROL',registered:true,
    managementAdmission:'self',reachability:'unknown',observedStatus:c.observedStatus,observedAt:c.observedAt},
   items:items.map(row=>({...row,canDetach:!!capable&&row.canDetach})),
-  canRegister:!!capable&&raw.canRegister,canDetach:!!capable&&raw.canDetach,...overlay}
+  canRegister:!!capable&&raw.canRegister,canDetach:!!capable&&raw.canDetach,...overlay,...(availability?{registrationAvailability:availability}:{})}
 }
 export function controlRosterProblem(raw,nowSec){
  if(raw?.schema===1&&raw.source===CONTROL_ROSTER_SOURCE){
@@ -182,6 +217,16 @@ export function controlRegisterTarget(snapshot,item,ready,nowSec,roster){
     root.items.some(row=>sameIp(row.address,item.ip)))return null
  return {operation:'add',enrollmentId:item.id,serverId:'',alias:'',address:item.ip,port,rosterRevision:root.sourceRevision}
 }
+// Display explanation only. Actual mutation always uses controlRegisterTarget.
+export function controlRegisterAvailability(snapshot,item,ready,nowSec,roster){
+ if(!item||item.archived===true||item.mode!=='safe'||item.state!=='ready')return 'not_ready'
+ if(!ready)return 'stale'
+ const root=normalizeControlRoster(roster,nowSec)
+ if(!root)return 'roster_unavailable'
+ if(literalIp(item.ip)&&root.items.some(row=>sameIp(row.address,item.ip)))return 'registered'
+ if(!root.canRegister||!root.registerableWorkflowIds?.includes(item.id))return controlPreflightRegisterTarget(snapshot,item,ready,nowSec,root)?'plan_ready':'not_admitted'
+ return controlRegisterTarget(snapshot,item,ready,nowSec,root)?'available':'mismatch'
+}
 export function controlDetachTarget(roster,serverId,nowSec){
  const root=normalizeControlRoster(roster,nowSec)
  if(!root?.canDetach||!revision(serverId))return null
@@ -190,9 +235,41 @@ export function controlDetachTarget(roster,serverId,nowSec){
     protectedAliases.has(item.alias.toLowerCase()))return null
  return {operation:'detach',enrollmentId:'',serverId:item.id,alias:item.alias,address:item.address,port:item.port,rosterRevision:root.sourceRevision}
 }
+// Read-only PLAN_AVAILABILITY authorizes only requesting a new signed Plan.
+// It deliberately cannot be consumed by controlPlanRequest/controlCommitRequest.
+export function controlPreflightRegisterTarget(snapshot,item,ready,nowSec,roster){
+ const root=normalizeControlRoster(roster,nowSec),a=root?.registrationAvailability
+ if(!ready||snapshot?.enabled!==true||a?.status!=='PLAN_READY'||!item||item.archived===true||item.state!=='ready'||item.mode!=='safe'||
+    !workflowId(item.id)||!a.planReadyWorkflowIds.includes(item.id)||!Array.isArray(snapshot.items)||
+    snapshot.items.filter(x=>x?.id===item.id).length!==1||snapshot.items.find(x=>x?.id===item.id)!==item)return null
+ const port=item.port??item.newPort
+ if(!literalIp(item.ip)||!Number.isInteger(port)||port<1||port>65535||root.items.some(row=>sameIp(row.address,item.ip)))return null
+ return {operation:'add',enrollmentId:item.id,serverId:'',alias:'',address:item.ip,port,rosterRevision:root.sourceRevision,preflightOnly:true}
+}
+export function controlPreflightDetachTarget(roster,serverId,nowSec){
+ const root=normalizeControlRoster(roster,nowSec),a=root?.registrationAvailability
+ if(a?.status!=='PLAN_READY'||!revision(serverId)||!a.planReadyDetachIds.includes(serverId))return null
+ const item=root.items.find(x=>x.id===serverId)
+ if(!item||item.routeKind!=='direct'||item.managementAdmission!=='not_admitted'||protectedAliases.has(item.alias.toLowerCase()))return null
+ return {operation:'detach',enrollmentId:'',serverId:item.id,alias:item.alias,address:item.address,port:item.port,rosterRevision:root.sourceRevision,preflightOnly:true}
+}
+export function controlOnDemandPlanRequest(target,alias,roster,nowSec){
+ const root=normalizeControlRoster(roster,nowSec),a=root?.registrationAvailability
+ if(target?.preflightOnly!==true||a?.status!=='PLAN_READY'||target.rosterRevision!==root.sourceRevision)return null
+ if(target.operation==='add'){
+  if(!a.planReadyWorkflowIds.includes(target.enrollmentId)||!workflowId(target.enrollmentId)||!literalIp(target.address)||
+     !Number.isInteger(target.port)||target.port<1||target.port>65535||!validNewAlias(alias)||
+     root.items.some(row=>row.alias.toLowerCase()===alias||sameIp(row.address,target.address)))return null
+  return {op:'controlServerPlanAdd',body:{enrollmentId:target.enrollmentId,alias,expectedRosterRevision:root.sourceRevision}}
+ }
+ if(target.operation==='detach'&&sameTarget(target,controlPreflightDetachTarget(root,target.serverId,nowSec)))
+  return {op:'controlServerPlanDetach',body:{serverId:target.serverId,expectedRosterRevision:root.sourceRevision}}
+ return null
+}
+
 export function controlPlanRequest(target,alias,roster,nowSec){
  const root=normalizeControlRoster(roster,nowSec)
- if(!root||!target||target.rosterRevision!==root.sourceRevision)return null
+ if(!root||!target||target.preflightOnly===true||target.rosterRevision!==root.sourceRevision)return null
  if(target.operation==='add'){
   if(!root.canRegister||!root.registerableWorkflowIds?.includes(target.enrollmentId)||
      !workflowId(target.enrollmentId)||!literalIp(target.address)||!Number.isInteger(target.port)||
@@ -284,8 +361,8 @@ export function clearScopedSafePendingBanner(pendingScope,requestedScope,current
  return rows.length===1&&rows[0].mode==='safe'&&rows[0].state==='ready'&&rows[0].reason===''&&!rows[0].node?.reason
 }
 
-// Countries are editable owner labels only. The Android bridge supplies its
-// ISO-3166 region-code set; neither source uses an IP or alias to infer a country.
+// Native owner labels are optional explicit overrides. Automatic country is a separate
+// signed BFF display field; no inference from aliases or client-side IP lookup.
 export function normalizeControlCountryPrefs(raw){
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||!Array.isArray(raw.countries)||
     raw.countries.length<1||raw.countries.length>300||

@@ -407,3 +407,20 @@ dialog::backdrop{background:#060d1ba3}
 .serverRecordActions .row{flex-wrap:wrap;gap:8px}.serverRecordActions .row button{flex:1}
 .serverArchive summary{cursor:pointer;font-size:13px;font-weight:600}.serverArchive .serverRow{grid-template-columns:20px minmax(0,1fr)}
 @media(max-width:350px){.serverAddLong{display:none}.serverAddShort{display:inline}.serverHeader .serverEntry{min-width:70px;padding:6px 8px}.serverRefresh span{display:none}.serverRefresh{width:36px;justify-content:center;padding:0}}
+
+/* Prepared rows share the real CONTROL roster geometry and theme. */
+.preparedIdentity{color:var(--fg);text-decoration:none}
+.preparedIdentity .controlEndpointLine{min-width:0}
+.preparedMeta{align-items:flex-start}
+.controlCountrySource{overflow-wrap:anywhere;line-height:1.35}
+.preparedArchiveConfirm{grid-column:1/-1;display:grid;gap:8px;min-width:0;padding:9px 0 2px;border-top:1px solid var(--line)}
+.preparedArchiveConfirm .row{flex-wrap:wrap}
+.preparedArchiveConfirm button{min-height:44px}
+
+
+.preparedDetailIdentity{display:grid!important;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:8px;min-width:0}
+.preparedDetailIdentity .controlServerIdentity small{overflow-wrap:anywhere;white-space:normal}
+.readyRegistration{display:grid;gap:8px;padding-top:8px;border-top:1px solid var(--line);min-width:0}
+.readyRegistration .action,.readyRegistration .small{min-height:44px;white-space:normal}
+.preparedArchiveReason{flex-basis:100%;overflow-wrap:anywhere;line-height:1.35}
+
