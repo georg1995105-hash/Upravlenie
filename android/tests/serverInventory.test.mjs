@@ -267,6 +267,7 @@ test('compact roster wiring uses explicit local stable tags, bare IP copy, and s
  const ui=readFileSync(new URL('../src/Servers.tsx',import.meta.url),'utf8')
  const java=readFileSync(new URL('../src/MainActivity.java',import.meta.url),'utf8')
  assert.match(ui,/safePreflightPendingDisposition\(op,body,result,initialRoute,item\)/)
+ assert.match(ui,/reason && !safePending && <Diagnosis item=\{item\}/)
  assert.match(ui,/pendingErrorScope\.current===requestedScope/)
  assert.match(ui,/freshRead\?await readFresh\('vpsWorkflowStatus'/)
  assert.match(ui,/clearScopedSafePendingBanner\(pendingErrorScope\.current,requestedScope,latestRoute\.current,next,freshRead\)/)

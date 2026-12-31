@@ -361,6 +361,7 @@ function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archiv
  const canEdit = item.canEdit === true && item.state === 'awaiting_fingerprint'
  useEffect(() => { if (!canEdit) setEditing(false) }, [canEdit])
  const reason = item.reason || item.node?.reason
+ const safePending=safePreflightPendingDisposition('vpsCheckAccess',{workflowId:item.id},item,item.id,item)?.accepted===true
  const repair = item.state === 'review' && item.canRepairApt === true
  const canInstall = item.mode !== 'safe' && !blocked(item) && item.state === 'ready' && item.canInstallNode === true && !!item.serverId
  const retryLabel = item.state === 'prepared_restart_pending' ? 'Проверить перезагрузку'
@@ -369,7 +370,7 @@ function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archiv
   <div className="card stack serverForm">
    <div className="row serverIdentity"><b>{item.name || item.ip}</b><small>{address(item)}</small></div>
    <small>{recordPresentation(item,Math.floor(Date.now()/1000)).record} · {timestamp(recordPresentation(item,Math.floor(Date.now()/1000)).at??undefined)} · доступность VPS не проверяется этой записью</small>
-   {reason && <Diagnosis item={item}/>}
+   {reason && !safePending && <Diagnosis item={item}/>}
    {!disabled && !reason && item.mode === 'safe' && item.state === 'ready' &&
     <p>По записи подготовки UFW закрыл порт 22, последний настроенный SSH-порт — {item.newPort}. Это не подтверждает текущую доступность VPS.</p>}
    {item.rebootRequired && reason !== 'manual_restart_required' && <p>После обновления системы требуется ручная перезагрузка.</p>}
