@@ -125,7 +125,8 @@ function normalizePlanAvailability(value,raw,items,now){
     value.observedAt>now||value.expiresAt<=now||value.expiresAt>Math.min(raw.expiresAt,value.observedAt+1200)||
     !planAvailabilityReasons.has(value.reason)||!Array.isArray(value.planReadyWorkflowIds)||!Array.isArray(value.planReadyDetachIds))return null
  const adds=value.planReadyWorkflowIds,dels=value.planReadyDetachIds
- if(adds.length+dels.length>4||!adds.every(workflowId)||!dels.every(revision)||new Set(adds).size!==adds.length||new Set(dels).size!==dels.length||
+ // Durable PLAN_AVAILABILITY is a bounded preflight catalog, never a mutation grant.
+ if(adds.length+dels.length>256||!adds.every(workflowId)||!dels.every(revision)||new Set(adds).size!==adds.length||new Set(dels).size!==dels.length||
     !dels.every(id=>items.some(row=>row.id===id&&row.routeKind==='direct'&&row.managementAdmission==='not_admitted'&&!protectedAliases.has(row.alias.toLowerCase()))))return null
  if(value.status==='PLAN_READY'?(value.reason!=='PROOF_ON_DEMAND'||adds.length+dels.length===0):(value.reason==='PROOF_ON_DEMAND'||adds.length+dels.length!==0))return null
  return {...value,planReadyWorkflowIds:[...adds],planReadyDetachIds:[...dels]}
