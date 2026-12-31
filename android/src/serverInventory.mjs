@@ -85,6 +85,15 @@ const routeKinds=new Set(['direct','proxy_declared'])
 const protectedAliases=new Set(['control','remnawave','remnashop','pl-alterra','nl-cdn','github-kb'])
 const newAliasPattern=/^[a-z0-9][a-z0-9-]{0,62}$/
 const validNewAlias=v=>typeof v==='string'&&newAliasPattern.test(v)&&!protectedAliases.has(v)
+const ownedPrefix='uprav-owned-'
+const ownedSlug=v=>typeof v==='string'&&v===v.trim()&&/^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/.test(v)
+export function controlOwnedAliasSuffix(value){
+ if(typeof value!=='string')return null
+ const slug=value.startsWith(ownedPrefix)?value.slice(ownedPrefix.length):value
+ return ownedSlug(slug)?slug:null
+}
+export function controlOwnedAlias(suffix){return ownedSlug(suffix)?ownedPrefix+suffix:null}
+const validOwnedAlias=v=>typeof v==='string'&&v.startsWith(ownedPrefix)&&ownedSlug(v.slice(ownedPrefix.length))
 const nativeActions={add:'REGISTER_CONTROL_SERVER',detach:'DETACH_CONTROL_REGISTRATION_ONLY'}
 const literalAlias=v=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=160&&!/[\u0000-\u001f\u007f]/.test(v)
 function literalIp(v){
@@ -127,7 +136,7 @@ function normalizePlanAvailability(value,raw,items,now){
  const adds=value.planReadyWorkflowIds,dels=value.planReadyDetachIds
  // Durable PLAN_AVAILABILITY is a bounded preflight catalog, never a mutation grant.
  if(adds.length+dels.length>256||!adds.every(workflowId)||!dels.every(revision)||new Set(adds).size!==adds.length||new Set(dels).size!==dels.length||
-    !dels.every(id=>items.some(row=>row.id===id&&row.routeKind==='direct'&&row.managementAdmission==='not_admitted'&&!protectedAliases.has(row.alias.toLowerCase()))))return null
+    !dels.every(id=>items.some(row=>row.id===id&&row.routeKind==='direct'&&row.managementAdmission==='not_admitted'&&validOwnedAlias(row.alias)&&!protectedAliases.has(row.alias.toLowerCase()))))return null
  if(value.status==='PLAN_READY'?(value.reason!=='PROOF_ON_DEMAND'||adds.length+dels.length===0):(value.reason==='PROOF_ON_DEMAND'||adds.length+dels.length!==0))return null
  return {...value,planReadyWorkflowIds:[...adds],planReadyDetachIds:[...dels]}
 }
@@ -155,15 +164,18 @@ export function normalizeControlRoster(raw,nowSec){
  const registerIds=raw.registerableWorkflowIds,detach=items.filter(row=>row.canDetach)
  // Optional root capability overlay: source-bound at the signed BFF; fail closed
  // locally if any field, time, identity or global/per-row capability disagrees.
- const capable=revision(raw.capabilityProofRevision)&&validEpoch(raw.capabilityGeneratedAt)&&
+ const isolated=raw.registrationAuthority==='isolated'
+  const capable=isolated&&revision(raw.capabilityProofRevision)&&validEpoch(raw.capabilityGeneratedAt)&&
   validEpoch(raw.capabilityExpiresAt)&&raw.generatedAt<=raw.capabilityGeneratedAt&&
   raw.capabilityGeneratedAt<=nowSec&&nowSec<raw.capabilityExpiresAt&&
   raw.capabilityExpiresAt<=raw.capabilityGeneratedAt+120&&raw.capabilityExpiresAt<=raw.expiresAt&&
   Array.isArray(registerIds)&&registerIds.every(workflowId)&&new Set(registerIds).size===registerIds.length&&
   registerIds.length+detach.length<=4&&(registerIds.length+detach.length)>0&&
   raw.canRegister===(registerIds.length>0)&&raw.canDetach===(detach.length>0)&&
-  detach.every(row=>row.routeKind==='direct'&&row.managementAdmission==='not_admitted'&&!protectedAliases.has(row.alias.toLowerCase()))
- const availability=capable?null:normalizePlanAvailability(raw.registrationAvailability,raw,items,nowSec)
+  detach.every(row=>row.routeKind==='direct'&&row.managementAdmission==='not_admitted'&&validOwnedAlias(row.alias)&&!protectedAliases.has(row.alias.toLowerCase()))
+ const availability=isolated&&!capable&&raw.canRegister===false&&raw.canDetach===false&&!detach.length&&
+   ['capabilityProofRevision','capabilityGeneratedAt','capabilityExpiresAt','registerableWorkflowIds'].every(key=>raw[key]===undefined)
+   ?normalizePlanAvailability(raw.registrationAvailability,raw,items,nowSec):null
  const overlay=capable?{capabilityProofRevision:raw.capabilityProofRevision,
   capabilityGeneratedAt:raw.capabilityGeneratedAt,capabilityExpiresAt:raw.capabilityExpiresAt,
   registerableWorkflowIds:[...registerIds]}:{}
@@ -171,7 +183,8 @@ export function normalizeControlRoster(raw,nowSec){
   expiresAt:raw.expiresAt,complete:true,control:{id:'CONTROL',alias:'CONTROL',registered:true,
    managementAdmission:'self',reachability:'unknown',observedStatus:c.observedStatus,observedAt:c.observedAt},
   items:items.map(row=>({...row,canDetach:!!capable&&row.canDetach})),
-  canRegister:!!capable&&raw.canRegister,canDetach:!!capable&&raw.canDetach,...overlay,...(availability?{registrationAvailability:availability}:{})}
+  canRegister:!!capable&&raw.canRegister,canDetach:!!capable&&raw.canDetach,...overlay,
+   ...(capable||availability?{registrationAuthority:'isolated'}:{}),...(availability?{registrationAvailability:availability}:{})}
 }
 export function controlRosterProblem(raw,nowSec){
  if(raw?.schema===1&&raw.source===CONTROL_ROSTER_SOURCE){
@@ -233,7 +246,7 @@ export function controlDetachTarget(roster,serverId,nowSec){
  if(!root?.canDetach||!revision(serverId))return null
  const item=root.items.find(x=>x.id===serverId)
  if(!item?.canDetach||item.routeKind!=='direct'||item.managementAdmission!=='not_admitted'||
-    protectedAliases.has(item.alias.toLowerCase()))return null
+    !validOwnedAlias(item.alias)||protectedAliases.has(item.alias.toLowerCase()))return null
  return {operation:'detach',enrollmentId:'',serverId:item.id,alias:item.alias,address:item.address,port:item.port,rosterRevision:root.sourceRevision}
 }
 // Read-only PLAN_AVAILABILITY authorizes only requesting a new signed Plan.
@@ -251,7 +264,7 @@ export function controlPreflightDetachTarget(roster,serverId,nowSec){
  const root=normalizeControlRoster(roster,nowSec),a=root?.registrationAvailability
  if(a?.status!=='PLAN_READY'||!revision(serverId)||!a.planReadyDetachIds.includes(serverId))return null
  const item=root.items.find(x=>x.id===serverId)
- if(!item||item.routeKind!=='direct'||item.managementAdmission!=='not_admitted'||protectedAliases.has(item.alias.toLowerCase()))return null
+ if(!item||item.routeKind!=='direct'||item.managementAdmission!=='not_admitted'||!validOwnedAlias(item.alias)||protectedAliases.has(item.alias.toLowerCase()))return null
  return {operation:'detach',enrollmentId:'',serverId:item.id,alias:item.alias,address:item.address,port:item.port,rosterRevision:root.sourceRevision,preflightOnly:true}
 }
 export function controlOnDemandPlanRequest(target,alias,roster,nowSec){
@@ -259,7 +272,7 @@ export function controlOnDemandPlanRequest(target,alias,roster,nowSec){
  if(target?.preflightOnly!==true||a?.status!=='PLAN_READY'||target.rosterRevision!==root.sourceRevision)return null
  if(target.operation==='add'){
   if(!a.planReadyWorkflowIds.includes(target.enrollmentId)||!workflowId(target.enrollmentId)||!literalIp(target.address)||
-     !Number.isInteger(target.port)||target.port<1||target.port>65535||!validNewAlias(alias)||
+     !Number.isInteger(target.port)||target.port<1||target.port>65535||!validOwnedAlias(alias)||
      root.items.some(row=>row.alias.toLowerCase()===alias||sameIp(row.address,target.address)))return null
   return {op:'controlServerPlanAdd',body:{enrollmentId:target.enrollmentId,alias,expectedRosterRevision:root.sourceRevision}}
  }
@@ -274,7 +287,7 @@ export function controlPlanRequest(target,alias,roster,nowSec){
  if(target.operation==='add'){
   if(!root.canRegister||!root.registerableWorkflowIds?.includes(target.enrollmentId)||
      !workflowId(target.enrollmentId)||!literalIp(target.address)||!Number.isInteger(target.port)||
-     !validNewAlias(alias)||root.items.some(row=>row.alias.toLowerCase()===alias||sameIp(row.address,target.address)))return null
+     !validOwnedAlias(alias)||root.items.some(row=>row.alias.toLowerCase()===alias||sameIp(row.address,target.address)))return null
   return {op:'controlServerPlanAdd',body:{enrollmentId:target.enrollmentId,alias,expectedRosterRevision:root.sourceRevision}}
  }
  if(target.operation==='detach'&&sameTarget(target,controlDetachTarget(root,target.serverId,nowSec)))
@@ -290,7 +303,7 @@ export function normalizeControlPlan(reply,target,alias,nowSec){
  const p=reply.plan,operation=target.operation,want=operation==='add'?alias:target.alias
  if(!exactFields(p,planFields)||p.schema!==1||!nativeActions[operation]||p.operation!==operation||
     p.confirmAction!==nativeActions[operation]||p.alias!==want||
-    (operation==='add'?!validNewAlias(p.alias):!literalAlias(p.alias))||
+    !validOwnedAlias(p.alias)||
     !sameIp(p.address,target.address)||p.port!==target.port||
     p.rosterRevision!==target.rosterRevision||
     ![p.rosterRevision,p.dependencyRevision,p.configPreimage,p.configAfterimage,p.planHash].every(revision)||

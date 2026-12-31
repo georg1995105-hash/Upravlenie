@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
-import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
+import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOwnedAliasSuffix,controlOwnedAlias,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
 type VpsForm = {name: string, ip: string, currentPort: number, newPort: number}
@@ -708,8 +708,8 @@ function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPl
  kind:'add'|'detach',target:ControlTarget|null,suggestedAlias:string,control:ControlRead,busy:boolean,
  runPlan:(op:string,body:object)=>Promise<unknown>,commit:(plan:ControlPlan,target:ControlTarget)=>Promise<void>,cancel:()=>void
 }){
- const initial=suggestedAlias.trim().toLowerCase()
- const [alias,setAlias]=useState(/^[a-z0-9][a-z0-9-]{0,62}$/.test(initial)?initial:'')
+ const initial=controlOwnedAliasSuffix(suggestedAlias.trim().toLowerCase())??'vps-001'
+ const [aliasSuffix,setAliasSuffix]=useState(initial)
  const [plan,setPlan]=useState<ControlPlan|null>(null),[error,setError]=useState('')
  const [clock,setClock]=useState(()=>Math.floor(Date.now()/1000))
  useEffect(()=>{setPlan(null);setError('')},[target?.rosterRevision,target?.serverId,target?.enrollmentId])
@@ -718,7 +718,7 @@ function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPl
   const timer=setInterval(()=>setClock(Math.floor(Date.now()/1000)),1000)
   return ()=>clearInterval(timer)
  },[plan])
- const name=kind==='add'?alias:target?.alias||''
+ const name=kind==='add'?(controlOwnedAlias(aliasSuffix)||''):target?.alias||''
  const checked=target&&!target.preflightOnly&&plan&&controlPlanRequest(target,name,control.raw,clock)?normalizeControlPlan({status:'PREPARED',plan},target,name,clock):null
  async function prepare(){
   if(!target||busy)return
@@ -736,7 +736,10 @@ function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPl
   <h2>{kind==='add'?'Регистрация в CONTROL':'Удаление регистрации в CONTROL'}</h2>
   {!target?<small role="status">Разрешение CONTROL устарело или больше недоступно. Обновите реестр.</small>:<>
    <small>{endpointText(target.address,target.port)}</small>
-   {kind==='add'&&!plan&&<label className="field">Имя SSH-регистрации<input autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={63} placeholder="vps-001" value={alias} disabled={busy} onChange={e=>{setAlias(e.target.value);setError('')}}/></label>}
+   {kind==='add'&&!plan&&<label className="field">Имя SSH-регистрации<input autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={31} placeholder="vps-001" value={aliasSuffix} disabled={busy} onChange={e=>{setAliasSuffix(e.target.value);setError('')}} onPaste={e=>{
+     e.preventDefault();const suffix=controlOwnedAliasSuffix(e.clipboardData.getData('text'));if(suffix===null){setError('Имя: 1–31 латинская буква в нижнем регистре, цифра или дефис между ними.');return}
+     setAliasSuffix(suffix);setError('')
+    }}/><small>{name?'SSH: '+name:'1–31 символ: a–z, 0–9, дефис между ними'}</small></label>}
    {kind==='detach'&&<b>{target.alias}</b>}
    {target.preflightOnly&&<small>Сначала проверка и точный план. Изменений без вашего подтверждения не будет.</small>}
    <small>{kind==='add'?'Добавляется только запись CONTROL. Новые права управления не выдаются.':'Удаляется только регистрация в CONTROL. VPS у хостинга, нода в панели и DNS не изменяются.'} Изменений у провайдера и на удалённом сервере не будет.</small>
@@ -746,7 +749,7 @@ function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPl
   {error&&<p className="error" role="alert">{error}</p>}
   <div className="row">
    {checked?<button type="button" className="action main" disabled={busy||!target} onClick={()=>{if(target)void commit(checked,target)}}>{kind==='add'?'Подтвердить регистрацию':'Подтвердить удаление регистрации'}</button>:
-    target&&<button type="button" className="small" disabled={busy} onClick={()=>void prepare()}>{busy?'Проверка…':target.preflightOnly?'Проверить и получить план':'Получить план'}</button>}
+    target&&<button type="button" className="small" disabled={busy||(kind==='add'&&!name)} onClick={()=>void prepare()}>{busy?'Проверка…':target.preflightOnly?'Проверить и получить план':'Получить план'}</button>}
    <button type="button" className="small" disabled={busy} onClick={cancel}>Отмена</button>
   </div>
  </section>

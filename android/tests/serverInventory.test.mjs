@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {normalizePanelInventory,rosterPresentation,recordPresentation,matchesSearch,archiveRequest,archiveReceipt,archivedRows,archiveReadback,normalizeControlRoster,controlRosterProblem,controlEndpoint,controlServerPresentation,controlArchiveRequest,controlRegisterTarget,controlDetachTarget,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag} from '../src/serverInventory.mjs'
+import {normalizePanelInventory,rosterPresentation,recordPresentation,matchesSearch,archiveRequest,archiveReceipt,archivedRows,archiveReadback,normalizeControlRoster,controlRosterProblem,controlEndpoint,controlServerPresentation,controlArchiveRequest,controlRegisterTarget,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOnDemandPlanRequest,controlOwnedAliasSuffix,controlOwnedAlias,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag} from '../src/serverInventory.mjs'
 const now=1800000000
 const id='a'.repeat(32),pre='b'.repeat(64),proof='c'.repeat(64),post='d'.repeat(64)
 const ready={id,mode:'safe',state:'ready',updatedAt:now-202*3600,name:'Express',ip:'192.0.2.1',canArchiveEnrollment:true,archiveRevision:pre,archiveProofHash:proof,archiveProofExpiresAt:now+60}
@@ -114,8 +114,8 @@ test('fresh complete root inventory required in addition to exact V4 archive pro
  assert.equal(normalizeControlRoster({...rootRoster,items:[{...registered,canDetach:true}]},now).canDetach,false)
 })
 
-const eligibleId='2'.repeat(64),registeredReady={...registered,id:eligibleId,alias:'old-literal',address:'192.0.2.3',managementAdmission:'not_admitted',canDetach:true}
-const capRoster={...rootRoster,items:[registered,proxy,registeredReady],canRegister:true,canDetach:true,
+const eligibleId='2'.repeat(64),registeredReady={...registered,id:eligibleId,alias:'uprav-owned-old-literal',address:'192.0.2.3',managementAdmission:'not_admitted',canDetach:true}
+const capRoster={...rootRoster,registrationAuthority:'isolated',items:[registered,proxy,registeredReady],canRegister:true,canDetach:true,
  capabilityProofRevision:'3'.repeat(64),capabilityGeneratedAt:now-5,capabilityExpiresAt:now+60,registerableWorkflowIds:[id]}
 const registerItem={...ready,ip:'192.0.2.1',port:6187}
 const registerSnap={...snap,items:[registerItem]}
@@ -140,7 +140,8 @@ test('root overlay must match exact fresh narrow eligibility; failures are read-
   {registerableWorkflowIds:['bad']},{registerableWorkflowIds:[]},{canRegister:false},{canDetach:false},
   {items:[{...registered,canDetach:true},proxy,registeredReady]},
   {items:[registered,{...proxy,canDetach:true},registeredReady]},
-  {items:[registered,proxy,{...registeredReady,alias:'pl-alterra'}]}]){
+  {items:[registered,proxy,{...registeredReady,alias:'pl-alterra'}]},
+   {items:[registered,proxy,{...registeredReady,alias:'manual-legacy'}]}]){
   const rejected=normalizeControlRoster({...capRoster,...bad},now)
   assert.ok(rejected);assert.equal(rejected.canRegister,false);assert.equal(rejected.canDetach,false)
   assert.equal(rejected.items.some(x=>x.canDetach),false)
@@ -154,23 +155,23 @@ test('exact selected enrollment and detach identity produce only approved native
  assert.equal(controlRegisterTarget(registerSnap,registerItem,false,now,capRoster),null)
  const wrong={...registerItem,state:'installing'}
  assert.equal(controlRegisterTarget({...registerSnap,items:[wrong]},wrong,true,now,capRoster),null)
- assert.deepEqual(controlPlanRequest(add,'new-literal',capRoster,now),{op:'controlServerPlanAdd',body:{enrollmentId:id,alias:'new-literal',expectedRosterRevision:rootRevision}})
- for(const alias of ['CONTROL','control','pl-alterra','Express','old-literal','bad alias','a'.repeat(64)])
+ assert.deepEqual(controlPlanRequest(add,'uprav-owned-new-literal',capRoster,now),{op:'controlServerPlanAdd',body:{enrollmentId:id,alias:'uprav-owned-new-literal',expectedRosterRevision:rootRevision}})
+ for(const alias of ['CONTROL','control','pl-alterra','Express','old-literal','uprav-owned-old-literal','uprav-owned-bad-','uprav-owned-'+ 'a'.repeat(32),'bad alias','a'.repeat(64)])
   assert.equal(controlPlanRequest(add,alias,capRoster,now),null)
  assert.deepEqual(controlPlanRequest(detach,detach.alias,capRoster,now),{op:'controlServerPlanDetach',body:{serverId:eligibleId,expectedRosterRevision:rootRevision}})
  assert.equal(controlPlanRequest(detach,detach.alias,rootRoster,now),null)
  assert.equal(controlPlanRequest({...detach,address:'192.0.2.55'},detach.alias,capRoster,now),null)
 })
 test('strict public plan, explicit confirmation request, durable nonce and no blind repeat',()=>{
- const target=targetAdd(),reply=publicPlan(target,'new-literal'),p=normalizeControlPlan(reply,target,'new-literal',now)
+ const target=targetAdd(),reply=publicPlan(target,'uprav-owned-new-literal'),p=normalizeControlPlan(reply,target,'uprav-owned-new-literal',now)
  assert.ok(p)
  for(const bad of [{operation:'detach'},{confirmAction:'DETACH_CONTROL_REGISTRATION_ONLY'},{alias:'wrong'},
   {address:'192.0.2.99'},{port:22},{rosterRevision:'8'.repeat(64)},{dependencyRevision:'x'},
   {configAfterimage:'5'.repeat(64)},{issuedAt:now+1},{expiresAt:now},{expiresAt:now+121},
   {providerDeletion:true},{panelDeletion:true},{remoteMutation:true},{authorityExpansion:true},{binding:{secret:'not-public'}}]){
-  assert.equal(normalizeControlPlan({...reply,plan:{...p,...bad}},target,'new-literal',now),null)
+  assert.equal(normalizeControlPlan({...reply,plan:{...p,...bad}},target,'uprav-owned-new-literal',now),null)
  }
- assert.equal(normalizeControlPlan({...reply,extra:true},target,'new-literal',now),null)
+ assert.equal(normalizeControlPlan({...reply,extra:true},target,'uprav-owned-new-literal',now),null)
  const nonce='8'.repeat(32),req=controlCommitRequest(p,target,capRoster,now,nonce)
  assert.deepEqual(req.body,{planHash:p.planHash,nonce,confirmAction:'REGISTER_CONTROL_SERVER'})
  assert.deepEqual(normalizeControlPending(JSON.stringify(req.pending)),req.pending)
@@ -188,7 +189,7 @@ test('strict public plan, explicit confirmation request, durable nonce and no bl
  const committed={...req.pending,outcome:'COMMITTED'}
  assert.equal(controlStatusRequest(committed),null)
  const after={...rootRoster,sourceRevision:'9'.repeat(64),
-  items:[...rootRoster.items,{...registered,id:'a'.repeat(64),alias:'new-literal',address:target.address,port:target.port,managementAdmission:'not_admitted',canDetach:false}]}
+  items:[...rootRoster.items,{...registered,id:'a'.repeat(64),alias:'uprav-owned-new-literal',address:target.address,port:target.port,managementAdmission:'not_admitted',canDetach:false}]}
  assert.equal(controlRosterReadback(committed,after,now),true)
  assert.equal(controlRosterReadback(committed,{...after,sourceRevision:rootRevision},now),false)
  assert.equal(controlRosterReadback(committed,{...after,complete:false},now),false)
@@ -198,6 +199,51 @@ test('strict public plan, explicit confirmation request, durable nonce and no bl
  assert.equal(controlRosterReadback(dcommit,{...rootRoster,sourceRevision:'a'.repeat(64)},now),true)
  assert.equal(controlRosterReadback(dcommit,{...rootRoster,sourceRevision:'a'.repeat(64),items:[...rootRoster.items,{...registeredReady,canDetach:false}]},now),false)
 })
+test('isolated authority marker and owned alias apply to both actual capability and preflight; old roster stays read-only',()=>{
+ const owned='uprav-owned-new-literal'
+ assert.equal(controlOwnedAlias('new-literal'),owned)
+ assert.equal(controlOwnedAlias(controlOwnedAliasSuffix(owned)),owned)
+ assert.equal(controlOwnedAlias(controlOwnedAliasSuffix('uprav-owned-uprav-owned-foo')),'uprav-owned-uprav-owned-foo')
+ assert.equal(controlOwnedAlias('a'.repeat(31)),'uprav-owned-'+'a'.repeat(31))
+ for(const invalid of ['', 'a-', '-a', 'ABC', 'я', 'a b', 'a\n', 'a'.repeat(32)]){
+  assert.equal(controlOwnedAlias(invalid),null)
+  assert.equal(controlOwnedAliasSuffix('uprav-owned-'+invalid),null)
+ }
+ const add=targetAdd(),detach=targetDetach()
+ for(const registrationAuthority of [undefined,null,true,'durable','isolated ']){
+  const other={...capRoster,registrationAuthority}
+  const ro=normalizeControlRoster(other,now)
+  assert.ok(ro);assert.equal(ro.registrationAuthority,undefined);assert.equal(ro.canRegister,false);assert.equal(ro.canDetach,false)
+  assert.equal(controlRegisterTarget(registerSnap,registerItem,true,now,other),null)
+  assert.equal(controlDetachTarget(other,eligibleId,now),null)
+  assert.equal(controlPlanRequest(add,owned,other,now),null)
+  assert.equal(controlPlanRequest(detach,detach.alias,other,now),null)
+ }
+ const availability={...rootRoster,registrationAuthority:'isolated',items:[registered,proxy,{...registeredReady,canDetach:false}],
+  registrationAvailability:{schema:1,kind:'control-registry-plan-only-v1',status:'PLAN_READY',sourceRevision:rootRevision,observedAt:now-5,expiresAt:now+60,
+   planReadyWorkflowIds:[id],planReadyDetachIds:[eligibleId],reason:'PROOF_ON_DEMAND'}}
+ const pa=controlPreflightRegisterTarget(registerSnap,registerItem,true,now,availability),pd=controlPreflightDetachTarget(availability,eligibleId,now)
+ assert.ok(pa?.preflightOnly);assert.ok(pd?.preflightOnly)
+ assert.deepEqual(controlOnDemandPlanRequest(pa,owned,availability,now),{op:'controlServerPlanAdd',body:{enrollmentId:id,alias:owned,expectedRosterRevision:rootRevision}})
+ assert.deepEqual(controlOnDemandPlanRequest(pd,pd.alias,availability,now),{op:'controlServerPlanDetach',body:{serverId:eligibleId,expectedRosterRevision:rootRevision}})
+ assert.equal(controlOnDemandPlanRequest(pa,'new-literal',availability,now),null)
+ assert.equal(controlPlanRequest(pa,owned,availability,now),null)
+ assert.equal(controlCommitRequest(publicPlan(pa,owned).plan,pa,availability,now,'a'.repeat(32)),null)
+ const legacy={...availability,registrationAuthority:undefined}
+ assert.equal(controlPreflightRegisterTarget(registerSnap,registerItem,true,now,legacy),null)
+ assert.equal(controlPreflightDetachTarget(legacy,eligibleId,now),null)
+ const foreign={...availability,items:[registered,proxy,{...registeredReady,alias:'manual-legacy',canDetach:false}]}
+ assert.equal(controlPreflightDetachTarget(foreign,eligibleId,now),null)
+ const admitted={...availability,items:[registered,proxy,{...registeredReady,managementAdmission:'allowed',canDetach:false}]}
+ assert.equal(controlPreflightDetachTarget(admitted,eligibleId,now),null)
+ assert.equal(controlPreflightDetachTarget(availability,eligibleId,now+61),null)
+ const ui=readFileSync(new URL('../src/Servers.tsx',import.meta.url),'utf8')
+ assert.match(ui,/maxLength=\{31\}/)
+ assert.match(ui,/controlOwnedAlias\(aliasSuffix\)/)
+ assert.match(ui,/onPaste=\{e=>\{[\s\S]*controlOwnedAliasSuffix\(e.clipboardData.getData\('text'\)\)/)
+ assert.match(ui,/SSH: '\+name/)
+})
+
 test('native UI has one typed commit, durable bridge before write and status-only unknown, never panel fallback',()=>{
  const ui=readFileSync(new URL('../src/Servers.tsx',import.meta.url),'utf8')
  const java=readFileSync(new URL('../src/MainActivity.java',import.meta.url),'utf8')
