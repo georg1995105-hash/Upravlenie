@@ -53,7 +53,7 @@ export function Settings({theme,choose}){
  useEffect(()=>{window.updateProgress=tell;return()=>{delete window.updateProgress}},[])
  return <div className="stack"><h2>Оформление</h2><div className="themes">{styles.map(([key,title,desc])=><button key={key} type="button" data-color={key} aria-pressed={theme===key} onClick={()=>choose(key)}>
  <div className="mini"><Art theme={key} id={key}/>{theme===key&&<Check size={18}/>}</div><b>{title}</b><small>{desc}</small></button>)}</div>
- <div className="card"><label className="row"><b>Подтверждать вход</b><input type="checkbox" role="switch" checked={lock} onChange={()=>{window.Device.lock(!lock);setLock(!lock)}}/></label><small>Биометрия или код блокировки телефона. Запись экрана разрешена.</small></div>
+ <div className="card"><label className="row"><b>Подтверждать вход</b><input type="checkbox" role="switch" checked={lock} onChange={()=>{window.Device.lock(!lock);setLock(!lock)}}/></label><small>{lock?'Android предложит доступную защищённую биометрию или код телефона. Повторный вход нужен спустя минуту вне приложения.':'Приложение открывается без подтверждения входа.'}</small></div>
  <div className="card stack"><div className="row"><b>Обновление</b><small>Версия {local.name}</small></div>
  {info?<>{info.code>local.code?<><p>Доступна версия {info.name}</p><button className="action main" onClick={()=>{tell('Загрузка…');window.Device.upgrade()}}>Скачать и установить</button></>:<small>Установлена последняя версия</small>}</>:<small>{err||'Проверка…'}</small>}
  {message&&<p className="result">{message}</p>}<button className="small" onClick={()=>{tell('');retry()}}>Проверить обновления</button></div>

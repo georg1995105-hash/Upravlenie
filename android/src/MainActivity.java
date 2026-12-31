@@ -42,6 +42,14 @@ public final class MainActivity extends Activity {
     private volatile boolean unlocked=false;
     private long background=0;
     private boolean verifying=false;
+    // Ephemeral UI state only. Never persist an authentication result.
+    private boolean resumed,credentialInFlight,grantOnResume,manualRetry;
+    private long grantAt,generation;
+    private CancellationSignal challenge;
+    private LinearLayout curtain;
+    private TextView curtainStatus;
+    private Button retryAuth,securitySettings;
+    private int normalTop,normalBottom,protectedTop;
 
     private void readLink(Intent i){
         Uri u=i.getData();
@@ -94,35 +102,131 @@ public final class MainActivity extends Activity {
             }
         });
         web.addJavascriptInterface(new Bridge(),"Device");
-        root.addView(web);palette(prefs().getString("theme","taiga"));
+        web.setVisibility(View.INVISIBLE);
+        root.addView(web);makeCurtain(root);palette(prefs().getString("theme","taiga"));
     }
     private void show(){
-        unlocked=true;web.setVisibility(View.VISIBLE);
+        if(!resumed||isFinishing()||isDestroyed())return;
+        unlocked=true;manualRetry=false;background=0;
+        curtain.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);
+        getWindow().setStatusBarColor(normalTop);getWindow().setNavigationBarColor(normalBottom);
         if(web.getUrl()==null)web.loadUrl(HOME+pending);
         else if(!pending.isEmpty())web.evaluateJavascript("location.hash="+JSONObject.quote(pending),null);
         pending="";
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);readLink(i);if(unlocked)show();}
-    @Override protected void onResume(){
-        super.onResume();
-        if(BuildValues.ONLINE)PaymentCalendar.refresh(this);
-        if(verifying)return;
-        if(!unlocked && (background==0 || SystemClock.elapsedRealtime()-background>60000)){
-            KeyguardManager km=getSystemService(KeyguardManager.class);
-            if(prefs().getBoolean("lock",true)&&km.isDeviceSecure()){
-                Intent auth=km.createConfirmDeviceCredentialIntent("Управление","Подтвердите вход в приложение");
-                if(auth!=null){verifying=true;startActivityForResult(auth,42);return;}
-            }
-        }
-        show();
+    private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
+    private void makeCurtain(FrameLayout root){
+        // The translucent element is above a solid, app-owned surface, never above account data.
+        curtain=new LinearLayout(this);curtain.setOrientation(LinearLayout.VERTICAL);
+        curtain.setGravity(Gravity.CENTER);curtain.setPadding(dp(20),dp(20),dp(20),dp(20));
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);card.setPadding(dp(20),dp(14),dp(20),dp(14));
+        android.graphics.drawable.GradientDrawable plate=new android.graphics.drawable.GradientDrawable();
+        plate.setCornerRadius(dp(22));plate.setColor(0x18ffffff);plate.setStroke(dp(1),0x38ffffff);
+        card.setBackground(plate);
+        curtainStatus=new TextView(this);curtainStatus.setText("Вход защищён");curtainStatus.setTextSize(17);
+        curtainStatus.setGravity(Gravity.CENTER);curtainStatus.setTextColor(0xfff6f7fa);card.addView(curtainStatus);
+        retryAuth=new Button(this);retryAuth.setText("Разблокировать");retryAuth.setAllCaps(false);
+        retryAuth.setVisibility(View.GONE);retryAuth.setOnClickListener(v->{manualRetry=false;beginUnlock();});card.addView(retryAuth);
+        securitySettings=new Button(this);securitySettings.setText("Настроить защиту экрана");securitySettings.setAllCaps(false);
+        securitySettings.setVisibility(View.GONE);securitySettings.setOnClickListener(v->{
+            manualRetry=false;
+            try{startActivity(new Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS));}
+            catch(ActivityNotFoundException e){lockedMessage("Откройте настройки безопасности Android.",false);}
+        });card.addView(securitySettings);
+        curtain.addView(card,new LinearLayout.LayoutParams(-2,-2));
+        root.addView(curtain,new FrameLayout.LayoutParams(-1,-1));
     }
+    private void maskContent(){
+        web.setVisibility(View.INVISIBLE);curtain.setVisibility(View.VISIBLE);
+        getWindow().setStatusBarColor(protectedTop);getWindow().setNavigationBarColor(normalBottom);
+    }
+    private void lockedMessage(String message,boolean configure){
+        manualRetry=true;maskContent();
+        curtainStatus.setText(message);retryAuth.setVisibility(View.VISIBLE);
+        securitySettings.setVisibility(configure?View.VISIBLE:View.GONE);
+    }
+    private boolean hasCredential(){
+        KeyguardManager km=getSystemService(KeyguardManager.class);
+        return km!=null&&km.isDeviceSecure();
+    }
+    private void clearChallenge(){
+        generation++;verifying=false;credentialInFlight=false;grantOnResume=false;
+        CancellationSignal cancel=challenge;challenge=null;if(cancel!=null)cancel.cancel();
+    }
+    private void accepted(long id){
+        if(!verifying||id!=generation||isFinishing()||isDestroyed())return;
+        verifying=false;credentialInFlight=false;challenge=null;manualRetry=false;
+        if(!hasCredential()){grantOnResume=false;return;}
+        // Android may deliver a credential result just before onStart/onResume. Keep it only
+        // for the immediate return; no WebView is exposed while paused, and onStop clears it.
+        if(resumed)show();else{grantOnResume=true;grantAt=SystemClock.elapsedRealtime();}
+    }
+    private void refused(long id){
+        if(!verifying||id!=generation||isFinishing()||isDestroyed())return;
+        verifying=false;credentialInFlight=false;challenge=null;grantOnResume=false;
+        lockedMessage("Вход не подтверждён",false);
+    }
+    @android.annotation.TargetApi(30)
+    private void systemPrompt(long id){
+        android.hardware.biometrics.BiometricManager bm=getSystemService(android.hardware.biometrics.BiometricManager.class);
+        int strong=android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG;
+        int code=android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+        int modes=code;if(bm!=null&&bm.canAuthenticate(strong)==android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS)modes|=strong;
+        android.hardware.biometrics.BiometricPrompt prompt=new android.hardware.biometrics.BiometricPrompt.Builder(this)
+            .setTitle("Подтвердите вход").setAllowedAuthenticators(modes).build();
+        challenge=new CancellationSignal();
+        prompt.authenticate(challenge,getMainExecutor(),new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+            @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result){
+                int type=result.getAuthenticationType();
+                if(type==android.hardware.biometrics.BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL||
+                   type==android.hardware.biometrics.BiometricPrompt.AUTHENTICATION_RESULT_TYPE_BIOMETRIC)accepted(id);
+                else refused(id);
+            }
+            @Override public void onAuthenticationError(int code,CharSequence ignored){refused(id);}
+            // A non-matching fingerprint is not a terminal result: Android keeps the same prompt.
+        });
+    }
+    private void beginUnlock(){
+        if(!resumed||verifying||unlocked||isFinishing()||isDestroyed())return;
+        maskContent();background=0;
+        if(!hasCredential()){lockedMessage("Сначала настройте код блокировки телефона.",true);return;}
+        curtainStatus.setText("Вход защищён");retryAuth.setVisibility(View.GONE);securitySettings.setVisibility(View.GONE);
+        long id=++generation;verifying=true;
+        try{
+            if(Build.VERSION.SDK_INT>=30){systemPrompt(id);return;}
+            Intent auth=getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent("Подтвердите вход",null);
+            if(auth!=null){credentialInFlight=true;startActivityForResult(auth,42);return;}
+        }catch(RuntimeException ignored){}
+        refused(id);
+    }
+    @Override protected void onResume(){
+        super.onResume();resumed=true;
+        if(BuildValues.ONLINE)PaymentCalendar.refresh(this);
+        boolean protect=prefs().getBoolean("lock",true);
+        if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(!protect);
+        if(!protect){clearChallenge();show();return;}
+        if(!hasCredential()){unlocked=false;background=0;clearChallenge();lockedMessage("Сначала настройте код блокировки телефона.",true);return;}
+        long now=SystemClock.elapsedRealtime();
+        if(grantOnResume){grantOnResume=false;if(now-grantAt<5000){show();return;}}
+        if(verifying)return;
+        if(unlocked||(background!=0&&now-background<=60000)){show();return;}
+        if(!manualRetry)beginUnlock();
+    }
+    @Override protected void onPause(){resumed=false;if(prefs().getBoolean("lock",true))maskContent();super.onPause();}
     @Override protected void onActivityResult(int r,int result,Intent i){
         super.onActivityResult(r,result,i);
-        if(r==42){verifying=false;if(result==RESULT_OK)show();else {verifying=true;finish();}}
+        if(r==42&&credentialInFlight){if(result==RESULT_OK)accepted(generation);else refused(generation);}
     }
-    @Override protected void onStop(){super.onStop();unlocked=false;requestEpoch++;background=SystemClock.elapsedRealtime();web.setVisibility(View.INVISIBLE);}
-    @Override public void onBackPressed(){web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
-    @Override protected void onDestroy(){requestEpoch++;queue.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
+    @Override protected void onStop(){
+        super.onStop();grantOnResume=false;
+        // Only a previously unlocked screen earns a grace interval. Failed/cancelled prompts cannot reset it.
+        background=unlocked?SystemClock.elapsedRealtime():0;
+        unlocked=false;requestEpoch++;maskContent();
+    }
+    @Override public void onBackPressed(){if(!unlocked){finish();return;}web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
+    @Override protected void onDestroy(){clearChallenge();requestEpoch++;queue.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
     private static String base(byte[] data){return Base64.encodeToString(data,Base64.NO_WRAP);}
     private Object execute(String request) throws Exception{
         guardBeforeSend();
@@ -162,7 +266,13 @@ public final class MainActivity extends Activity {
         int top=Color.parseColor(v.equals("tide")?"#0f4388":v.equals("iris")?"#603215":v.equals("stone")?"#273546":"#08462e");
         int centre=Color.parseColor(v.equals("tide")?"#0e2a57":v.equals("iris")?"#3a231b":v.equals("stone")?"#19202a":"#092f27");
         web.setBackgroundColor(Color.TRANSPARENT);((View)web.getParent()).setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{top,centre,c}));
-        getWindow().setStatusBarColor(top);getWindow().setNavigationBarColor(c);
+        normalTop=top;normalBottom=c;
+        if(curtain!=null){
+            int shade=Color.rgb((Color.red(top)+3*Color.red(c))/4,(Color.green(top)+3*Color.green(c))/4,(Color.blue(top)+3*Color.blue(c))/4);
+            protectedTop=shade;
+            curtain.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{shade,c}));
+        }
+        getWindow().setStatusBarColor(unlocked?top:protectedTop);getWindow().setNavigationBarColor(c);
     }
     private void progress(String s){runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript("window.updateProgress?.("+JSONObject.quote(s)+")",null);});}
     private static final int NOTICE_PERMISSION=43;
@@ -252,7 +362,11 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->changeCalendar(enable));
         }
         @JavascriptInterface public boolean locked(){return prefs().getBoolean("lock",true);}
-        @JavascriptInterface public void lock(boolean value){prefs().edit().putBoolean("lock",value).apply();}
+        @JavascriptInterface public void lock(boolean value){
+            if(!unlocked)return;
+            prefs().edit().putBoolean("lock",value).apply();
+            if(Build.VERSION.SDK_INT>=33)runOnUiThread(()->setRecentsScreenshotEnabled(!value));
+        }
         @JavascriptInterface public String homeNodeViewPrefs(){
             return unlocked ? prefs().getString("home.nodes.view.v1","{}") : "{}";
         }
