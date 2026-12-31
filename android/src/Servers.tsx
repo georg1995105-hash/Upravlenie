@@ -1018,7 +1018,7 @@ export function Servers({route}: {route?: string}) {
 
  async function archiveEnrollment(row:Vps,fromList=false){
   if(mutation.current||archivePendingRef.current.has(row.id)||(fromList?!!latestRoute.current:latestRoute.current!==row.id)||navigator.onLine===false||document.hidden||pendingControl.current?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return
-  const intended=controlArchiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw)
+  const intended=archiveConflictClear(row)?controlArchiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw):null
   if(!intended){setError('CONTROL не подтвердил удаление этой записи. Обновите состояние.');return}
   mutation.current=true
   interruptedMutation.current=false
@@ -1034,7 +1034,7 @@ export function Servers({route}: {route?: string}) {
    const matches=Array.isArray(fresh?.items)?fresh.items.filter((candidate:Vps)=>candidate?.id===row.id):[]
    const actual=matches.length===1?matches[0]:null
    const request=actual&&controlArchiveRequest(fresh,actual,true,Math.floor(Date.now()/1000),control.raw)
-   if(!actual||!sameArchiveIdentity(row,actual)||!request||
+   if(!actual||!archiveConflictClear(actual)||!sameArchiveIdentity(row,actual)||!request||
       request.workflowId!==intended.workflowId||request.expectedRevision!==intended.expectedRevision||request.confirmAction!==intended.confirmAction)throw new Error('archive_preflight_changed')
    operation={row:actual,expectedRevision:request.expectedRevision,attemptedAt:Math.floor(Date.now()/1000),settled:false,receipt:null}
    rememberArchivePending(row.id,operation)
@@ -1238,7 +1238,7 @@ export function Servers({route}: {route?: string}) {
  const nowSec=Math.floor(Date.now()/1000)
  const heading=route==='new'?'Подготовка VPS':'Серверы'
  const canAdd=ready&&currentSnapshot.canEnroll===true
- const archiveRequestFor=(row:Vps)=>!archivePending.has(row.id)&&pendingValue?.enrollmentId!==row.id&&
+ const archiveRequestFor=(row:Vps)=>archiveConflictClear(row)&&!archivePending.has(row.id)&&pendingValue?.enrollmentId!==row.id&&
    !(nativeChoice?.operation==='add'&&nativeChoice.id===row.id)?
    controlArchiveRequest(currentSnapshot,row,ready&&!busy,nowSec,control.raw):null
  const archiveAllowed=!!item&&!!archiveRequestFor(item)
