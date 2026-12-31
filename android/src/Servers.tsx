@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
-import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
+import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
-import {normalizeControlRoster,controlRosterProblem,controlEndpoint,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archivedRows,archiveReadback,controlRegisterTarget,controlDetachTarget,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback} from './serverInventory.mjs'
+import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archivedRows,archiveReadback,controlRegisterTarget,controlDetachTarget,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
 type VpsForm = {name: string, ip: string, currentPort: number, newPort: number}
@@ -480,23 +480,80 @@ function observationText(row){
  return observation.label+(observation.at?' · '+timestamp(observation.at):'')
 }
 type ControlRead=ReturnType<typeof useControlRoster>
+type ControlCountryPrefs=NonNullable<ReturnType<typeof normalizeControlCountryPrefs>>
+const commonControlCountries=['NL','PL','DE','FI','SE','RU','FR','GB','US','CH','NO','DK','TR','CA','SG','JP']
+function controlCountryName(code:string){
+ if(!code)return ''
+ try{return new Intl.DisplayNames(['ru'],{type:'region'}).of(code)||code}catch{return code}
+}
+function readControlCountryPrefs():ControlCountryPrefs|null{
+ try{
+  const raw=window.Device?.controlCountryTags?.()
+  return typeof raw==='string'&&raw?normalizeControlCountryPrefs(JSON.parse(raw)):null
+ }catch{return null}
+}
 function ControlInventory({needle,control,detachEnabled,onDetach}: {needle:string,control:ControlRead,detachEnabled:boolean,onDetach:(id:string)=>void}){
  const roster=control.raw
- const shown=roster?.items.filter(row=>matchesSearch([row.alias,row.address,String(row.port),controlServerPresentation(row).admission],needle))
+ const [countryPrefs,setCountryPrefs]=useState<ControlCountryPrefs|null>(readControlCountryPrefs)
+ const [countryTarget,setCountryTarget]=useState<string|null>(null)
+ const [copied,setCopied]=useState<string|null>(null)
+ const [localError,setLocalError]=useState('')
+ useEffect(()=>{if(!copied)return;const t=setTimeout(()=>setCopied(null),1500);return ()=>clearTimeout(t)},[copied])
+ useEffect(()=>{if(countryTarget&&!roster?.items.some(row=>row.id===countryTarget))setCountryTarget(null)},[roster,countryTarget])
+ const codeFor=(id:string)=>countryPrefs?.tags[id]||''
+ const shown=roster?.items.filter(row=>matchesSearch([row.alias,row.address,String(row.port),controlServerPresentation(row).admission,codeFor(row.id),controlCountryName(codeFor(row.id))],needle))
+ const countries=countryPrefs?.countries||[]
+ const common=commonControlCountries.filter(code=>countries.includes(code))
+ const others=countries.filter(code=>!common.includes(code)).sort((a,b)=>controlCountryName(a).localeCompare(controlCountryName(b),'ru'))
+ function saveCountry(id:string,code:string){
+  const next=controlCountryTagChange(countryPrefs,id,code)
+  if(!next){setLocalError('Не удалось изменить локальную отметку страны.');return}
+  try{
+   if(window.Device.saveControlCountryTag(id,code)!==true)throw new Error('country_save')
+   setCountryPrefs(next);setCountryTarget(null);setLocalError('')
+  }catch{setLocalError('Не удалось сохранить отметку страны на устройстве.')}
+ }
+ function copyIp(id:string,ip:string){
+  try{window.Device.copy(ip);setCopied(id);setLocalError('')}
+  catch{setLocalError('Не удалось скопировать IP.')}
+ }
  return <section className="serverGroup stack" aria-label="Серверы CONTROL">
   <div className="serverGroupTitle"><h2>Серверы CONTROL</h2>{roster&&<small>{needle?shown.length+' из '+roster.items.length:roster.items.length+' зарегистрировано'}</small>}</div>
+  {roster&&<small className="controlRosterNote">Последние наблюдения, не текущая доступность.</small>}
+  {localError&&<small role="alert" className="error">{localError}</small>}
+  <span className="controlSrOnly" role="status" aria-live="polite">{copied?'IP скопирован':''}</span>
   {!roster?<small role="status">{control.loading?'Загружаем реестр CONTROL…':controlProblems[control.phase]||controlProblems.unavailable}</small>:shown?.length?
-   <div className="card serverList" role="list">{shown.map(row=>{
+   <div className="controlRosterCards" role="list">{shown.map(row=>{
     const presentation=controlServerPresentation(row)
     const allowed=detachEnabled&&!!controlDetachTarget(roster,row.id,Math.floor(Date.now()/1000))
-    return <div key={row.id} className="serverRow controlRosterRow" role="listitem">
-     <Server size={19} aria-hidden="true"/>
-     <span><b>{row.alias}</b><small>{controlEndpoint(row)}{presentation.route?' · '+presentation.route:''}</small>
-      <small>{presentation.admission}{row.managementAdmission==='allowed'?' · Отвязка требует снять допуск':''}</small><small>{presentation.reachability} · {observationText(row)}</small>
-      {allowed&&<button type="button" className="small controlDetach" onClick={()=>onDetach(row.id)}>Убрать регистрацию</button>}
-     </span>
+    const code=codeFor(row.id),flag=controlCountryFlag(code)
+    const admission=row.managementAdmission==='allowed'?'Допущен':row.managementAdmission==='not_admitted'?'Без допуска':'Допуск неизвестен'
+    const obs=controlObservation(row)
+    const observed=obs.at?(row.observedStatus==='ok'?'Проверка OK':row.observedStatus==='failed'?'Проверка: ошибка':'Проверка: нет результата')+' · '+timestamp(obs.at):'Нет наблюдений'
+    const countryTitle=code?'Страна для '+row.alias+': '+controlCountryName(code)+' (отметка владельца)':'Указать страну для '+row.alias
+    return <div key={row.id} className="card controlRosterRow" role="listitem">
+     <button type="button" className="controlCountryButton" aria-label={countryTitle} title={countryTitle} aria-expanded={countryTarget===row.id}
+       onClick={()=>{if(!countryPrefs){setLocalError('Локальные отметки страны недоступны.');return}setLocalError('');setCountryTarget(countryTarget===row.id?null:row.id)}}>
+      {flag?<span className="controlCountryFlag" aria-hidden="true">{flag}</span>:<Globe size={21} aria-hidden="true"/>}
+     </button>
+     <div className="controlServerIdentity"><b>{row.alias}</b><div className="controlEndpointLine"><span>{row.address}</span><small>порт {row.port}</small></div></div>
+     <button type="button" className="controlCopy" aria-label={'Копировать IP '+row.alias} title={'Копировать IP '+row.alias}
+       onClick={()=>copyIp(row.id,row.address)}>{copied===row.id?<Check size={18} aria-hidden="true"/>:<Copy size={18} aria-hidden="true"/>}</button>
+     <div className="controlServerMeta"><span className={'controlAdmission '+row.managementAdmission} aria-label={presentation.admission}>{admission}</span>
+      <small className="controlLastObservation" aria-label={observationText(row)}>{observed}</small>
+      {presentation.route&&<small className="controlRoute">{presentation.route}</small>}
+     </div>
+     {countryTarget===row.id&&countryPrefs&&<div className="controlCountryPicker">
+      <label className="field">Страна · отметка владельца<select aria-label={'Страна '+row.alias} value={code} onChange={e=>saveCountry(row.id,e.currentTarget.value)}>
+       <option value="">Не указана</option>
+       {!!common.length&&<optgroup label="Часто используемые">{common.map(c=><option key={c} value={c}>{controlCountryFlag(c)} {controlCountryName(c)}</option>)}</optgroup>}
+       {!!others.length&&<optgroup label="Другие страны">{others.map(c=><option key={c} value={c}>{controlCountryFlag(c)} {controlCountryName(c)}</option>)}</optgroup>}
+      </select></label><button type="button" className="small" onClick={()=>setCountryTarget(null)}>Закрыть</button>
+     </div>}
+     {allowed&&<button type="button" className="small controlDetach" onClick={()=>onDetach(row.id)}>Убрать регистрацию</button>}
     </div>
    })}</div>:<small>{roster.items.length?'Серверы по этому запросу не найдены.':'В реестре CONTROL нет зарегистрированных VPS.'}</small>}
+  {shown?.some(row=>row.managementAdmission==='allowed')&&<small className="controlRosterNote">Для допущенных VPS отвязка требует снять допуск.</small>}
  </section>
 }
 
@@ -602,7 +659,12 @@ export function Servers({route}: {route?: string}) {
  const [unavailable, setUnavailable] = useState('')
  const [loading, setLoading] = useState(false)
  const [busy, setBusy] = useState(false)
- const [error, setError] = useState('')
+ const [error, setErrorText] = useState('')
+ const pendingErrorScope=useRef<string|null>(null)
+ function setError(text:string, ownPendingScope:string|null=null){
+  pendingErrorScope.current=ownPendingScope
+  setErrorText(text)
+ }
  const [search, setSearch] = useState('')
  const [archiveNotice,setArchiveNotice]=useState('')
  const control=useControlRoster()
@@ -643,7 +705,8 @@ export function Servers({route}: {route?: string}) {
   try {
    const started = performance.now()
    const statusBody=requestedScope ? {workflowId:requestedScope} : null
-   const next=forceFresh===true?await readFresh('vpsWorkflowStatus',statusBody,35000):await api('vpsWorkflowStatus','GET',statusBody,35000)
+   const freshRead=forceFresh===true||(requestedScope!==null&&pendingErrorScope.current===requestedScope)
+   const next=freshRead?await readFresh('vpsWorkflowStatus',statusBody,35000):await api('vpsWorkflowStatus','GET',statusBody,35000)
    if (typeof next?.enabled !== 'boolean' || (next.enabled && !Array.isArray(next.items))) throw new Error('invalid_reply')
    if (request !== sequence.current) return
    if (next.enabled) for (const row of next.items) {
@@ -653,6 +716,7 @@ export function Servers({route}: {route?: string}) {
     row.commandDeadline = !row.bootstrapCommand ? 0 : legacy ? started + 10000
      : Number.isFinite(ttl) && ttl > 0 ? started + Math.min(ttl, 1800) * 1000 : 0
    }
+   if(clearScopedSafePendingBanner(pendingErrorScope.current,requestedScope,latestRoute.current,next,freshRead))setError('')
    setSnapshot(next)
    setLoadedScope(requestedScope)
    setUnavailable('')
@@ -719,15 +783,19 @@ export function Servers({route}: {route?: string}) {
   setStale(true)
   setError('')
   const initialRoute = latestRoute.current
+  let freshAfterAction=false
   try {
    const result = await api(op, 'POST', body)
+   const pending=initialRoute===latestRoute.current?safePreflightPendingDisposition(op,body,result,initialRoute,item):null
+   freshAfterAction=!!pending
    // A registered ID is a receipt. The next status request supplies all displayed state.
    if (op === 'vpsStartWorkflow' && initialRoute === 'new' && location.hash === '#servers/new' && idPattern.test(result?.id || '')) {
     location.hash = '#servers/' + result.id
    } else if (result?.reason && initialRoute === latestRoute.current &&
               !(op === 'vpsConfirmFingerprint' && result.canRepairApt && result.bootstrapCommand) &&
-              !(op === 'vpsCheckAccess' && item?.canRepairApt && result.state === 'awaiting_access' && result.reason === item.reason)) {
-    setError(reasons[result.reason] || 'CONTROL вернул код ' + result.reason + '.')
+              !(op === 'vpsCheckAccess' && item?.canRepairApt && result.state === 'awaiting_access' && result.reason === item.reason) &&
+              !pending?.accepted) {
+    setError(reasons[result.reason] || 'CONTROL вернул код ' + result.reason + '.',pending?.scope||null)
     return false
    }
    return true
@@ -737,7 +805,7 @@ export function Servers({route}: {route?: string}) {
   } finally {
    mutation.current = false
    interruptedMutation.current = false
-   if (mounted.current && !document.hidden) await refresh()
+   if (mounted.current && !document.hidden) await refresh(freshAfterAction)
    if (mounted.current) setBusy(false)
   }
  }

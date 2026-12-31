@@ -86,7 +86,7 @@ const protectedAliases=new Set(['control','remnawave','remnashop','pl-alterra','
 const newAliasPattern=/^[a-z0-9][a-z0-9-]{0,62}$/
 const validNewAlias=v=>typeof v==='string'&&newAliasPattern.test(v)&&!protectedAliases.has(v)
 const nativeActions={add:'REGISTER_CONTROL_SERVER',detach:'DETACH_CONTROL_REGISTRATION_ONLY'}
-const literalAlias=v=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=160&&!/[\u0000-\u001f\u007f]/.test(v)
+const literalAlias=v=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=160&&!/[^@-^_\u007f]/.test(v)
 function literalIp(v){
  if(typeof v!=='string'||!v||v.length>46)return false
  if(!v.includes(':'))return v.split('.').length===4&&v.split('.').every(p=>/^(0|[1-9]\d{0,2})$/.test(p)&&Number(p)<=255)
@@ -264,4 +264,53 @@ export function controlRosterReadback(pending,raw,nowSec){
  const match=row=>row.alias===v.alias&&sameIp(row.address,v.address)&&row.port===v.port&&row.registered===true
  return v.operation==='add'?roster.items.filter(row=>match(row)&&row.managementAdmission==='not_admitted'&&row.routeKind==='direct').length===1:
   !roster.items.some(row=>row.id===v.serverId||match(row))
+}
+
+// The safe worker reports an owner-scoped pending repair ticket while access is
+// being established. A reason is not by itself a failed operation.
+export function safePreflightPendingDisposition(op,body,reply,route,item){
+ if(!['vpsRetryWorkflow','vpsCheckAccess'].includes(op)||!workflowId(route)||
+    !body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||body.workflowId!==route||
+    item?.id!==route||item.mode!=='safe'||reply?.id!==route||reply.mode!=='safe'||
+    reply.state!=='awaiting_access'||reply.stage!=='enroll'||reply.reason!=='safe_preflight_repair_pending')return null
+ const accepted=typeof reply.bootstrapCommand==='string'&&!!reply.bootstrapCommand.trim()&&
+   Number.isInteger(reply.bootstrapTtlSeconds)&&reply.bootstrapTtlSeconds>0&&reply.bootstrapTtlSeconds<=300
+ return {scope:route,accepted}
+}
+export function clearScopedSafePendingBanner(pendingScope,requestedScope,currentRoute,snapshot,fresh){
+ if(fresh!==true||!workflowId(pendingScope)||pendingScope!==requestedScope||pendingScope!==currentRoute||
+    snapshot?.enabled!==true||!Array.isArray(snapshot.items))return false
+ const rows=snapshot.items.filter(x=>x?.id===pendingScope)
+ return rows.length===1&&rows[0].mode==='safe'&&rows[0].state==='ready'&&rows[0].reason===''&&!rows[0].node?.reason
+}
+
+// Countries are editable owner labels only. The Android bridge supplies its
+// ISO-3166 region-code set; neither source uses an IP or alias to infer a country.
+export function normalizeControlCountryPrefs(raw){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw)||!Array.isArray(raw.countries)||
+    raw.countries.length<1||raw.countries.length>300||
+    raw.countries.some(x=>typeof x!=='string'||!/^[A-Z]{2}$/.test(x))||
+    new Set(raw.countries).size!==raw.countries.length||
+    !raw.tags||typeof raw.tags!=='object'||Array.isArray(raw.tags)||Object.keys(raw.tags).length>256)return null
+ const countries=[...raw.countries],tags={}
+ for(const [id,code] of Object.entries(raw.tags)){
+  if(!revision(id)||typeof code!=='string'||!countries.includes(code))return null
+  tags[id]=code
+ }
+ return {countries,tags}
+}
+export function controlCountryTagChange(value,id,code){
+ const data=normalizeControlCountryPrefs(value)
+ if(!data||!revision(id)||typeof code!=='string'||(code!==''&&!data.countries.includes(code)))return null
+ const tags={...data.tags}
+ if(code==='')delete tags[id]
+ else{
+  if(!Object.hasOwn(tags,id)&&Object.keys(tags).length>=256)return null
+  tags[id]=code
+ }
+ return {countries:data.countries,tags}
+}
+export function controlCountryFlag(code){
+ return typeof code==='string'&&/^[A-Z]{2}$/.test(code)?
+  String.fromCodePoint(...[...code].map(c=>0x1f1e6+c.charCodeAt(0)-65)):''
 }

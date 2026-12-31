@@ -384,7 +384,25 @@ dialog::backdrop{background:#060d1ba3}
 .serverGroup{gap:7px;min-width:0}.serverGroupTitle{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .serverGroupTitle h2,.serverGroupTitle small{margin:0}.serverGroupTitle h2{font-size:16px}.serverGroupTitle small{font-size:11px;color:var(--quiet)}
 .serverGroup .serverRow{min-width:0}
-.serverGroup .controlRosterRow{grid-template-columns:20px minmax(0,1fr);align-items:start}.controlRosterRow span{min-width:0}.controlRosterRow small{overflow-wrap:anywhere}.controlRosterRow .controlDetach{justify-self:start;min-height:44px;margin-top:4px}.controlRegistrationPanel{min-width:0;overflow-wrap:anywhere}.controlPlanExact{display:grid;gap:4px;padding:8px;border:1px solid var(--line);border-radius:9px}
+.controlRosterCards{display:grid;gap:8px;min-width:0}
+.serverGroup .controlRosterRow{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:5px 8px;padding:9px 10px;border-radius:16px;min-width:0}
+.controlCountryButton,.controlCopy{border:1px solid var(--line);border-radius:11px;width:44px;min-height:44px;display:grid;place-items:center;background:var(--wash);color:var(--accent);padding:0}
+.controlCountryButton:active,.controlCopy:active{background:var(--hi)}
+.controlCountryFlag{font-size:23px;line-height:1}
+.controlServerIdentity{display:grid;gap:2px;min-width:0}
+.controlServerIdentity b{font-size:15px;line-height:1.22;overflow-wrap:anywhere}
+.controlEndpointLine{display:flex;flex-wrap:wrap;gap:2px 6px;min-width:0;align-items:baseline;color:var(--quiet);font-size:12px;line-height:1.3}
+.controlEndpointLine>span{min-width:0;overflow-wrap:anywhere}.controlEndpointLine>small{font-size:11px;white-space:nowrap;opacity:.82}
+.controlServerMeta{grid-column:2/-1;display:flex;align-items:baseline;gap:3px 7px;flex-wrap:wrap;min-width:0}
+.controlAdmission{font-size:11px;line-height:1.3;border:1px solid var(--line);border-radius:6px;padding:2px 5px;color:var(--quiet)}
+.controlAdmission.allowed{background:var(--wash);color:var(--accent)}.controlLastObservation,.controlRoute{font-size:11px;line-height:1.3;color:var(--quiet);overflow-wrap:anywhere}
+.controlRosterNote{font-size:11px;color:var(--quiet);line-height:1.35}
+.controlRosterRow .controlDetach{grid-column:2/-1;justify-self:start;min-height:44px;margin-top:3px}
+.controlCountryPicker{grid-column:1/-1;display:flex;align-items:end;gap:7px;min-width:0;padding:7px 0 2px;border-top:1px solid var(--line)}
+.controlCountryPicker .field{flex:1;min-width:0}.controlCountryPicker select{width:100%;min-width:0;min-height:44px;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:8px;padding:6px;font:inherit}.controlCountryPicker button{min-height:44px}
+.controlSrOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:350px){.serverGroup .controlRosterRow{gap:4px 6px;padding:8px}.controlServerMeta{grid-column:1/-1}.controlRosterRow .controlDetach{grid-column:1/-1}}
+.controlRegistrationPanel{min-width:0;overflow-wrap:anywhere}.controlPlanExact{display:grid;gap:4px;padding:8px;border:1px solid var(--line);border-radius:9px}
 .serverRecordActions{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:8px}.serverRecordActions small{color:var(--quiet)}
 .serverRecordActions .row{flex-wrap:wrap;gap:8px}.serverRecordActions .row button{flex:1}
 .serverArchive summary{cursor:pointer;font-size:13px;font-weight:600}.serverArchive .serverRow{grid-template-columns:20px minmax(0,1fr)}

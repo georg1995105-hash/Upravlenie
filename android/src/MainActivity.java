@@ -341,6 +341,48 @@ public final class MainActivity extends Activity {
                 return prefs().edit().remove("control.registry.pending.v1").commit();
             }catch(JSONException | RuntimeException failure){return false;}
         }
+
+        // Local owner annotation only: never an authorization, a host identity
+        // change, a network lookup or a stored credential.
+        private boolean validControlCountryCode(String code){
+            return code!=null && code.matches("[A-Z]{2}") &&
+                java.util.Arrays.asList(java.util.Locale.getISOCountries()).contains(code);
+        }
+        private JSONObject checkedControlCountryTags() throws JSONException {
+            String raw=prefs().getString("control.registry.country.v1","{}");
+            if(raw==null || raw.length()>20000)return null;
+            JSONObject tags=new JSONObject(raw);
+            if(tags.length()>256)return null;
+            java.util.Iterator<String> keys=tags.keys();
+            while(keys.hasNext()){
+                String id=keys.next();Object code=tags.opt(id);
+                if(!id.matches("[a-f0-9]{64}") || !(code instanceof String) || !validControlCountryCode((String)code))return null;
+            }
+            return tags;
+        }
+        @JavascriptInterface public synchronized String controlCountryTags(){
+            if(!unlocked)return "";
+            try{
+                JSONObject tags=checkedControlCountryTags();
+                if(tags==null)return "!";
+                return new JSONObject().put("tags",tags).put("countries",
+                    new JSONArray(java.util.Arrays.asList(java.util.Locale.getISOCountries()))).toString();
+            }catch(JSONException | RuntimeException failure){return "!";}
+        }
+        @JavascriptInterface public synchronized boolean saveControlCountryTag(String id,String code){
+            if(!unlocked || id==null || !id.matches("[a-f0-9]{64}") || code==null ||
+                (!code.isEmpty()&&!validControlCountryCode(code)))return false;
+            try{
+                JSONObject tags=checkedControlCountryTags();
+                if(tags==null)return false;
+                if(code.isEmpty())tags.remove(id);
+                else{
+                    if(!tags.has(id)&&tags.length()>=256)return false;
+                    tags.put(id,code);
+                }
+                return prefs().edit().putString("control.registry.country.v1",tags.toString()).commit();
+            }catch(JSONException | RuntimeException failure){return false;}
+        }
         @JavascriptInterface public String theme(){return prefs().getString("theme","taiga");}
         @JavascriptInterface public void paint(String value){
             prefs().edit().putString("theme",value).apply();

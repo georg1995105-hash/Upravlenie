@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {normalizePanelInventory,rosterPresentation,recordPresentation,matchesSearch,archiveRequest,archiveReceipt,archivedRows,archiveReadback,normalizeControlRoster,controlRosterProblem,controlEndpoint,controlServerPresentation,controlArchiveRequest,controlRegisterTarget,controlDetachTarget,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback} from '../src/serverInventory.mjs'
+import {normalizePanelInventory,rosterPresentation,recordPresentation,matchesSearch,archiveRequest,archiveReceipt,archivedRows,archiveReadback,normalizeControlRoster,controlRosterProblem,controlEndpoint,controlServerPresentation,controlArchiveRequest,controlRegisterTarget,controlDetachTarget,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag} from '../src/serverInventory.mjs'
 const now=1800000000
 const id='a'.repeat(32),pre='b'.repeat(64),proof='c'.repeat(64),post='d'.repeat(64)
 const ready={id,mode:'safe',state:'ready',updatedAt:now-202*3600,name:'Express',ip:'192.0.2.1',canArchiveEnrollment:true,archiveRevision:pre,archiveProofHash:proof,archiveProofExpiresAt:now+60}
@@ -211,4 +211,73 @@ test('native UI has one typed commit, durable bridge before write and status-onl
  assert.match(java,/synchronized boolean clearControlRegistryPending/)
  assert.match(java,/!prior\.get\(key\)\.equals\(next\.get\(key\)\)/)
  assert.doesNotMatch(ui,/PanelInventory|Ноды панели|api\('nodes'|href=\{['"]#node\//)
+})
+
+test('native safe preflight pending is progress only for the exact owner Retry/CheckAccess projection',()=>{
+ const own={id,mode:'safe',state:'review'}
+ const pending={id,mode:'safe',state:'awaiting_access',stage:'enroll',reason:'safe_preflight_repair_pending',bootstrapCommand:'synthetic native ticket',bootstrapTtlSeconds:300}
+ for(const op of ['vpsRetryWorkflow','vpsCheckAccess']){
+  assert.deepEqual(safePreflightPendingDisposition(op,{workflowId:id},pending,id,own),{scope:id,accepted:true})
+  for(const changed of [{bootstrapTtlSeconds:0},{bootstrapTtlSeconds:301},{bootstrapTtlSeconds:undefined},{bootstrapCommand:''}]){
+   assert.deepEqual(safePreflightPendingDisposition(op,{workflowId:id},{...pending,...changed},id,own),{scope:id,accepted:false})
+  }
+  for(const changed of [{id:'b'.repeat(32)},{mode:'node'},{state:'review'},{stage:'verify'},{reason:'safe_preflight_failed'},{reason:'safe_preflight_repair_ticket_expired'}]){
+   assert.equal(safePreflightPendingDisposition(op,{workflowId:id},{...pending,...changed},id,own),null)
+  }
+  assert.equal(safePreflightPendingDisposition(op,{workflowId:'b'.repeat(32)},pending,id,own),null)
+  assert.equal(safePreflightPendingDisposition(op,{workflowId:id},pending,'b'.repeat(32),own),null)
+  assert.equal(safePreflightPendingDisposition(op,{workflowId:id},pending,id,{...own,mode:'node'}),null)
+ }
+ assert.equal(safePreflightPendingDisposition('vpsStartWorkflow',{workflowId:id},pending,id,own),null)
+})
+test('only an exact fresh ready readback clears a scoped pending banner; real or unrelated errors remain',()=>{
+ const row={...ready,reason:''}
+ const good={enabled:true,items:[row]}
+ assert.equal(clearScopedSafePendingBanner(id,id,id,good,true),true)
+ assert.equal(clearScopedSafePendingBanner(null,id,id,good,true),false)
+ assert.equal(clearScopedSafePendingBanner(id,id,id,good,false),false)
+ assert.equal(clearScopedSafePendingBanner(id,id,'b'.repeat(32),good,true),false)
+ assert.equal(clearScopedSafePendingBanner(id,'b'.repeat(32),id,good,true),false)
+ for(const x of [{enabled:false,items:[row]},{enabled:true,items:[{...row,state:'review'}]},{enabled:true,items:[{...row,reason:'safe_preflight_failed'}]},{enabled:true,items:[{...row,reason:undefined}]},{enabled:true,items:[{...row,id:'b'.repeat(32)}]},{enabled:true,items:[row,row]}]){
+  assert.equal(clearScopedSafePendingBanner(id,id,id,x,true),false)
+ }
+})
+test('country annotations are explicit stable row ID local values and support clearing without guessing',()=>{
+ const a='a'.repeat(64),b='b'.repeat(64),countries=['NL','PL','DE']
+ const start=normalizeControlCountryPrefs({countries,tags:{}})
+ assert.ok(start);assert.deepEqual(start.tags,{})
+ const first=controlCountryTagChange(start,a,'NL')
+ assert.deepEqual(first.tags,{[a]:'NL'})
+ const next=controlCountryTagChange(first,b,'PL')
+ assert.deepEqual(next.tags,{[a]:'NL',[b]:'PL'})
+ assert.deepEqual(controlCountryTagChange(next,a,'').tags,{[b]:'PL'})
+ assert.equal(controlCountryTagChange(start,'cloud-nl','NL'),null)
+ assert.equal(controlCountryTagChange(start,'192.0.2.10','NL'),null)
+ assert.equal(controlCountryTagChange(start,a,'ZZ'),null)
+ assert.equal(controlCountryTagChange(start,a,'nl'),null)
+ assert.equal(normalizeControlCountryPrefs({countries,tags:{[a]:'XX'}}),null)
+ const full={countries,tags:Object.fromEntries(Array.from({length:256},(_,i)=>[i.toString(16).padStart(64,'0'),'NL']))}
+ assert.ok(normalizeControlCountryPrefs(full))
+ assert.equal(controlCountryTagChange(full,a,'NL'),null)
+ assert.equal(Object.keys(controlCountryTagChange(full,Object.keys(full.tags)[0],'').tags).length,255)
+ assert.equal(controlCountryFlag('NL'),'🇳🇱')
+ assert.equal(controlCountryFlag(''),'')
+})
+test('compact roster wiring uses explicit local stable tags, bare IP copy, and scoped fresh reconciliation',()=>{
+ const ui=readFileSync(new URL('../src/Servers.tsx',import.meta.url),'utf8')
+ const java=readFileSync(new URL('../src/MainActivity.java',import.meta.url),'utf8')
+ assert.match(ui,/safePreflightPendingDisposition\(op,body,result,initialRoute,item\)/)
+ assert.match(ui,/pendingErrorScope\.current===requestedScope/)
+ assert.match(ui,/freshRead\?await readFresh\('vpsWorkflowStatus'/)
+ assert.match(ui,/clearScopedSafePendingBanner\(pendingErrorScope\.current,requestedScope,latestRoute\.current,next,freshRead\)/)
+ assert.match(ui,/copyIp\(row\.id,row\.address\)/)
+ assert.match(ui,/window\.Device\.copy\(ip\)/)
+ assert.match(ui,/window\.Device\.saveControlCountryTag\(id,code\)/)
+ assert.match(ui,/key=\{row\.id\} className="card controlRosterRow"/)
+ assert.match(ui,/flag\?<span className="controlCountryFlag"/)
+ assert.match(java,/control\.registry\.country\.v1/)
+ assert.match(java,/synchronized boolean saveControlCountryTag/)
+ assert.match(java,/java\.util\.Locale\.getISOCountries\(\)/)
+ assert.match(java,/tags\.length\(\)>=256/)
+ assert.match(java,/putString\("control\.registry\.country\.v1",tags\.toString\(\)\)\.commit\(\)/)
 })
