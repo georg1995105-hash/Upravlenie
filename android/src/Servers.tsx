@@ -64,6 +64,13 @@ function sameArchiveIdentity(a:Vps,b:Vps){
 function archiveVisibleRows(rows:Vps[]|undefined,pending:Map<string,PendingArchive>){
  return [...(Array.isArray(rows)?rows:[]).filter(row=>!pending.has(row.id)),...Array.from(pending.values(),value=>value.row)]
 }
+function archiveConflictClear(row:Vps){
+ return row.archiveConflict===undefined||row.archiveConflict===false
+}
+function archiveMarkerConflictClear(snapshot:Status,id:string){
+ const rows=Array.isArray(snapshot?.archivedItems)?snapshot.archivedItems.filter(row=>row?.id===id):[]
+ return rows.length===1&&archiveConflictClear(rows[0])
+}
 function reconcileArchivePending(snapshot:Status,pending:Map<string,PendingArchive>,now:number){
  const remaining=new Map(pending)
  let removed=0,active=0
@@ -74,20 +81,20 @@ function reconcileArchivePending(snapshot:Status,pending:Map<string,PendingArchi
   // Never clear a pending row while its one explicit POST is still in flight.
   if(!value.settled)continue
   if(value.receipt){
-   if(archiveReadback(snapshot,value.receipt,now)){remaining.delete(id);removed++;continue}
+   if(archiveReadback(snapshot,value.receipt,now)&&archiveMarkerConflictClear(snapshot,id)){remaining.delete(id);removed++;continue}
   }else{
    // A lost receipt cannot prove our POST or its original revision. The
    // authoritative current marker is sufficient only for the exact same row.
    const rows=snapshot.archivedItems?.filter(row=>row.id===id)||[]
    const marker=rows.length===1?rows[0]:null
-   if(marker&&marker.archiveConflict!==true&&marker.archivedAt>=value.attemptedAt&&
+   if(marker&&archiveConflictClear(marker)&&marker.archivedAt>=value.attemptedAt&&
       markers.some(row=>row.id===id&&row.archiveRevision===marker.archiveRevision)&&sameArchiveIdentity(value.row,marker)){
     remaining.delete(id);removed++;continue
    }
   }
   const matches=snapshot.items.filter(row=>row.id===id)
   const row=matches.length===1?matches[0]:null
-  const request=row&&row.archiveConflict!==true&&sameArchiveIdentity(value.row,row)&&archiveRequest(snapshot,row,true,now)
+  const request=row&&archiveConflictClear(row)&&sameArchiveIdentity(value.row,row)&&archiveRequest(snapshot,row,true,now)
   if(request&&request.workflowId===id&&request.expectedRevision===value.expectedRevision){
    // A fresh eligible active row permits only a new explicit owner action.
    remaining.delete(id);active++
@@ -1040,7 +1047,7 @@ export function Servers({route}: {route?: string}) {
    // A write receipt alone never hides the item. Obtain a fresh, unscoped
    // owner list and exact retained archived marker, with no active item.
    const next=await readFresh('vpsWorkflowStatus',null,35000)
-   if(!archiveReadback(next,receipt,Math.floor(Date.now()/1000)))throw new Error('archive_readback_unconfirmed')
+   if(!archiveReadback(next,receipt,Math.floor(Date.now()/1000))||!archiveMarkerConflictClear(next,receipt.workflowId))throw new Error('archive_readback_unconfirmed')
    if(archivePendingRef.current.get(row.id)===operation)rememberArchivePending(row.id,null)
    if(mounted.current&&!interruptedMutation.current&&initialRoute===latestRoute.current&&location.hash===initialHash&&navigator.onLine!==false&&!document.hidden){
     confirmed=true
