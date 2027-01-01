@@ -252,33 +252,35 @@ try:
     find('Бот · Неисправно')
     assert not any('Предпросмотр черновика' in label(n) for n in visible()[1])
     capture('refresh',['Бот · Неисправно','Помощник'])
-    def reach(text, click=True, *, prefix=False):
+    def reach(text, click=True, *, prefix=False, sheet=False):
         for _ in range(7):
             nodes=visible()[1]
             for n in nodes:
                 if not any((v.startswith(text) if prefix else v==text) for v in labels(n)):
                     continue
                 left,top,right,bottom=map(int,re.findall(r'-?\d+',n.get('bounds','')))
-                if left<right and top<bottom and 32<=(top+bottom)//2<820:
+                if left<right and top<bottom and 48<=(top+bottom)//2<(827 if sheet else 727):
+                    # Fixed bottom navigation overlaps the last page row in the accessibility tree.
+                    print('Reach',text,(top+bottom)//2,flush=True)
                     if click:
                         shell('input','tap',(left+right)//2,(top+bottom)//2)
                         time.sleep(.65)
                     return
-            shell('input','swipe',210,732,210,436,360)
+            shell('input','swipe',210,655,210,451,360)
             time.sleep(.4)
         raise AssertionError('Cannot reach '+text)
     reach('Бот · Неисправно')
     reach('Резервные копии',prefix=True)
     tap('Выполнить')
-    reach('Проверить копии')
-    reach('CONTROL · суточная копия',False,prefix=True)
+    reach('Проверить копии',sheet=True)
+    reach('CONTROL · суточная копия',False,prefix=True,sheet=True)
     capture('catalog',['CONTROL · суточная копия','Закрыть помощника'])
     tap('Закрыть помощника')
     shell('input','swipe',210,345,210,782,340)
     time.sleep(.6)
     reach('CONTROL',prefix=True)
     tap('Выполнить')
-    reach('Серверы CONTROL')
+    reach('Серверы CONTROL',sheet=True)
     reach('Паспорт сервера',prefix=True)
     reach('Сверить с CONTROL')
     reach('Регистрация совпадает',False,prefix=True)
