@@ -1,5 +1,5 @@
 from pathlib import Path
-for asset in ('Health.tsx', 'health.css', 'healthLabels.mjs', 'catalog.mjs', 'healthSummary.mjs', 'helpGuide.mjs'):
+for asset in ('Health.tsx', 'health.css', 'healthLabels.mjs', 'catalog.mjs', 'healthSummary.mjs', 'helpGuide.mjs', 'rentForecast.mjs'):
     Path('out/ui', asset).write_bytes(Path(__file__).with_name(asset).read_bytes())
 Path("out/ui/requestSafety.mjs").write_bytes(Path(__file__).with_name("requestSafety.mjs").read_bytes())
 Path("out/ui/financeProjection.mjs").write_bytes(Path(__file__).with_name("financeProjection.mjs").read_bytes())
