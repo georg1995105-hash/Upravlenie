@@ -16,7 +16,7 @@ BRIDGE = r"""
   window.calls = []
   window.reply = {schema:1,at:now,items:[bot]}
   window.Device = {
-    theme:()=> 'tide', locked:()=>true, version:()=>JSON.stringify({name:'1.1.23',code:27}),
+    theme:()=> 'tide', locked:()=>true, version:()=>JSON.stringify({name:'1.1.24',code:28}),
     request(id, raw) {
       const {op,method,body} = JSON.parse(raw)
       window.calls.push({op,method,body})
@@ -70,7 +70,7 @@ def exercise(browser, width):
         expect(sheet).to_contain_text('Контейнер и обработчик')
         button(sheet,'Поручить Codex').click()
         draft=sheet.get_by_label('Текст черновика')
-        assert 'Монитор бота' not in draft.input_value() and '1.1.23' in draft.input_value()
+        assert 'Монитор бота' not in draft.input_value() and '1.1.24' in draft.input_value()
         draft.fill('Сверить результат')
         button(sheet,'Предпросмотр').click()
         expect(sheet).to_contain_text('Сверить результат')
@@ -147,6 +147,7 @@ def exercise(browser, width):
                 page.screenshot(path=evidence/f'web-server-{width}.png')
             button(sheet,'Что делать?').click()
             expect(sheet).to_contain_text('Локальная справка')
+            expect(sheet).to_contain_text('приложение 1.1.24')
             expect(sheet).to_contain_text('Когда остановиться')
             assert sheet.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
             close()
