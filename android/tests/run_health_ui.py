@@ -1,10 +1,21 @@
 """GitHub-hosted synthetic bridge checks for the actual packaged UI assets."""
 import sys
+import json
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 assets, chrome, evidence = map(Path, sys.argv[1:])
 evidence.mkdir(parents=True, exist_ok=True)
+def forecast_sample():
+    today=datetime.now(timezone(timedelta(hours=3))).date()
+    raw=Path(__file__).with_name('expense-forecast-fixture.json').read_text(encoding='utf-8')
+    for day in (9,12,21):
+        raw=raw.replace(f'@D{day:02d}@',(today+timedelta(days=day)).isoformat())
+    assert '@D' not in raw
+    return json.loads(raw)
+
 BRIDGE = r"""
 () => {
   const now = Math.floor(Date.now()/1000)
@@ -25,6 +36,7 @@ BRIDGE = r"""
     },
     serviceRepairView:()=>JSON.stringify(window.repairView||{busy:false,notice:''}),
     localOperationHistory:()=>JSON.stringify(window.localHistory||[]),
+    paymentsEnabled:()=>false, paymentsStatus:()=>'{}',
     request(id, raw) {
       const {op,method,body} = JSON.parse(raw)
       window.calls.push({op,method,body})
@@ -96,6 +108,7 @@ BRIDGE = r"""
       if (op==='vpsWorkflowStatus') value={enabled:true,canEnroll:true,items:[
         {id:'sample',name:'Демо',ip:'',state:'review',mode:'safe',updatedAt:now}]}
       if (op==='shop') value={at:now,payments:[],clients:[]}
+      if (op==='expenses'&&window.expenseSample&&method==='GET'&&body===null) value=window.expenseSample
       setTimeout(()=>window.answer(id,JSON.stringify(value)),0)
     }
   }
@@ -377,6 +390,48 @@ def exercise(browser, width):
             expect(sheet).to_contain_text('Когда остановиться')
             assert sheet.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
             close()
+        # The previous route checked a missing expense response. Retry in place.
+        expect(page.get_by_text('Тестовый ответ отсутствует').first).to_be_visible()
+        expect(page.get_by_text('Прогноз на 30 дней',exact=True)).to_have_count(0)
+        sample=forecast_sample()
+        before=page.evaluate("calls.filter(r=>r.op==='expenses').length")
+        page.evaluate('data=>window.expenseSample=data',sample)
+        button(page,'Повторить').click()
+        title=page.get_by_text('Прогноз на 30 дней',exact=True)
+        expect(title).to_be_visible()
+        expect(page.get_by_text('Тестовый ответ отсутствует')).to_have_count(0)
+        assert page.evaluate("calls.filter(r=>r.op==='expenses').length")>before
+        details=page.locator('details').filter(has=page.locator('summary').filter(has_text='Показать сроки'))
+        expect(details).to_have_count(1)
+        toggle=details.locator('summary').filter(has_text='Показать сроки')
+        toggle.click()
+        expect(details).to_have_attribute('open','')
+        expect(page.get_by_text('Нужна сверка у поставщика',exact=False).first).to_be_visible()
+        for state in ('Без даты','Дата очищена','Без цены'):
+            expect(details).to_contain_text(state)
+        chosen=details.locator('button').filter(has_text='Норд-12')
+        expect(chosen).to_have_count(1)
+        expect(chosen).to_be_visible()
+        # No exchange rate. Both currencies and their original amounts must be readable.
+        text=details.inner_text()
+        assert re.search(r'12[.,]50?',text) and ('$' in text or 'USD' in text)
+        assert re.search(r'(?<!\d)8(?:[.,]00?)?(?!\d)',text) and ('€' in text or 'EUR' in text)
+        assert details.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+        assert chosen.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+        title.evaluate('el=>el.scrollIntoView({block:"start"})')
+        page.screenshot(path=evidence/f'web-forecast-{width}.png')
+        chosen.click()
+        target=sample['budget']['nodes'][0]
+        form=page.locator('#p'+target['id']+' form')
+        expect(form).to_be_visible()
+        expect(form.locator('input[type=date]')).to_have_value(target['due'])
+        expect(form.locator('input[type=number]')).to_have_value('12.50')
+        expect(form.get_by_role('button',name='Сохранить',exact=True)).to_be_visible()
+        expect(page.locator('#pservice-panel form')).to_have_count(0)
+        assert form.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+        assert not page.evaluate("calls.some(x=>x.op==='expenseRow'||x.op==='expenseSlot')")
+        page.screenshot(path=evidence/f'web-forecast-editor-{width}.png')
+        print('FORECAST_EDITOR_PASS width',width,'missing_retry=1 currencies=2 exact_id=1 writes=0',flush=True)
         # Reopen the same test server after management admission is revoked.
         page.evaluate('window.noServiceGrant=true')
         navigate('servers')

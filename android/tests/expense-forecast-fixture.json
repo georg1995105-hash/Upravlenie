@@ -1,0 +1,92 @@
+{
+  "budget": {
+    "monthly": {
+      "priced": 4,
+      "unpriced": 1,
+      "raw": {
+        "USD": 1250,
+        "EUR": 800,
+        "RUB": 75000
+      },
+      "rub": null,
+      "missingRate": true
+    },
+    "nextSeven": {
+      "priced": 0,
+      "unpriced": 0,
+      "raw": {
+        "USD": 0,
+        "EUR": 0,
+        "RUB": 0
+      },
+      "rub": 0,
+      "missingRate": false
+    },
+    "earliest": {
+      "name": "Панель-9",
+      "due": "@D09@",
+      "estimated": false
+    },
+    "optionalUnpriced": 0,
+    "fxDate": null,
+    "fxState": "missing",
+    "review": {
+      "exclusions": []
+    },
+    "nodes": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "name": "Норд-12",
+        "alias": "",
+        "payment": "active",
+        "provider": "Example",
+        "price": "12.50 $ / месяц",
+        "due": "@D12@",
+        "dueEditable": true,
+        "dueSource": "manual"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "name": "Запад-8",
+        "alias": "",
+        "payment": "active",
+        "price": "500 ₽ / месяц",
+        "due": null,
+        "dueEditable": true,
+        "dueSource": "manual"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "name": "Юг-7",
+        "alias": "",
+        "payment": "active",
+        "price": "250 ₽ / месяц",
+        "due": null,
+        "dueEditable": true
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "name": "Восток-21",
+        "alias": "",
+        "payment": "active",
+        "price": "",
+        "due": "@D21@",
+        "dueEditable": true,
+        "dueSource": "manual"
+      }
+    ],
+    "services": [
+      {
+        "id": "panel",
+        "name": "Панель-9",
+        "alias": "",
+        "payment": "active",
+        "price": "8 € / месяц",
+        "due": "@D09@",
+        "dueEditable": true,
+        "dueSource": "manual"
+      }
+    ],
+    "slots": []
+  }
+}

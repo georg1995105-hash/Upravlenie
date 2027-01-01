@@ -1,11 +1,21 @@
 """Build a test-only Android APK with an in-process VPS API fixture."""
 import os
+import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 
+
+def forecast_sample():
+    today=datetime.now(timezone(timedelta(hours=3))).date()
+    raw=Path(__file__).with_name('expense-forecast-fixture.json').read_text(encoding='utf-8')
+    for day in (9,12,21):
+        raw=raw.replace(f'@D{day:02d}@',(today+timedelta(days=day)).isoformat())
+    assert '@D' not in raw
+    return json.loads(raw)
 
 ROOT = Path(__file__).resolve().parents[2]
 STUB = r"""
@@ -169,7 +179,16 @@ if __name__ == "__main__":
         register=next(s for s in STUB.splitlines() if 'if ("controlServerRoster".equals(op)) return ' in s)
         assert register.endswith(';')
         STUB=STUB.replace(register,register[:-1].replace('return new JSONObject','return registryFixture(new JSONObject')+');')
-        handlers=r'''            case "history":
+        sample=json.dumps(forecast_sample(),ensure_ascii=False,separators=(',',':'))
+        handlers=r'''            case "expenses":
+                if(!"GET".equals(request.optString("method"))||request.opt("body")!=JSONObject.NULL)
+                    throw new JSONException("unexpected expense write");
+                if(!expenseRetry){
+                    expenseRetry=true;
+                    return new JSONObject().put("error","Тестовый ответ отсутствует");
+                }
+                return new JSONObject(FORECAST_DATA);
+            case "history":
             case "subscriptions": return new JSONArray();
             case "controlServerStatus":
             case "serviceRepairPrepare":
@@ -177,7 +196,8 @@ if __name__ == "__main__":
             case "serviceRepairStatus":
             case "serviceRepairRecover": return repairFixture(op,request,body);
 '''
-        STUB=(ROOT/'android/tests/synthetic_repair.java.txt').read_text()+STUB.replace('            case "login":',handlers+'            case "login":')
+        handlers=handlers.replace('FORECAST_DATA',json.dumps(sample,ensure_ascii=False))
+        STUB='    private boolean expenseRetry;\n'+(ROOT/'android/tests/synthetic_repair.java.txt').read_text()+STUB.replace('            case "login":',handlers+'            case "login":')
     if len(sys.argv) not in (2,3) or sys.argv[2:] not in ([],["--system-pin"]):
         raise SystemExit("Pass a directory for the fixture APK and optionally --system-pin")
     output = Path(sys.argv[1]).resolve()

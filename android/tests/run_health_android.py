@@ -363,6 +363,34 @@ try:
         find('№ eeeeeeeeeeee')
         capture('registry-history',['Регистрация в CONTROL','Откат подтверждён','Запуск службы VPN'])
         print('REGISTRY_ROLLBACK_PASS neighbour_changed=held cold_fresh_readback=1 repeat_commit=0',flush=True)
+
+        # Recover an initially missing budget. Never make a payment or submit the editor.
+        tap('Расходы')
+        find('Тестовый ответ отсутствует')
+        capture('forecast-error',['Тестовый ответ отсутствует','Повторить'])
+        tap('Повторить')
+        reach('Прогноз на 30 дней',False,prefix=True)
+        capture('forecast',['Прогноз на 30 дней'])
+        def forecast_item(text):
+            for _ in range(10):
+                for n in visible()[1]:
+                    if text not in label(n) or n.get('enabled')!='true':
+                        continue
+                    a,b,c,d=map(int,re.findall(r'-?\d+',n.get('bounds','')))
+                    if a<c and b<d and 48<=(b+d)//2<727:
+                        print('Forecast',text,(b+d)//2,flush=True)
+                        shell('input','tap',(a+c)//2,(b+d)//2)
+                        time.sleep(.65)
+                        return
+                shell('input','swipe',210,655,210,465,360)
+                time.sleep(.4)
+            raise AssertionError('Cannot reach expense '+text)
+        forecast_item('Показать сроки')
+        forecast_item('Норд-12')
+        find('Дата оплаты')
+        find('Стоимость в месяц')
+        capture('forecast-editor',['Норд-12','Дата оплаты','Стоимость в месяц'])
+        print('FORECAST_ANDROID_PASS missing_retry=1 opened_editor=1 name=Nord-12',flush=True)
     del pin
     print('Synthetic Android summary, local help, draft and read-only refresh passed')
 except CaptureFailure:
