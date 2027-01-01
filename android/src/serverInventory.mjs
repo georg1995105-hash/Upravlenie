@@ -514,7 +514,7 @@ const generalCheck={
  no_incident:'Общая проверка не нашла подтверждённой тревоги.',
  multiple_incidents:'Общая проверка нашла несколько тревог.',
  checking:'Общая проверка ещё идёт.',
- second_observation:'Ожидается повторное наблюдение за службой.'
+ second_observation:'Общая проверка ожидает повторного наблюдения.'
 }
 const incidentHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)
 export function inspectServiceStop(reply,view,roster,rowId,now){

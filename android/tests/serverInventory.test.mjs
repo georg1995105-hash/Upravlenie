@@ -517,9 +517,12 @@ test('stopped VPN requires two new observations on the same admitted test placem
  assert.equal(inspect({},now+54),null)
  const block={status:'blocked',reason:'second_observation',rowId:null,sourceRevision:null,passportAt:null,observedAt:[],checkedAt:null,
     expiresAt:null,repairRef:null,canPrepare:false}
- assert.equal(inspect(block).message,'Ожидается повторное наблюдение за службой.')
+ assert.equal(inspect(block).message,'Общая проверка ожидает повторного наблюдения.')
  assert.equal(inspect({...block,repairRef:base.repairRef}),null)
  assert.equal(inspect({...block,passportAt:now-10}),null)
+ const older={...v,checkedAt:now-119,expiresAt:now+1}
+ assert.equal(check({...base,passportAt:now-119,expiresAt:now+2},older,rootRoster,rosterId,now),null)
+ assert.equal(check({...base,passportAt:now-119,expiresAt:now+1},older,rootRoster,rosterId,now).expiresAt,now+1)
  const newer={...v,checkedAt:now-2}
  assert.equal(check({...base,passportAt:now-2},newer,rootRoster,rosterId,now),null)
  assert.equal(inspect({...block,reason:'other'}).message,'Нет адресного подтверждения для этой ноды.')

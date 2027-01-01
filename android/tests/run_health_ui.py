@@ -31,7 +31,7 @@ BRIDGE = r"""
         value={schema:1,source:'control-ssh-registry-v1',sourceRevision:'c'.repeat(64),generatedAt:now,expiresAt:now+1200,
           complete:true,canRegister:false,canDetach:false,control:{...sample,id:'CONTROL',alias:'CONTROL',managementAdmission:'self'},
           items:[{...sample,id:'b'.repeat(64),address:'192.0.2.33',alias:'sample-test',port:22,
-          managementAdmission:'allowed',routeKind:'direct',canDetach:false}]}
+          managementAdmission:window.noServiceGrant?'not_admitted':'allowed',routeKind:'direct',canDetach:false}]}
       }
       if(op==='controlServerRoster'&&window.delayRegistration){
         window.delayRegistration=false
@@ -235,7 +235,8 @@ def exercise(browser, width):
             if route=='servers':
                 passport=page.locator('.controlRosterRow .serverPassport')
                 passport.locator('summary').click()
-                expect(passport).to_contain_text('Нет проверенного разрешения')
+                expect(passport).to_contain_text('Есть допуск к управлению.')
+                expect(passport).to_contain_text('Сначала требуется отдельный отзыв')
                 button(passport,'Сверить с CONTROL').click()
                 expect(passport).to_contain_text('Регистрация совпадает')
                 expect(page.get_by_text('Отвязать от CONTROL',exact=True)).to_have_count(0)
@@ -352,6 +353,17 @@ def exercise(browser, width):
             expect(sheet).to_contain_text('Когда остановиться')
             assert sheet.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
             close()
+        # Reopen the same test server after management admission is revoked.
+        page.evaluate('window.noServiceGrant=true')
+        navigate('servers')
+        expect(page.locator('h1.page-title')).to_have_text('Серверы')
+        passport=page.locator('.controlRosterRow .serverPassport')
+        passport.locator('summary').click()
+        expect(passport).to_contain_text('Нет проверенного разрешения')
+        button(passport,'Сверить характеристики').click()
+        expect(passport).to_contain_text('Ubuntu 24.04')
+        expect(passport.get_by_text('Проверить остановку VPN',exact=True)).to_have_count(0)
+        expect(page.get_by_text('Отвязать от CONTROL',exact=True)).to_have_count(0)
         assert not page.evaluate("calls.some(x=>x.method!=='GET' && x.op!=='login')")
         assert not errors, errors
     finally:
