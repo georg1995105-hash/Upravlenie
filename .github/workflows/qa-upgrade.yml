@@ -1,0 +1,355 @@
+name: Android 17 separate offline upgrades 26, 27 and 29 to 30
+on:
+  push:
+    branches: [qa-upgrade-26-27-29-to-30-20270101]
+    paths: ['.github/workflows/qa-upgrade.yml']
+permissions:
+  contents: read
+jobs:
+  health:
+    if: github.repository == 'georg1995105-hash/Upravlenie' && github.event.repository.private == false && github.event.deleted == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: f09530389d4d7cc8b1aab1141ea48a02427e57b4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 40
+          persist-credentials: false
+      - name: Require only this harness on top of the selected source
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/qa-upgrade-26-27-29-to-30-20270101
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-upgrade.yml
+          git switch --detach "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir -p "$RUNNER_TEMP/health-proof"
+          printf '%s\n' "$SOURCE_SHA" > "$RUNNER_TEMP/health-proof/source.txt"
+      - name: Build and verify four exact permission-free fixtures
+        run: |
+          set -euo pipefail
+          df -h "$RUNNER_TEMP"
+          test "$(df --output=avail -k "$RUNNER_TEMP" | tail -1)" -gt 8388608
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          timeout 420 "$sdk/sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
+          umask 077
+          npm --prefix management ci --ignore-scripts --no-audit --no-fund
+          python3 -IB - <<'PY'
+          from pathlib import Path
+          import sys, subprocess, os, re, secrets
+
+          root=Path.cwd()
+          tmp=Path(os.environ['RUNNER_TEMP'])
+          assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
+          assert os.environ['GITHUB_REPOSITORY']=='georg1995105-hash/Upravlenie'
+          assert os.environ['GITHUB_RUN_ATTEMPT']=='1'
+          assert os.environ['GITHUB_REF']=='refs/heads/qa-upgrade-26-27-29-to-30-20270101'
+          assert not any(k.startswith('UPRAVLENIE_RELEASE_') for k in os.environ)
+          def run(*a, cwd=root):
+              return subprocess.check_output(a,cwd=cwd,timeout=140).decode()
+          def exact(s,a,b):
+              assert s.count(a)==1,a
+              return s.replace(a,b)
+          tools=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
+          import json, textwrap, hashlib
+          pins={"26":["92304778ecc3c4e3bee580f5aace885b0487ab1f","55a67bb78b2bc240dcc827095f9c467ff1f0648f","e87ca848f328cb53d0de0c42d18ae9cfb8455b3e"],"27":["7345c536191a89a8bb7474f990bf762131dd8a79","e97d8dc9f8aefae181b0518949c25b46ffaf8ee3","a8ca5db24ae72630f21a2ae3c682f90252636b9c"],"29":["db22ad2fe091a4f338079436b8cd603fbd0156ab","0d5643987b5465793cb1bbd1557de57823d2afea","05b42c36540df4320809193463e5741140ae2f1b"],"30":["f09530389d4d7cc8b1aab1141ea48a02427e57b4","d9fa80766f510e9f97136e43cf58e6ab0c67d37d","3b69c7f094ea851cc3adecfe536955482049f948"]}
+          assert pins['30'][0]==os.environ['SOURCE_SHA']
+          folders={}
+          for key,(sha,tree,activity) in pins.items():
+              code=int(key)
+              folder=tmp/('prior'+key) if code!=30 else root
+              if code!=30:
+                  run('git','worktree','add','--detach',folder,sha)
+              assert run('git','rev-parse','HEAD',cwd=folder).strip()==sha
+              assert run('git','write-tree',cwd=folder).strip()==tree
+              assert not run('git','status','--porcelain','--untracked-files=no',cwd=folder)
+              java=folder/'android/src/MainActivity.java'
+              assert run('git','hash-object',java,cwd=folder).strip()==activity
+              native=java.read_text()
+              guard='    private Object execute(String request) throws Exception{\n        guardBeforeSend();\n'
+              assert native.count(guard+'        if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);')==1
+              assert native.count('private void guardBeforeSend() throws NotSent {')==1
+              assert native.count('public synchronized boolean saveControlRegistryPending(String payload)')==1
+              assert native.count('putString("control.registry.pending.v1",next.toString()).commit()')==1
+              assert native.count('putString("home.nodes.view.v1",next).commit()')==1
+              assert native.count('putInt("entry.legacy.request.last",next).commit()')==1
+              if code!=30:
+                  for name in ('package.json','package-lock.json'):
+                      assert (folder/'management'/name).read_bytes()==(root/'management'/name).read_bytes()
+                  (folder/'management/node_modules').symlink_to(root/'management/node_modules',target_is_directory=True)
+              folders[code]=folder
+              print('SOURCE_VERIFIED',code,sha,tree,'guard_and_storage=1',flush=True)
+          proofs={c:dict(schema=1,operation='add',confirmAction='REGISTER_CONTROL_SERVER',
+                planHash=secrets.token_hex(32),nonce=secrets.token_hex(16),alias='qa-upgrade-'+str(c),
+                address='192.0.2.'+str(c),port=22,rosterRevision=secrets.token_hex(32),
+                enrollmentId=secrets.token_hex(16),serverId='',outcome='UNKNOWN') for c in (26,27,29)}
+          assert len({r['nonce'] for r in proofs.values()})==3
+          def instrument(stub,code,proofs):
+              # All responses are synthetic. Old releases write version-one data using
+              # their own native serializers. Version 30 can read, never seed it.
+              loader='    private JSONObject qaExpected(int source) throws JSONException {\n        switch(source){\n'
+              for old,data in proofs.items():
+                  literal=json.dumps(json.dumps(data,separators=(',',':')))
+                  loader+='            case '+str(old)+': return new JSONObject('+literal+');\n'
+              loader+='            default: throw new JSONException("unrecognised source");\n        }\n    }\n'
+              common=r'''
+              private boolean qaOpened;
+              private static final String QA_LOG="OfflineUpgrade";
+              private void qaRequire(boolean ok) throws JSONException {
+                  if(!ok){
+                      android.util.Log.e(QA_LOG,"INVALID");
+                      throw new JSONException("upgrade invariant failed");
+                  }
+              }
+              private JSONObject qaRead(int source,String outcome) throws JSONException {
+                  Bridge b=new Bridge();
+                  JSONObject reference=qaExpected(source).put("outcome",outcome);
+                  JSONObject row=new JSONObject(b.controlRegistryPending());
+                  qaRequire(row.length()==12);
+                  java.util.Iterator<String> names=reference.keys();
+                  while(names.hasNext()){
+                      String field=names.next();
+                      qaRequire(reference.get(field).equals(row.get(field)));
+                  }
+                  JSONObject home=new JSONObject(b.homeNodeViewPrefs());
+                  JSONArray ids=home.getJSONArray("ids");
+                  qaRequire("list".equals(home.getString("mode")) && ids.length()==2);
+                  qaRequire(("qa-first-"+source).equals(ids.getString(0)) && ("qa-second-"+source).equals(ids.getString(1)));
+                  return row;
+              }
+              private synchronized JSONObject qaLogin() throws JSONException {
+                  if(!qaOpened){
+                      int entry=prefs().getInt("entry.legacy.request.last",-1);
+                      qaRequire(entry>=EntryVisibilityPolicy.LEGACY_FIRST);
+          '''
+              if code!=30:
+                  login='            int source='+str(code)+';\n'+r'''
+                      Bridge b=new Bridge();
+                      qaRequire(b.controlRegistryPending().isEmpty() && !prefs().contains("qa.previous"));
+                      JSONObject home=new JSONObject().put("mode","list").put("ids",
+                              new JSONArray().put("qa-first-"+source).put("qa-second-"+source));
+                      qaRequire(b.saveHomeNodeViewPrefs(home.toString()));
+                      qaRequire(b.saveControlRegistryPending(qaExpected(source).toString()));
+                      JSONObject row=qaRead(source,"UNKNOWN");
+                      qaRequire(prefs().edit().putInt("qa.previous",source).putInt("qa.entry",entry)
+                              .putString("qa.proof",row.getString("nonce")).commit());
+                      android.util.Log.i(QA_LOG,"SEED_"+source);
+          '''
+              else:
+                  login=r'''
+                      int source=prefs().getInt("qa.previous",-1);
+                      int old=prefs().getInt("qa.entry",-1);
+                      int pass=prefs().getInt("qa.pass",0);
+                      qaRequire(old>=EntryVisibilityPolicy.LEGACY_FIRST && entry>old && (pass==0||pass==1));
+                      String expected=pass==0?"UNKNOWN":"HOLD";
+                      JSONObject row=qaRead(source,expected);
+                      qaRequire(row.getString("nonce").equals(prefs().getString("qa.proof","")));
+                      qaRequire(prefs().edit().putInt("qa.pass",pass+1).putInt("qa.entry",entry).commit());
+                      android.util.Log.i(QA_LOG,"RESTORE_"+source+"_"+expected);
+          '''
+              end=r'''
+                      qaOpened=true;
+                  }
+                  return new JSONObject().put("authorized",true);
+              }
+          '''
+              stub=exact(stub,'    private JSONObject fixtureVps;',loader+common+login+end+'    private JSONObject fixtureVps;')
+              stub=exact(stub,'case "login": return new JSONObject().put("authorized",true);','case "login": return qaLogin();')
+              interceptor=r'''        if("controlServerStatus".equals(op)){
+                      int source=prefs().getInt("qa.previous",-1);
+                      JSONObject expected=qaExpected(source);
+                      qaRequire(qaOpened && "POST".equals(request.getString("method")) && request.length()==3 &&
+                                body!=null && body.length()==2 && expected.getString("nonce").equals(body.get("nonce")) &&
+                                expected.getString("planHash").equals(body.get("planHash")));
+                      android.util.Log.i(QA_LOG,"STATUS_"+source+"_"+prefs().getInt("qa.pass",0));
+                      return new JSONObject().put("status","HOLD");
+                  }
+                  if("controlServerCommit".equals(op)||"controlServerPrepare".equals(op)||"serviceRepairExecute".equals(op)){
+                      android.util.Log.e(QA_LOG,"MUTATION");
+                      throw new JSONException("a pending operation must not be sent again");
+                  }
+                  switch (op) {'''
+              return exact(stub,'        switch (op) {',interceptor)
+          ks=tmp/'avd-only.p12'
+          f=tmp/'avd-only.pass'
+          with f.open('x') as out:out.write(secrets.token_urlsafe(34)+'\n')
+          run('keytool','-genkeypair','-storetype','PKCS12','-keystore',ks,'-storepass:file',f,
+              '-alias','offline-fixture','-dname','CN=Upravlenie offline fixture','-keyalg','RSA','-keysize','2048','-validity','2')
+          digests=[]
+          try:
+              for code,folder in folders.items():
+                  v='1.1.'+str(code-4)
+                  # 26 and 27 predate the system-PIN fixture switch. Use the reviewed
+                  # test builder from 29 against each untouched source. Verify the final
+                  # mock boundary preserves the original guard immediately before send.
+                  builder=folders[29 if code<30 else 30]/'android/tests/build_emulator_fixture.py'
+                  stub=instrument(builder.read_text(),code,proofs)
+                  assert stub.count('guardBeforeSend();')==1
+                  check='''        if source.count(marker + "        if(!BuildValues.ONLINE) return vpsFixture(new JSONObject(request));") != 1:
+                      raise SystemExit("lost the original before-send guard")
+                  java.write_text(source)'''
+                  stub=exact(stub,'        java.write_text(source)',check)
+                  temp=folder/'android/tests/offline_upgrade_probe.py'
+                  with temp.open('x') as out:out.write(stub)
+                  dest=tmp/('input'+str(code))
+                  subprocess.run([sys.executable,'-IB',temp,dest,'--system-pin'],check=True,cwd=folder,timeout=160)
+                  raw=dest/'Upravlenie-fixture.apk'
+                  apk=tmp/('fixture'+str(code)+'.apk')
+                  expected="package: name='pro.veor.upravlenie.fixture' versionCode='%s' versionName='%s'"%(code,v)
+                  assert expected in run(tools/'aapt','dump','badging',raw)
+                  assert 'CN=Upravlenie offline fixture' in run(tools/'apksigner','verify','--print-certs',raw)
+                  run(tools/'apksigner','sign','--ks',ks,'--ks-pass','file:'+str(f),'--out',apk,raw)
+                  assert expected in run(tools/'aapt','dump','badging',apk)
+                  info=run(tools/'aapt','dump','xmltree',apk,'AndroidManifest.xml')
+                  assert not re.search(r'(?m)^\s*E: (receiver|service|uses-permission[^ ]*)\b',info)
+                  signed=run(tools/'apksigner','verify','--verbose','--print-certs',apk)
+                  assert 'Number of signers: 1' in signed
+                  digests.append(re.search(r'certificate SHA-256 digest: ([0-9a-f]{64})',signed).group(1))
+                  print('FIXTURE_SIGNED',v,code,flush=True)
+              assert len(set(digests))==1
+          finally:
+              f.unlink(missing_ok=True)
+              ks.unlink(missing_ok=True)
+          runner=(root/'android/tests/run_health_android.py').read_text()
+          a=runner.index("print('Installing on Android 17")
+          b=runner.index("shell('input','keyevent','KEYCODE_WAKEUP')",a)
+          c=runner.index('\nunlock_fixture()\n',b)
+          d=runner.index('    def reach(',c)
+          e=runner.index("    reach('Бот · Неисправно')",d)
+          runner=runner[:a]+runner[b:c]+'\n'+textwrap.dedent(runner[d:e])+r'''
+
+          def app_identity(version):
+              info=shell('dumpsys','package',package)
+              uid=re.search(r'(?:userId|appId)=(\d+)',info)
+              first=re.search(r'firstInstallTime=([^\n]+)',info)
+              assert uid and first and ('versionCode='+str(version)+' ') in info
+              return uid.group(1),first.group(1).strip()
+
+          def install(path,code,upgrade):
+              options=['-r'] if upgrade else []
+              assert b'Success' in adb('install',*options,path,timeout=60)
+              paths=shell('pm','path',package).splitlines()
+              assert len(paths)==1 and paths[0].startswith('package:/data/app/') and paths[0].endswith('/base.apk')
+              actual=hashlib.sha256(adb('exec-out','cat',paths[0][len('package:'):],timeout=30)).hexdigest()
+              assert actual==hashlib.sha256(path.read_bytes()).hexdigest()
+              (evidence/('installed-'+str(code)+'.sha256')).write_text(actual+'\n')
+              return app_identity(code)
+
+          def stop():
+              shell('am','force-stop',package)
+              time.sleep(.8)
+              assert not shell('pm','list','packages','-d',package)
+              assert not any(line.split()[-1]==package for line in shell('ps','-A').splitlines() if line.strip())
+
+          def process():
+              pid=shell('pidof',package)
+              assert pid.isdecimal() and int(pid)>0
+              return pid
+
+          def logged(pid,*expected):
+              deadline=time.monotonic()+12
+              while time.monotonic()<deadline:
+                  output=[s.strip() for s in shell('logcat','-d','--pid='+pid,'-v','raw','-s','OfflineUpgrade:I').splitlines()]
+                  assert 'MUTATION' not in output and 'INVALID' not in output, 'invalid or repeated operation'
+                  if all(x in output for x in expected):
+                      return
+                  time.sleep(.45)
+              raise AssertionError('missing offline checkpoints '+str(expected))
+
+          def status_page(version,stage):
+              unlock_fixture()
+              find('Бот · Неисправно')
+              pid=process()
+              state='UNKNOWN' if stage==1 else 'HOLD'
+              logged(pid,'RESTORE_'+str(version)+'_'+state)
+              reach('Бот · Неисправно')
+              reach('CONTROL',prefix=True)
+              tap('Выполнить')
+              reach('Серверы CONTROL',sheet=True)
+              proof='STATUS_'+str(version)+'_'+str(stage)
+              logged(pid,proof)
+              alias='qa-upgrade-'+str(version)
+              hold='CONTROL остановил операцию:'
+              reach(hold,False,prefix=True)
+              capture('updated' if stage==1 else 'cold',[alias,hold])
+              assert process()==pid
+              logged(pid,proof)
+              return pid
+
+          base=evidence
+          for old in (26,27,29):
+              print('Independent offline upgrade',old,'to 30',flush=True)
+              evidence=base/('from-'+str(old))
+              evidence.mkdir()
+              assert not shell('pm','list','packages',package)
+              prior=Path(os.environ['RUNNER_TEMP'])/('fixture'+str(old)+'.apk')
+              identity=install(prior,old,False)
+              unlock_fixture()
+              before=process()
+              logged(before,'SEED_'+str(old))
+              anchors=('Ноды','Главная','Подписки')
+              home=wait_for(lambda node:node.get('package')==package and any(x in label(node) for x in anchors), 'authenticated old home')
+              capture('prior',[next(x for x in anchors if x in label(home))])
+              logged(before,'SEED_'+str(old))
+              print('PRE_UPGRADE_PASS',old,'native_saved=1 exact_pending=1 home_order=1',flush=True)
+              stop()
+              assert install(apk,30,True)==identity
+              current=status_page(old,1)
+              assert current!=before
+              stop()
+              restarted=status_page(old,2)
+              assert restarted!=current and app_identity(30)==identity
+              stop()
+              result=dict(source=old,target=30,uidUnchanged=True,firstInstallUnchanged=True,hashChecked=True,
+                          coldStart=True,systemCredentialCount=3,counterIncreasedTwice=True,homeOrder=True,
+                          pendingBefore='UNKNOWN',pendingAfter='HOLD',coldPending='HOLD',commitCount=0)
+              (evidence/'checks.json').write_text(json.dumps(result,sort_keys=True)+'\n')
+              print('UPGRADE_'+str(old)+'_30_OK same_install=1 marker=1 native_counter_advanced=2 home_order=1 cold_start=1 fresh_unlock=3 exact_status=2 repeat_commit=0',flush=True)
+              # Separate baselines share an emulator only. No uninstall or clear inside an upgrade.
+              if old!=29:
+                  assert b'Success' in adb('uninstall',package,timeout=45)
+          del pin
+          '''
+          with (tmp/'qa-upgrade.py').open('x') as out:out.write(runner)
+          PY
+      - name: Verify the Android 17 app on one clean virtual phone
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/health-avd"
+          mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name HealthPhone --package 'system-images;android-37.0;default;x86_64' --device pixel_6
+          test -c /dev/kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          if ! test -s "$HOME/.android/adbkey"; then adb keygen "$HOME/.android/adbkey"; fi
+          adb start-server
+          export ANDROID_SERIAL=emulator-5554
+          "$ANDROID_HOME/emulator/emulator" -avd HealthPhone -port 5554 -accel on -memory 3072 -no-snapshot -no-boot-anim -no-window -no-audio -no-metrics -gpu software > "$RUNNER_TEMP/health-emulator.log" 2>&1 &
+          guest=$!
+          trap 'kill "$guest" 2>/dev/null || true' EXIT
+          deadline=$((SECONDS+240))
+          until timeout 6 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; do
+            kill -0 "$guest" && test "$SECONDS" -lt "$deadline" || { tail -30 "$RUNNER_TEMP/health-emulator.log"; exit 1; }
+            sleep 3
+          done
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb shell settings put global "$setting" 0
+          done
+          timeout 840 python3 -IB -u "$RUNNER_TEMP/qa-upgrade.py" "$RUNNER_TEMP/fixture30.apk" "$RUNNER_TEMP/health-proof"
+      - name: Keep only synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Android-offline-upgrade-30-proof
+          path: ${{ runner.temp }}/health-proof
+          if-no-files-found: warn
+          retention-days: 1
