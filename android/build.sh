@@ -24,10 +24,10 @@ cd "$work"
 mkdir -p out/{ui,classes,dex,compiled} assets src
 cp -R "$project/res" .
 cp "$project/assets"/{index.html,Onest-LICENSE.txt} assets/
-cp "$project/src"/{MainActivity.java,ArchiveFence.java,ApkProvider.java,PaymentCalendar.java,RentalDates.java,RequestQueuePolicy.java,EntryVisibilityPolicy.java} src/
+cp "$project/src"/{MainActivity.java,OperationHistory.java,ServiceRepair.java,ArchiveFence.java,ApkProvider.java,PaymentCalendar.java,RentalDates.java,RequestQueuePolicy.java,EntryVisibilityPolicy.java} src/
 ln -s "$modules" out/node_modules
 cp "$repo/management/app"/{mobile.tsx,model.ts,globals.css,graphics.tsx,subscription.tsx} out/ui/
-cp "$project/src"/{start.tsx,request.ts,features.tsx,Servers.tsx,serverInventory.mjs,archivePending.mjs,Choice.tsx,Panel.tsx,NodeHistory.tsx,nodeHistoryView.mjs,HomeNodes.tsx,ShopPeriodPicker.tsx,Art.tsx,skin.css,fonts.css} out/ui/
+cp "$project/src"/{start.tsx,request.ts,features.tsx,Operations.tsx,Servers.tsx,serverInventory.mjs,archivePending.mjs,Choice.tsx,Panel.tsx,NodeHistory.tsx,nodeHistoryView.mjs,HomeNodes.tsx,ShopPeriodPicker.tsx,Art.tsx,skin.css,fonts.css} out/ui/
 cat "$repo/management/app/request.ts" >> out/ui/request.ts
 sed -i 's/await navigator.clipboard.writeText(created.url)/window.Device.copy(created.url)/;s/placeholder="demo_user"/placeholder="Например, user123"/' out/ui/subscription.tsx
 sed -i 's/target="_blank"/target="_self"/;s/dateText(n.due)/(n.source ? n.due.slice(0,10).split("-").reverse().join(".") : dateText(n.due))/;s/При изменении срока дата пересчитается./Уведомление в Telegram. При изменении срока дата пересчитается./' out/ui/mobile.tsx

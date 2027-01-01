@@ -39,6 +39,7 @@ public final class MainActivity extends Activity {
     // volatile capture cannot see a future epoch during a closed→open transition.
     private volatile long publishedBridgeEpoch=EntryVisibilityPolicy.CLOSED_BRIDGE_EPOCH;
     private void closeBridgeGate(){
+        repair.clearEvidence();
         if(EntryVisibilityPolicy.bridgePublished(publishedBridgeEpoch)){
             publishedBridgeEpoch=EntryVisibilityPolicy.CLOSED_BRIDGE_EPOCH;requestEpoch++;
             final HttpsURLConnection pending=passportConnection;
@@ -64,6 +65,12 @@ public final class MainActivity extends Activity {
     private final ThreadLocal<RequestQueuePolicy.Ticket> executionTicket=new ThreadLocal<>();
     private static final class NotSent extends IOException {}
     private void guardBeforeSend() throws NotSent {
+        ServiceRepair.Plan plan=repairDispatch.get();
+        if(plan!=null){
+            try{
+                if(!plan.fresh()||!repair.registryClear()||!new ServiceRepair.Link(plan).matches(ServiceRepair.Link.load(prefs())))throw new NotSent();
+            }catch(Exception e){throw new NotSent();}
+        }
         RequestQueuePolicy.Ticket ticket=executionTicket.get();
         if(ticket==null||!ticket.canStart(SystemClock.elapsedRealtime(),requestEpoch,bridgeAllowed(ticket.epoch)))
             throw new NotSent();
@@ -181,12 +188,14 @@ public final class MainActivity extends Activity {
         web.setVisibility(View.VISIBLE);web.setAlpha(1f);curtain.setVisibility(View.GONE);
         getWindow().setStatusBarColor(normalTop);getWindow().setNavigationBarColor(normalBottom);
         openBridgeGate();
+        if(repair.showing!=null)web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        repair.resumedOwner();
         if(web.getUrl()!=null)notifyEntryLockChanged();
         if(web.getUrl()==null)web.loadUrl(HOME+pending);
         else if(!pending.isEmpty())web.evaluateJavascript("location.hash="+JSONObject.quote(pending),null);
         pending="";
     }
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);readLink(i);if(unlocked)updatePresentation();}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);repair.abandon();readLink(i);if(unlocked)updatePresentation();}
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private void makeCurtain(FrameLayout root){
         // All translucent decoration sits ABOVE the opaque theme-owned cover,
@@ -290,6 +299,7 @@ public final class MainActivity extends Activity {
             coverContent(!unlocked);
         }
         if(!ready)return;
+        if(repair.challengePlan!=null){maskContent();return;}
         if(!protect){
             clearSoftFocusLoss();
             if(verifying||credentialInFlight||grantOnResume)clearChallenge();
@@ -412,6 +422,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int r,int result,Intent i){
         super.onActivityResult(r,result,i);
+        if(repair.result(r,result))return;
         if(EntryVisibilityPolicy.legacyResultMatches(verifying,credentialInFlight,
                 r,legacyRequestCode,legacyRequestGeneration,generation)){
             long id=legacyRequestGeneration;clearLegacyRequest();
@@ -430,8 +441,8 @@ public final class MainActivity extends Activity {
                 EntryVisibilityPolicy.lossTime(softFocusLostAt,SystemClock.elapsedRealtime()));
         clearSoftFocusLoss();unlocked=false;requestEpoch++;maskContent();
     }
-    @Override public void onBackPressed(){if(!unlocked){finish();return;}web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
-    @Override protected void onDestroy(){closeBridgeGate();clearSoftFocusLoss();clearChallenge();requestEpoch++;queue.shutdownNow();summaryReader.shutdownNow();passportWatch.shutdown();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
+    @Override public void onBackPressed(){if(repair.showing!=null){repair.dismiss("Запуск отменён.");return;}if(!unlocked){finish();return;}web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
+    @Override protected void onDestroy(){repair.abandon();closeBridgeGate();clearSoftFocusLoss();clearChallenge();requestEpoch++;queue.shutdownNow();summaryReader.shutdownNow();passportWatch.shutdown();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
     private static String base(byte[] data){return Base64.encodeToString(data,Base64.NO_WRAP);}
     private Object execute(String request) throws Exception{
         guardBeforeSend();
@@ -453,6 +464,8 @@ public final class MainActivity extends Activity {
         c.setRequestMethod("POST");c.setDoOutput(true);c.setInstanceFollowRedirects(false);
         boolean passport="serverPassports".equals(msg.optString("op")) || "serviceRepairAvailability".equals(msg.optString("op"));
         boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op"));
+        boolean nativeRepair=ServiceRepair.reserved(msg.optString("op"));
+        if(ServiceRepair.EXECUTE.equals(msg.optString("op"))&&repairDispatch.get()==null)throw new NotSent();
         c.setConnectTimeout(summary?3500:8000);c.setReadTimeout(summary?6000:20000);
         c.setRequestProperty("Content-Type","application/json");
         c.setFixedLengthStreamingMode(body.length);
@@ -475,7 +488,7 @@ public final class MainActivity extends Activity {
             if(passport)guardPassportRead();
             try(InputStream in=code>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;
-                int limit=passport?131072:summary?65536:2000000;
+                int limit=nativeRepair?4096:passport?131072:summary?65536:2000000;
                 for(;;){
                     if(passport)guardPassportRead();
                     n=in.read(buf);
@@ -484,9 +497,9 @@ public final class MainActivity extends Activity {
                     if(n>limit-data.size())throw new IOException();
                     data.write(buf,0,n);
                 }
-                if(summary && (code!=200||!bridgeAllowed(executionTicket.get().epoch)))throw new IOException();
+                if((summary||nativeRepair) && (code!=200||!bridgeAllowed(executionTicket.get().epoch)))throw new IOException();
                 // Preserve the complete document for the strict parser in the broker.
-                if(passport)return StandardCharsets.UTF_8.newDecoder()
+                if(passport||nativeRepair)return StandardCharsets.UTF_8.newDecoder()
                     .decode(java.nio.ByteBuffer.wrap(data.toByteArray())).toString();
                 return new JSONTokener(data.toString("UTF-8")).nextValue();
             }
@@ -614,7 +627,246 @@ public final class MainActivity extends Activity {
                 !archives().current(archiveDispatch.get(),msg.optJSONObject("body")))throw new NotSent();
     }
     private ArchiveFence archives(){return new ArchiveFence(getNoBackupFilesDir());}
+    private final RepairFlow repair=new RepairFlow();
+    private interface RepairResponse { void accept(String text); }
+
+    /**
+     * Fresh, single-use intent. Only this native state machine owns the executable
+     * request. The WebView can ask to inspect one row or refresh a stored status.
+     */
+    private final class RepairFlow {
+        private ServiceRepair.Evidence evidence;
+        private ServiceRepair.Plan showing,challengePlan,approved;
+        private int credentialCode=-1;
+        private long approvalTime;
+        private ScrollView sheet;
+        private volatile boolean busy;
+        private volatile String notice="";
+        private final Runnable expire=()->{
+            if(showing!=null){
+                if(showing.fresh())tick();
+                else dismiss("Срок плана истёк. Проверьте остановку ещё раз.");
+            }
+        };
+        private void tick(){entryHandler.postDelayed(expire,500);}
+        private boolean onServers(){return (HOME+"#servers").equals(web.getUrl());}
+        private void changed(){
+            if(bridgeAllowedOnMain(publishedBridgeEpoch))
+                web.evaluateJavascript("window.dispatchEvent(new Event('repairStateChanged'))",null);
+        }
+        private void finished(String message){busy=false;notice=message;changed();}
+        private void clearEvidence(){
+            evidence=null;
+            if(showing!=null)dismiss("Подтверждение закрыто. Сверьте остановку повторно.");
+        }
+        private void abandon(){
+            clearEvidence();approved=null;challengePlan=null;credentialCode=-1;
+        }
+        private void observed(String text){
+            evidence=null;
+            if(!onServers()||busy||showing!=null||challengePlan!=null||approved!=null)return;
+            try{evidence=new ServiceRepair.Evidence(text);}catch(Exception ignored){}
+        }
+        private String visibleState(){
+            try{
+                ServiceRepair.Link saved=ServiceRepair.Link.load(prefs());
+                JSONObject view=new JSONObject().put("busy",busy).put("notice",notice);
+                if(saved!=null)view.put("ref",saved.id.substring(0,12)).put("status",saved.status).put("at",saved.at);
+                return view.toString();
+            }catch(Exception e){return "!";}
+        }
+        private boolean registryClear(){
+            return prefs().getString(OperationHistory.REGISTRY,"").isEmpty();
+        }
+        private void prepare(String row,String revision,long passport){
+            if(busy||showing!=null||challengePlan!=null||approved!=null||!onServers())return;
+            final ServiceRepair.Evidence proof=evidence;
+            evidence=null;
+            try{
+                if(!hasCredential()){finished("Для запуска требуется системная защита телефона.");return;}
+                if(!registryClear()||ServiceRepair.Link.load(prefs())!=null){
+                    finished("Сначала сверьте незавершённое действие.");return;
+                }
+                if(proof==null||!proof.fresh()||!proof.row.equals(row)||!proof.revision.equals(revision)||proof.passport!=passport){
+                    finished("Нет свежей проверки для этой ноды.");return;
+                }
+                busy=true;notice="Запрашиваем план запуска…";changed();
+                post(ServiceRepair.PREPARE,proof.request(),null,raw->{
+                    try{
+                        ServiceRepair.Plan plan=new ServiceRepair.Plan(raw,proof);
+                        if(!onServers()||!registryClear()||ServiceRepair.Link.load(prefs())!=null)
+                            throw new IOException();
+                        present(plan);
+                    }catch(Exception e){finished("План запуска не подтверждён. Служба не запускалась.");}
+                });
+            }catch(Exception e){finished("Не удалось проверить сохранённые действия.");}
+        }
+        private TextView line(LinearLayout content,String text,int size){
+            TextView label=new TextView(MainActivity.this);
+            label.setText(text);label.setTextSize(size);label.setTextColor(0xffeff2fa);
+            label.setPadding(0,dp(8),0,dp(8));
+            content.addView(label,new LinearLayout.LayoutParams(-1,-2));return label;
+        }
+        private Button action(LinearLayout content,String text){
+            Button button=new Button(MainActivity.this);
+            button.setText(text);button.setAllCaps(false);button.setMinHeight(dp(52));
+            button.setFilterTouchesWhenObscured(true);
+            content.addView(button,new LinearLayout.LayoutParams(-1,-2));return button;
+        }
+        private void present(ServiceRepair.Plan plan){
+            showing=plan;busy=false;notice="";
+            FrameLayout root=(FrameLayout)web.getParent();
+            sheet=new ScrollView(MainActivity.this);
+            sheet.setFillViewport(true);sheet.setBackgroundColor(protectedTop);
+            sheet.setClickable(true);sheet.setFilterTouchesWhenObscured(true);
+            LinearLayout content=new LinearLayout(MainActivity.this);
+            content.setOrientation(LinearLayout.VERTICAL);content.setGravity(Gravity.CENTER_VERTICAL);
+            content.setPadding(dp(24),dp(28),dp(24),dp(28));
+            line(content,"Подтверждение запуска",23);
+            line(content,"Роль · VPN на тестовой ноде",17);
+            line(content,"ID объекта · "+plan.evidence.row,14).setTypeface(android.graphics.Typeface.MONOSPACE);
+            line(content,"Один запуск остановленной службы. При восстановлении через эту ноду снова может пойти трафик. Автоповтора нет.",16);
+            line(content,"Сеть, DNS, другие ноды и аренда не меняются. Автоматический откат не гарантирован.",15);
+            String until=android.text.format.DateFormat.format("HH:mm:ss",plan.deadline()*1000).toString();
+            line(content,"План "+plan.hash.substring(0,12)+" · до "+until,14);
+            action(content,"Подтвердить в Android").setOnClickListener(v->authenticate(plan));
+            action(content,"Отмена").setOnClickListener(v->dismiss("Запуск отменён."));
+            sheet.addView(content,new ScrollView.LayoutParams(-1,-2));
+            web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            root.addView(sheet,root.indexOfChild(curtain),new FrameLayout.LayoutParams(-1,-1));
+            sheet.requestFocus();tick();
+        }
+        private void dismiss(String message){
+            showing=null;entryHandler.removeCallbacks(expire);
+            if(sheet!=null&&sheet.getParent()!=null)((ViewGroup)sheet.getParent()).removeView(sheet);
+            sheet=null;
+            if(bridgeAllowedOnMain(publishedBridgeEpoch))web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            finished(message);
+        }
+        private void authenticate(ServiceRepair.Plan plan){
+            if(showing!=plan||!plan.fresh()||!bridgeAllowedOnMain(publishedBridgeEpoch)||!onServers()){
+                dismiss("План больше не действует.");return;
+            }
+            try{
+                if(!hasCredential()||!registryClear()||ServiceRepair.Link.load(prefs())!=null)throw new IOException();
+                Intent auth=getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent(
+                    "Подтвердите запуск VPN","Нода "+plan.evidence.row.substring(0,12)+" · план "+plan.hash.substring(0,12));
+                if(auth==null)throw new IOException();
+                int code=reserveLegacyRequest();
+                if(code<0)throw new IOException();
+                dismiss("");
+                credentialCode=code;challengePlan=plan;
+                maskContent();
+                startActivityForResult(auth,code);
+            }catch(Exception e){
+                challengePlan=null;credentialCode=-1;
+                dismiss("Системное подтверждение недоступно.");updatePresentation();
+            }
+        }
+        private boolean result(int code,int outcome){
+            if(challengePlan==null||credentialCode!=code)return false;
+            ServiceRepair.Plan plan=challengePlan;
+            challengePlan=null;credentialCode=-1;
+            if(outcome==RESULT_OK&&plan.fresh()&&hasCredential()&&onServers()&&!isFinishing()&&!isDestroyed()){
+                approved=plan;approvalTime=SystemClock.elapsedRealtime();
+                grantOnResume=true;grantAt=approvalTime;
+            }else notice="Запуск не подтверждён. Повтор не выполнялся.";
+            updatePresentation();
+            return true;
+        }
+        private void resumedOwner(){
+            ServiceRepair.Plan plan=approved;
+            if(plan==null)return;
+            approved=null;
+            try{
+                if(busy||!onServers()||!pending.isEmpty()||!hasCredential()||!registryClear()||
+                   !EntryVisibilityPolicy.freshGrant(true,approvalTime,SystemClock.elapsedRealtime())||!plan.fresh())
+                    throw new IOException();
+                ServiceRepair.Link link=new ServiceRepair.Link(plan);
+                JSONObject body=plan.execution();
+                if(!link.save(prefs(),true))throw new IOException();
+                busy=true;notice="Запуск подтверждён. Проверяем результат…";changed();
+                post(ServiceRepair.EXECUTE,body,plan,raw->received(link,raw,ServiceRepair.EXECUTE));
+            }catch(Exception e){finished("Запрос запуска не отправлен. Проверьте состояние операции.");}
+        }
+        private void refresh(){
+            if(busy||showing!=null||challengePlan!=null||approved!=null)return;
+            try{
+                ServiceRepair.Link saved=ServiceRepair.Link.load(prefs());
+                if(saved==null){changed();return;}
+                busy=true;notice="Уточняем результат без повторного запуска…";changed();
+                query(saved,ServiceRepair.STATUS);
+            }catch(Exception e){finished("Сохранённая ссылка не подтверждена. Запуск заблокирован.");}
+        }
+        private void query(ServiceRepair.Link link,String op)throws Exception{
+            post(op,link.query(),null,raw->received(link,raw,op));
+        }
+        private void received(ServiceRepair.Link sent,String raw,String op){
+            try{
+                ServiceRepair.Link next=null;
+                try{next=sent.result(raw);}catch(Exception failed){
+                    if(ServiceRepair.EXECUTE.equals(op)){query(sent,ServiceRepair.STATUS);return;}
+                    if(ServiceRepair.STATUS.equals(op)){query(sent,ServiceRepair.RECOVER);return;}
+                }
+                if(next==null||!next.save(prefs(),false))throw new IOException();
+                if(ServiceRepair.terminal(next.status)){
+                    finished("COMMITTED".equals(next.status)?"CONTROL подтвердил восстановление VPN.":
+                             "ROLLED_BACK".equals(next.status)?"CONTROL подтвердил возврат службы.":"CONTROL отклонил запуск.");
+                    return;
+                }
+                if(!"HOLD".equals(next.status)&&!ServiceRepair.RECOVER.equals(op)){
+                    query(next,ServiceRepair.EXECUTE.equals(op)?ServiceRepair.STATUS:ServiceRepair.RECOVER);
+                    return;
+                }
+                finished("Результат ещё не подтверждён. Новый запуск заблокирован.");
+            }catch(Exception e){finished("Нет подтверждения результата. Проверьте состояние без повторного запуска.");}
+        }
+        private void post(String op,JSONObject body,ServiceRepair.Plan plan,RepairResponse callback)throws Exception{
+            final long epoch=publishedBridgeEpoch;
+            if(!bridgeAllowedOnMain(epoch))throw new IOException();
+            final String payload=new JSONObject().put("op",op).put("method","POST").put("body",body).toString();
+            final RequestQueuePolicy.Ticket ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),
+                    RequestQueuePolicy.DEFAULT_MS,epoch,false);
+            queue.execute(()->{
+                String data=null;
+                executionTicket.set(ticket);
+                if(plan!=null)repairDispatch.set(plan);
+                try{
+                    guardBeforeSend();
+                    data=execute(payload).toString();
+                }catch(Exception ignored){}finally{repairDispatch.remove();executionTicket.remove();}
+                final String reply=data;
+                runOnUiThread(()->{
+                    if(!bridgeAllowedOnMain(epoch)){
+                        finished(plan!=null||!ServiceRepair.PREPARE.equals(op)?
+                            "Сверьте состояние после входа. Повторного запуска не будет.":"Подтверждение закрыто.");
+                    }else callback.accept(reply);
+                });
+            });
+        }
+    }
+
+    private final ThreadLocal<ServiceRepair.Plan> repairDispatch=new ThreadLocal<>();
+
     public final class Bridge{
+        @JavascriptInterface public String localOperationHistory(){
+            return bridgeAllowed(publishedBridgeEpoch)?OperationHistory.read(prefs()):"!";
+        }
+        @JavascriptInterface public String serviceRepairView(){
+            return bridgeAllowed(publishedBridgeEpoch)?repair.visibleState():"!";
+        }
+        @JavascriptInterface public void inspectRepair(String row,String revision,long passport){
+            final long epoch=publishedBridgeEpoch;
+            if(bridgeAllowed(epoch))runOnUiThread(()->{
+                if(bridgeAllowedOnMain(epoch))repair.prepare(row,revision,passport);
+            });
+        }
+        @JavascriptInterface public void reconcileRepair(){
+            final long epoch=publishedBridgeEpoch;
+            if(bridgeAllowed(epoch))runOnUiThread(()->{
+                if(bridgeAllowedOnMain(epoch))repair.refresh();
+            });
+        }
         @JavascriptInterface public String archivePending(){
             return unlocked?archives().pending():"!";
         }
@@ -695,8 +947,14 @@ public final class MainActivity extends Activity {
         private JSONObject checkedControlPending(String payload) throws JSONException {
             if(payload==null || payload.length()>4096 || payload.isEmpty())return null;
             JSONObject input=new JSONObject(payload);
-            if(input.length()!=12 || !(input.opt("schema") instanceof Integer) || input.getInt("schema")!=1 ||
-                !(input.opt("port") instanceof Integer))return null;
+            if(!(input.opt("schema") instanceof Integer)||!(input.opt("port") instanceof Integer))return null;
+            int schema=input.getInt("schema");
+            if(schema==2){
+                Object at=input.opt("preparedAt");
+                if(input.length()!=14||!(input.opt("neighbours") instanceof String)||
+                    !input.getString("neighbours").matches("[a-f0-9]{64}")||
+                    (!(at instanceof Integer)&&!(at instanceof Long))||input.getLong("preparedAt")<=0)return null;
+            }else if(schema!=1||input.length()!=12)return null;
             String[] strings={"operation","confirmAction","planHash","nonce","alias","address","rosterRevision","enrollmentId","serverId","outcome"};
             for(String key:strings)if(!(input.opt(key) instanceof String))return null;
             String op=input.getString("operation"),confirm=input.getString("confirmAction");
@@ -714,9 +972,19 @@ public final class MainActivity extends Activity {
                 if(!"DETACH_CONTROL_REGISTRATION_ONLY".equals(confirm) || !server.matches("[a-f0-9]{64}") || !enrollment.isEmpty())return null;
             }else return null;
             if(!"UNKNOWN".equals(outcome) && !"HOLD".equals(outcome) && !"COMMITTED".equals(outcome) && !"ROLLED_BACK".equals(outcome))return null;
-            JSONObject result=new JSONObject().put("schema",1).put("port",port);
+            JSONObject result=new JSONObject().put("schema",schema).put("port",port);
+            if(schema==2)result.put("neighbours",input.getString("neighbours")).put("preparedAt",input.getLong("preparedAt"));
             for(String key:strings)result.put(key,input.getString(key));
             return result;
+        }
+        @JavascriptInterface public String registryHash(String rows){
+            if(!bridgeAllowed(publishedBridgeEpoch)||rows==null||rows.length()>400000)return "";
+            try{
+                StringBuilder hash=new StringBuilder(64);
+                for(byte b:MessageDigest.getInstance("SHA-256").digest(rows.getBytes(StandardCharsets.UTF_8)))
+                    hash.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+                return hash.toString();
+            }catch(GeneralSecurityException e){return "";}
         }
         @JavascriptInterface public synchronized String controlRegistryPending(){
             if(!unlocked)return "";
@@ -740,18 +1008,19 @@ public final class MainActivity extends Activity {
                     String before=prior.getString("outcome"),after=next.getString("outcome");
                     if(("COMMITTED".equals(before)||"ROLLED_BACK".equals(before))&&!before.equals(after))return false;
                     if("HOLD".equals(before)&&"UNKNOWN".equals(after))return false;
-                }else if(!"UNKNOWN".equals(next.getString("outcome")))return false;
+                }else if(!"UNKNOWN".equals(next.getString("outcome"))||next.getInt("schema")!=2)return false;
                 return prefs().edit().putString("control.registry.pending.v1",next.toString()).commit();
             }catch(JSONException | RuntimeException failure){return false;}
         }
         @JavascriptInterface public synchronized boolean clearControlRegistryPending(String planHash,String nonce){
-            if(!unlocked || planHash==null || nonce==null || !planHash.matches("[a-f0-9]{64}") || !nonce.matches("[a-f0-9]{32}"))return false;
+            if(!bridgeAllowed(publishedBridgeEpoch) || planHash==null || nonce==null || !planHash.matches("[a-f0-9]{64}") || !nonce.matches("[a-f0-9]{32}"))return false;
             try{
                 JSONObject prior=checkedControlPending(prefs().getString("control.registry.pending.v1",""));
                 if(prior==null || !planHash.equals(prior.getString("planHash")) || !nonce.equals(prior.getString("nonce")))return false;
                 String outcome=prior.getString("outcome");
                 if(!"COMMITTED".equals(outcome) && !"ROLLED_BACK".equals(outcome))return false;
-                return prefs().edit().remove("control.registry.pending.v1").commit();
+                return OperationHistory.finish(prefs(),"control.registry.pending.v1",prior.getString("operation"),
+                        planHash.substring(0,12),outcome,System.currentTimeMillis()/1000);
             }catch(JSONException | RuntimeException failure){return false;}
         }
 
@@ -856,7 +1125,7 @@ public final class MainActivity extends Activity {
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             final ArchiveFence.Grant archiveGrant;
             final String raw;
-            final boolean summary,passport;
+            final boolean summary,passport,availability;
             final RequestQueuePolicy.Ticket ticket;
             try{
                 if(value==null||value.length()>30000)throw new NotSent();
@@ -866,6 +1135,8 @@ public final class MainActivity extends Activity {
                 String method=msg.optString("method","GET");
                 if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
                 String operation=msg.optString("op");
+                if(!(msg.opt("op") instanceof String)||ServiceRepair.reserved(operation))throw new NotSent();
+                availability=ServiceRepair.AVAILABILITY.equals(operation);
                 passport="serverPassports".equals(operation) || "serviceRepairAvailability".equals(operation);
                 summary=passport || "healthSummary".equals(operation) || "recoveryCatalog".equals(operation);
                 if((operation.startsWith("serviceRepairAvailability") || operation.startsWith("serverPassports") || operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog")) && (!summary || !"GET".equals(msg.opt("method"))
@@ -901,9 +1172,12 @@ public final class MainActivity extends Activity {
                     }finally{archiveDispatch.remove();executionTicket.remove();}
                     if(passport){
                         final String result=reply;
-                        runOnUiThread(()->answer(id,ticket.passportRemaining(SystemClock.elapsedRealtime(),
-                                requestEpoch,bridgeAllowedOnMain(epoch))>0?result:
-                                localError("READ_FAILED","Проверьте паспорт после входа.")));
+                        runOnUiThread(()->{
+                            boolean fresh=ticket.passportRemaining(SystemClock.elapsedRealtime(),
+                                    requestEpoch,bridgeAllowedOnMain(epoch))>0;
+                            if(fresh&&availability)repair.observed(result);
+                            answer(id,fresh?result:localError("READ_FAILED","Проверьте паспорт после входа."));
+                        });
                     }else answer(id,reply);
                 });
             }catch(RejectedExecutionException e){answer(id,localError("NOT_SENT","Очередь занята. Запрос не отправлен."));}

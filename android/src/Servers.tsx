@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
 import {SectionHelp} from './Health'
+import {RepairAction,RepairSummary} from './Operations'
 import {armArchive,loadArchive,resolveArchive} from './archivePending.mjs'
 import {inspectRegistration,inspectServerPassport,inspectServiceStop,passportElapsed,passportRemaining} from './serverInventory.mjs'
 import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOwnedAliasSuffix,controlOwnedAlias,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
@@ -664,6 +665,11 @@ function CheckStoppedService({view:survey,roster,rowId,disabled}){
   <button type="button" className="small" disabled={disabled||result?.busy||navigator.onLine===false} onClick={verifyStop}>Проверить остановку VPN</button>
   {result&&<small role="status">{result.message}</small>}
   {result?.first&&<small>Наблюдения · {timestamp(result.first)} и {timestamp(result.second)}</small>}
+  {result?.first&&survey.item?.surveyedAt&&survey.item.containers?.includes('vpn')&&
+    <RepairAction disabled={disabled} rowId={rowId} revision={roster.sourceRevision} passport={survey.checkedAt}
+     valid={()=>!active.current&&!!passportRemaining(result.ticket,result.expiresAt,Date.now(),performance.now())&&
+       !!passportRemaining(survey.ticket,survey.expiresAt,Date.now(),performance.now())}/>}
+
  </>
 }
 
@@ -831,6 +837,7 @@ function nativeControlPending(){
   return {value,available:true,invalid:!value}
  }catch{return {value:null,available:false,invalid:true}}
 }
+const registryHash=(text:string)=>window.Device.registryHash(text)
 function newControlNonce(){
  const bytes=new Uint8Array(16)
  crypto.getRandomValues(bytes)
@@ -893,13 +900,13 @@ function PendingControlPanel({pending,invalid,busy,check}: {pending:ControlPendi
  if(invalid)return <section className="card stack"><small role="alert">Сохранённая локальная запись операции не подтверждена. Новая регистрация или удаление регистрации заблокированы.</small></section>
  if(!pending)return null
  const state=pending.outcome==='COMMITTED'?'CONTROL подтвердил операцию. Ожидается новый реестр.':
-  pending.outcome==='ROLLED_BACK'?'CONTROL отменил изменения.':
+  pending.outcome==='ROLLED_BACK'?'CONTROL сообщил об откате. Ждём сверки исходного реестра.':
   pending.outcome==='HOLD'?'CONTROL остановил операцию: требуется подтверждение состояния.':'Результат операции пока неизвестен.'
  return <section className="card stack controlRegistrationPanel" aria-label="Незавершённая проверка операции CONTROL">
   <h2>{pending.operation==='add'?'Регистрация CONTROL':'Отвязка от CONTROL'}</h2>
   <b>{pending.alias} · {endpointText(pending.address,pending.port)}</b>
   <small role="status">{state} Запись операции сохранена. Повтор записи не выполняется.</small>
-  <button type="button" className="small" disabled={busy} onClick={check}>{pending.outcome==='COMMITTED'?'Проверить реестр':pending.outcome==='ROLLED_BACK'?'Завершить проверку':'Проверить состояние'}</button>
+  <button type="button" className="small" disabled={busy} onClick={check}>{['COMMITTED','ROLLED_BACK'].includes(pending.outcome)?'Проверить реестр':'Проверить состояние'}</button>
  </section>
 }
 
@@ -1000,6 +1007,7 @@ export function Servers({route}: {route?: string}) {
  const [nativeChoice,setNativeChoice]=useState<{operation:'add'|'detach',id:string}|null>(null)
  const [pendingState,setPendingState]=useState(nativeControlPending)
  const pendingControl=useRef<ControlPending|null>(pendingState.value)
+ const registryEpoch=useRef(0)
  const [registryNotice,setRegistryNotice]=useState('')
  const sequence = useRef(0)
  const polling = useRef(false)
@@ -1290,30 +1298,30 @@ export function Servers({route}: {route?: string}) {
    return result
   }finally{mutation.current=false;interruptedMutation.current=false;if(mounted.current)setBusy(false)}
  }
- function markRegistryVerified(pending:ControlPending){
-  if(pendingControl.current?.planHash!==pending.planHash||pendingControl.current?.nonce!==pending.nonce||pendingControl.current?.outcome!=='COMMITTED')return
-  const endpoint=endpointText(pending.address,pending.port)
-  if(!clearPending(pending)){
-   setRegistryNotice('Реестр подтвердил результат, но локальная отметка ещё не очищена. Проверьте реестр повторно.')
-   return
-  }
-  setRegistryNotice(pending.operation==='add'?
-   'Регистрация '+pending.alias+' ('+endpoint+') подтверждена актуальным реестром CONTROL.':
-   'Регистрация '+pending.alias+' ('+endpoint+') удалена из CONTROL. VPS, панель, DNS и провайдер не изменены.')
- }
  async function verifyNativeReadback(pending:ControlPending){
-  if(controlRosterReadback(pending,control.raw,Math.floor(Date.now()/1000))){markRegistryVerified(pending);return}
+  // Never reuse a cached or pre-commit read, even if its revision matches a rollback.
+  const epoch=registryEpoch.current
+  const current=()=>mounted.current&&registryEpoch.current===epoch&&pendingControl.current===pending&&
+   !document.hidden&&navigator.onLine!==false
+  if(!current())return
   try{
-   const next=await readFresh('controlServerRoster',null,35000)
-   if(!mounted.current||document.hidden||navigator.onLine===false)return
-   control.accept(next)
-   if(!controlRosterReadback(pending,next,Math.floor(Date.now()/1000))){
-    setRegistryNotice('CONTROL подтвердил операцию, но новый реестр ещё не подтвердил точную регистрацию. Повтор записи не выполняется.')
+   const next=await readFresh('controlServerRoster',null,35000,current)
+   if(!current())return
+   const checked=control.accept(next)
+   if(!controlRosterReadback(pending,checked,Math.floor(Date.now()/1000),registryHash)){
+    setRegistryNotice('Свежий реестр ещё не подтвердил результат. Запись операции сохранена. Проверьте реестр повторно.')
     return
    }
-   markRegistryVerified(pending)
+   if(!current()||!clearPending(pending)){
+    setRegistryNotice('Реестр подтверждён, но локальная отметка ещё не очищена. Проверьте реестр повторно.')
+    return
+   }
+   const endpoint=endpointText(pending.address,pending.port)
+   setRegistryNotice(pending.outcome==='ROLLED_BACK'?'Откат подтверждён. Исходная регистрация сверена с CONTROL.':
+    pending.operation==='add'?'Регистрация '+pending.alias+' ('+endpoint+') подтверждена актуальным реестром CONTROL.':
+    'Регистрация '+pending.alias+' ('+endpoint+') удалена из CONTROL. VPS, панель, DNS и провайдер не изменены.')
   }catch{
-   if(mounted.current)setRegistryNotice('Не удалось получить подтверждённый новый реестр CONTROL. Повтор записи не выполняется.')
+   if(current())setRegistryNotice('Не удалось получить подтверждённый новый реестр CONTROL. Повтор записи не выполняется.')
   }
  }
  async function finishNativeOutcome(pending:ControlPending,outcome:'COMMITTED'|'ROLLED_BACK'|'HOLD'){
@@ -1322,10 +1330,9 @@ export function Servers({route}: {route?: string}) {
    if(mounted.current)setRegistryNotice('Не удалось сохранить результат локально. При следующем входе проверим состояние по прежнему идентификатору.')
    return
   }
-  if(outcome==='COMMITTED'){await verifyNativeReadback(updated);return}
-  if(outcome==='ROLLED_BACK'){
-   if(mounted.current&&clearPending(updated))setRegistryNotice('CONTROL отменил изменения. Регистрация не изменена.')
-   if(mounted.current)control.refresh()
+  // keepPending normalizes and stores a new immutable object.
+  if(outcome==='COMMITTED'||outcome==='ROLLED_BACK'){
+   if(pendingControl.current)await verifyNativeReadback(pendingControl.current)
    return
   }
   if(mounted.current)setRegistryNotice('CONTROL остановил операцию. Требуется проверка состояния; повтор записи не выполняется.')
@@ -1351,7 +1358,7 @@ export function Servers({route}: {route?: string}) {
   }
   let nonce=''
   try{nonce=newControlNonce()}catch{setRegistryNotice('Не удалось создать безопасный идентификатор операции. Запись не отправлена.');return}
-  const request=controlCommitRequest(plan,actual,control.raw,Math.floor(Date.now()/1000),nonce)
+  const request=controlCommitRequest(plan,actual,control.raw,Math.floor(Date.now()/1000),nonce,registryHash)
   if(!request){setRegistryNotice('План или разрешение CONTROL устарели. Запись не отправлена.');return}
   mutation.current=true;interruptedMutation.current=false;setBusy(true);setRegistryNotice('')
   if(!keepPending(request.pending)){
@@ -1377,20 +1384,28 @@ export function Servers({route}: {route?: string}) {
   if(!pending||mutation.current||navigator.onLine===false||document.hidden)return
   mutation.current=true;interruptedMutation.current=false;setBusy(true);setRegistryNotice('')
   try{
-   if(pending.outcome==='COMMITTED')await verifyNativeReadback(pending)
-   else if(pending.outcome==='ROLLED_BACK'){
-    if(clearPending(pending)){setRegistryNotice('CONTROL отменил изменения. Регистрация не изменена.');control.refresh()}
-   }else await readNativeStatus(pending)
+   if(pending.outcome==='COMMITTED'||pending.outcome==='ROLLED_BACK')await verifyNativeReadback(pending)
+   else await readNativeStatus(pending)
   }finally{
    mutation.current=false;interruptedMutation.current=false
    if(mounted.current)setBusy(false)
   }
  }
- useEffect(()=>{if(pendingControl.current&&!document.hidden&&navigator.onLine!==false)void checkNativePending()},[])
  useEffect(()=>{
-  const pending=pendingControl.current
-  if(pending?.outcome==='COMMITTED'&&controlRosterReadback(pending,control.raw,Math.floor(Date.now()/1000)))markRegistryVerified(pending)
- },[control.raw?.sourceRevision,pendingValue?.outcome])
+  const reconcile=()=>{
+   ++registryEpoch.current
+   if(pendingControl.current&&!document.hidden&&navigator.onLine!==false)void checkNativePending()
+  }
+  reconcile()
+  const events=['offline','online','entryLockChanged','pagehide']
+  document.addEventListener('visibilitychange',reconcile)
+  for(const name of events)window.addEventListener(name,reconcile)
+  return ()=>{
+   ++registryEpoch.current
+   document.removeEventListener('visibilitychange',reconcile)
+   for(const name of events)window.removeEventListener(name,reconcile)
+  }
+ },[])
  useEffect(()=>{
   if(!nativeChoice)return
   if(nativeChoice.operation==='add'&&route!==nativeChoice.id)setNativeChoice(null)
@@ -1442,6 +1457,7 @@ export function Servers({route}: {route?: string}) {
       busy?'Выполняется действие.':item&&archivePending.has(item.id)?'Архивирование пока не подтверждено.':
       nativeChoice?'Открыта проверка регистрации.':stale||offline?'Свежий статус не получен.':loading?'Обновление статуса.':'Последний ответ получен.'}
     read={refreshAll} label="Обновить статус" disabled={busy||loading||control.loading||offline}/>
+  {!route&&<RepairSummary/>}
   <ControlSummary control={control} disabled={busy||loading||control.loading||offline} refresh={refreshAll} showPassport={!route}/>
   {unavailable&&<p className="error" role="alert">Подготовка VPS: {unavailable} {currentSnapshot&&'Показаны сохранённые записи подготовки.'}</p>}
   {currentSnapshot?.enabled===false&&!stale&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}

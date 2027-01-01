@@ -329,7 +329,10 @@ const pendingOutcomes=new Set(['UNKNOWN','HOLD','COMMITTED','ROLLED_BACK'])
 export function normalizeControlPending(value){
  let v=value
  try{if(typeof value==='string')v=JSON.parse(value)}catch{return null}
- if(!exactFields(v,pendingFields)||v.schema!==1||!Object.prototype.hasOwnProperty.call(nativeActions,v.operation)||
+ const sealed=v?.schema===2
+ if(!exactFields(v,sealed?[...pendingFields,'neighbours','preparedAt']:pendingFields)||
+    (sealed?(!revision(v.neighbours)||!validEpoch(v.preparedAt)):v.schema!==1)||
+    !Object.prototype.hasOwnProperty.call(nativeActions,v.operation)||
     v.confirmAction!==nativeActions[v.operation]||!revision(v.planHash)||!workflowId(v.nonce)||
     !revision(v.rosterRevision)||!literalIp(v.address)||!Number.isInteger(v.port)||v.port<1||v.port>65535||
     !pendingOutcomes.has(v.outcome))return null
@@ -345,10 +348,23 @@ export function makeControlPending(plan,target,nonce){
   planHash:plan.planHash,nonce,alias:plan.alias,address:plan.address,port:plan.port,
   rosterRevision:plan.rosterRevision,enrollmentId:target.enrollmentId,serverId:target.serverId,outcome:'UNKNOWN'})
 }
-export function controlCommitRequest(plan,target,roster,nowSec,nonce){
+// Preserve a single digest, never the addresses or names of other machines.
+// Observations and short-lived permissions legitimately change between reads.
+function neighbourDigest(rows,skip,hash){
+ try{
+  const stable=rows.filter(x=>x.id!==skip).map(x=>[x.id,x.alias,x.address,x.port,x.routeKind,x.managementAdmission])
+  stable.sort((a,b)=>a[0]<b[0]?-1:a[0]===b[0]?0:1)
+  const digest=hash(JSON.stringify(stable))
+  return revision(digest)?digest:null
+ }catch{return null}
+}
+export function controlCommitRequest(plan,target,roster,nowSec,nonce,hash){
  if(!plan||plan.planHash!==roster?.capabilityProofRevision||!controlPlanRequest(target,plan?.alias,roster,nowSec)||!normalizeControlPlan({status:'PREPARED',plan},target,plan?.alias,nowSec))return null
  const pending=makeControlPending(plan,target,nonce)
- return pending?{body:{planHash:pending.planHash,nonce:pending.nonce,confirmAction:pending.confirmAction},pending}:null
+ const neighbours=pending&&neighbourDigest(roster.items,pending.serverId,hash)
+ if(!neighbours)return null
+ return {body:{planHash:pending.planHash,nonce:pending.nonce,confirmAction:pending.confirmAction},
+  pending:{...pending,schema:2,neighbours,preparedAt:nowSec}}
 }
 export function normalizeControlOutcome(response){
  if(!response||!['COMMITTED','ROLLED_BACK','HOLD'].includes(response.status))return null
@@ -360,12 +376,25 @@ export function controlStatusRequest(pending){
  const value=normalizeControlPending(pending)
  return value&&value.outcome!=='COMMITTED'&&value.outcome!=='ROLLED_BACK'?{planHash:value.planHash,nonce:value.nonce}:null
 }
-export function controlRosterReadback(pending,raw,nowSec){
+export function controlRosterReadback(pending,raw,nowSec,hash){
  const v=normalizeControlPending(pending),roster=normalizeControlRoster(raw,nowSec)
- if(!v||v.outcome!=='COMMITTED'||!roster||roster.sourceRevision===v.rosterRevision)return false
+ if(!v||!roster||!['COMMITTED','ROLLED_BACK'].includes(v.outcome))return false
+ const restored=v.outcome==='ROLLED_BACK'
+ if((roster.sourceRevision===v.rosterRevision)!==restored)return false
+ if(v.schema===2&&roster.generatedAt<=v.preparedAt)return false
  const match=row=>row.alias===v.alias&&sameIp(row.address,v.address)&&row.port===v.port&&row.registered===true
- return v.operation==='add'?roster.items.filter(row=>match(row)&&row.managementAdmission==='not_admitted'&&row.routeKind==='direct').length===1:
-  !roster.items.some(row=>row.id===v.serverId||match(row))
+ const present=(v.operation==='add')!==restored
+ let omit=''
+ if(present){
+  const found=roster.items.filter(match)
+  if(found.length!==1||found[0].routeKind!=='direct'||found[0].managementAdmission!=='not_admitted'||
+     (v.operation==='detach'&&found[0].id!==v.serverId))return false
+  omit=found[0].id
+ }else if(roster.items.some(row=>row.id===v.serverId||row.alias.toLowerCase()===v.alias.toLowerCase()||
+          (v.operation==='add'&&sameIp(row.address,v.address))))return false
+ // v1 was already persisted by older clients. Its original revision and exact
+ // target remain verifiable but it predates the independent neighbour digest.
+ return v.schema===1||neighbourDigest(roster.items,omit,hash)===v.neighbours
 }
 
 // The safe worker reports an owner-scoped pending repair ticket while access is

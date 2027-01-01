@@ -18,7 +18,13 @@ BRIDGE = r"""
   window.calls = []
   window.reply = {schema:1,at:now,items:[bot]}
   window.Device = {
-    theme:()=> 'tide', locked:()=>true, version:()=>JSON.stringify({name:'1.1.25',code:29}),
+    theme:()=> 'tide', locked:()=>true, version:()=>JSON.stringify({name:'1.1.26',code:30}),
+    inspectRepair(row,revision,passport){
+      if(window.offered)throw Error('unexpected extra plan request')
+      window.offered={row,revision,passport}
+    },
+    serviceRepairView:()=>JSON.stringify(window.repairView||{busy:false,notice:''}),
+    localOperationHistory:()=>JSON.stringify(window.localHistory||[]),
     request(id, raw) {
       const {op,method,body} = JSON.parse(raw)
       window.calls.push({op,method,body})
@@ -143,7 +149,7 @@ def exercise(browser, width):
         expect(sheet).to_contain_text('Контейнер и обработчик')
         button(sheet,'Поручить Codex').click()
         draft=sheet.get_by_label('Текст черновика')
-        assert 'Монитор бота' not in draft.input_value() and '1.1.25' in draft.input_value()
+        assert 'Монитор бота' not in draft.input_value() and '1.1.26' in draft.input_value()
         draft.fill('Сверить результат')
         button(sheet,'Предпросмотр').click()
         expect(sheet).to_contain_text('Сверить результат')
@@ -312,9 +318,15 @@ def exercise(browser, width):
                 stop.click()
                 expect(passport).to_contain_text('Остановка подтверждена дважды.')
                 expect(passport).to_contain_text('Наблюдения ·')
+                assert not page.evaluate('window.offered')
+                button(passport,'Восстановить службу').click()
+                assert page.evaluate("offered.row==='b'.repeat(64)&&offered.revision==='c'.repeat(64)&&offered.passport===roleSurveyAt")
+                assert not page.evaluate("calls.some(x=>x.op==='serviceRepairExecute'||x.op==='serviceRepairPrepare')")
+                page.screenshot(path=evidence/f'web-service-action-{width}.png')
                 expect(passport).to_contain_text('Проверка устарела.',timeout=6000)
                 expect(passport).not_to_contain_text('Остановка подтверждена дважды.')
                 expect(passport).not_to_contain_text('Наблюдения ·')
+                expect(button(passport,'Восстановить службу')).to_have_count(0)
                 page.evaluate("window.stopCase='blocked'")
                 stop.click()
                 expect(passport).to_contain_text('Нет адресного подтверждения для этой ноды.')
@@ -340,6 +352,18 @@ def exercise(browser, width):
                 expect(page.get_by_text('Нет подписок по этому фильтру')).to_be_visible()
             elif route=='history':
                 expect(page.get_by_text('Пока нет действий')).to_be_visible()
+                page.evaluate("""() => {
+                    window.localHistory=[
+                      {kind:'add',ref:'e'.repeat(12),status:'ROLLED_BACK',at:1700000000},
+                      {kind:'vpn',ref:'1'.repeat(12),status:'COMMITTED',at:1700000001}]
+                    window.dispatchEvent(new Event('repairStateChanged'))
+                }""")
+                region=page.get_by_role('region',name='Операции с серверами')
+                expect(region).to_contain_text('Запуск службы VPN')
+                expect(region).to_contain_text('Откат подтверждён')
+                expect(region.locator('a')).to_have_count(0)
+                assert region.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+                page.screenshot(path=evidence/f'web-server-history-{width}.png')
             elif route=='expenses':
                 expect(page.get_by_text('Тестовый ответ отсутствует').first).to_be_visible()
             help_panel()
@@ -349,7 +373,7 @@ def exercise(browser, width):
                 page.screenshot(path=evidence/f'web-server-{width}.png')
             button(sheet,'Что делать?').click()
             expect(sheet).to_contain_text('Локальная справка')
-            expect(sheet).to_contain_text('приложение 1.1.25')
+            expect(sheet).to_contain_text('приложение 1.1.26')
             expect(sheet).to_contain_text('Когда остановиться')
             assert sheet.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
             close()
@@ -363,6 +387,7 @@ def exercise(browser, width):
         button(passport,'Сверить характеристики').click()
         expect(passport).to_contain_text('Ubuntu 24.04')
         expect(passport.get_by_text('Проверить остановку VPN',exact=True)).to_have_count(0)
+        expect(button(passport,'Восстановить службу')).to_have_count(0)
         expect(page.get_by_text('Отвязать от CONTROL',exact=True)).to_have_count(0)
         assert not page.evaluate("calls.some(x=>x.method!=='GET' && x.op!=='login')")
         assert not errors, errors

@@ -79,7 +79,7 @@ jobs:
           apk="$RUNNER_TEMP/qa-apk/Upravlenie-fixture.apk"
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
-          grep -Fq "package: name='pro.veor.upravlenie.fixture' versionCode='29' versionName='1.1.25'" "$RUNNER_TEMP/badging"
+          grep -Fq "package: name='pro.veor.upravlenie.fixture' versionCode='30' versionName='1.1.26'" "$RUNNER_TEMP/badging"
           grep -Fq "launchable-activity: name='pro.veor.upravlenie.MainActivity'" "$RUNNER_TEMP/badging"
           "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/permissions"
           if grep -q '^uses-permission' "$RUNNER_TEMP/permissions"; then exit 1; fi

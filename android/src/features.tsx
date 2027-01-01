@@ -1,4 +1,5 @@
 import {SectionHelp} from './Health'
+import {OperationHistory} from './Operations'
 import {dayCaption} from './shopPeriods.mjs'
 import {makeReadController,isUnknownWrite} from './requestSafety.mjs'
 import {monthlyFinance} from './financeProjection.mjs'
@@ -173,9 +174,9 @@ export function Journal(){
  const [items,err,run]=useLoad('history')
  const fields={activeInternalSquads:'сквады',externalSquadUuid:'внешний сквад',trafficLimitBytes:'трафик',trafficLimitStrategy:'сброс трафика',hwidDeviceLimit:'лимит устройств',telegramId:'Telegram ID',tag:'тег',description:'описание',email:'email'}
  const help=<SectionHelp section="history" facts={err?'История недоступна.':items?.length?'История получена.':items?'В журнале нет действий.':'Загрузка истории.'} read={run} label="Обновить историю"/>
- return !items?<>{help}<Wait error={err} retry={run}/></>:<div className="stack">{help}<small>Последние действия в приложении с версии 1.1</small>{!items.length&&<p>Пока нет действий</p>}{items.map((r,i)=><a className="card stack" key={i} href={'#edit/'+r.id}><div className="row"><b>{r.name}</b><small>{df(r.at*1000)}</small></div>
+ return <div className="stack">{help}<OperationHistory/><small>Подписки и устройства</small>{!Array.isArray(items)?<Wait error={err} retry={run}/>:<>{!items.length&&<p>Пока нет действий</p>}{items.map((r,i)=><a className="card stack" key={i} href={'#edit/'+r.id}><div className="row"><b>{r.name}</b><small>{df(r.at*1000)}</small></div>
  <span className="mint">{r.kind==='create'?'Создана подписка':r.kind==='detach'?'Отвязано устройство':Date.parse(r.expiry)>Date.parse(r.previous)?'Продление': 'Изменена подписка'}</span>
- {r.previous!==r.expiry&&r.expiry&&<small>{r.previous&&df(r.previous)+' → '}{df(r.expiry)}</small>}<small>{r.fields.split(',').map(k=>fields[k]).filter(Boolean).join(', ')}</small></a>)}</div>
+ {r.previous!==r.expiry&&r.expiry&&<small>{r.previous&&df(r.previous)+' → '}{df(r.expiry)}</small>}<small>{(typeof r.fields==='string'?r.fields:'').split(',').map(k=>fields[k]).filter(Boolean).join(', ')}</small></a>)}</>}</div>
 }
 function useShopFeed(){
  const [snapshot,setSnapshot]=useState(null),[error,fail]=useState(''),[busy,setBusy]=useState(false)

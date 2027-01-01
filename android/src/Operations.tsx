@@ -1,0 +1,82 @@
+import React,{useEffect,useRef,useState} from 'react'
+
+const actions={vpn:'Запуск службы VPN',add:'Регистрация в CONTROL',detach:'Отвязка от CONTROL'}
+const states={CLAIMED:'Запрос принят',VERIFYING:'Проверяем результат',UNKNOWN:'Результат неизвестен',
+ HOLD:'Ожидает сверки',COMMITTED:'Подтверждено',ROLLED_BACK:'Откат подтверждён',REJECTED:'Отклонено'}
+const time=t=>new Date(t*1000).toLocaleString('ru-RU',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
+const reference=x=>typeof x==='string'&&/^[a-f0-9]{12}$/.test(x)
+function status(){
+ try{
+  if(typeof window.Device.serviceRepairView!=='function')return {busy:false}
+  const v=JSON.parse(window.Device.serviceRepairView())
+  if(!v||typeof v.busy!=='boolean'||typeof v.notice!=='string'||
+    (v.ref!==undefined&&(!reference(v.ref)||!Number.isSafeInteger(v.at)||!Object.hasOwn(states,v.status))))throw Error()
+  return v
+ }catch{return {busy:true,notice:'Ссылка на операцию недоступна. Новый запуск заблокирован.'}}
+}
+function useNative(read){
+ const [value,setValue]=useState(read)
+ useEffect(()=>{
+  const update=()=>setValue(read())
+  const events=['repairStateChanged','entryLockChanged','online','offline']
+  for(const name of events)window.addEventListener(name,update)
+  update()
+  return ()=>{for(const name of events)window.removeEventListener(name,update)}
+ },[])
+ return value
+}
+export function RepairAction({disabled,rowId,revision,passport,valid}){
+ const value=useNative(status)
+ if(typeof window.Device.inspectRepair!=='function'||value.ref)return null
+ return <button type="button" className="small" disabled={disabled||value.busy||navigator.onLine===false}
+  onClick={()=>{if(!document.hidden&&navigator.onLine!==false&&valid()&&!status().busy)
+   window.Device.inspectRepair(rowId,revision,passport)}}>Восстановить службу</button>
+}
+export function RepairSummary({journal=false}){
+ const view=useNative(status)
+ const box=useRef(null)
+ useEffect(()=>{
+  const sync=()=>{
+   const saved=status()
+   if(saved.ref&&!saved.busy&&!document.hidden&&navigator.onLine!==false)window.Device.reconcileRepair?.()
+  }
+  sync()
+  window.addEventListener('online',sync)
+  return ()=>window.removeEventListener('online',sync)
+ },[])
+ useEffect(()=>{
+  if(!journal&&(view.ref||view.notice&&!view.busy))box.current?.scrollIntoView?.({block:'center'})
+ },[view.ref,view.notice,journal])
+ if(!view.ref&&(!view.notice||journal))return null
+ return <div ref={box} className="card stack" role="status">
+  <b>Запуск службы VPN</b>
+  {view.ref&&<><small>Операция {view.ref} · {time(view.at)}</small><span>{states[view.status]}</span></>}
+  {view.notice&&<small>{view.notice}</small>}
+  {view.ref&&<button type="button" className="small" disabled={view.busy||navigator.onLine===false}
+    onClick={()=>window.Device.reconcileRepair?.()}>Сверить результат</button>}
+  {!journal&&<a href="#history" className="small">История операций</a>}
+ </div>
+}
+function records(){
+ try{
+  const data=JSON.parse(window.Device.localOperationHistory?.()??'[]')
+  if(!Array.isArray(data)||data.length>32||!data.every(r=>r&&reference(r.ref)&&Object.hasOwn(actions,r.kind)&&
+    ['COMMITTED','ROLLED_BACK','REJECTED'].includes(r.status)&&Number.isSafeInteger(r.at)&&r.at>0))throw Error()
+  return data
+ }catch{return null}
+}
+export function OperationHistory(){
+ const rows=useNative(records)
+ return <>
+  <RepairSummary journal/>
+  {!rows?<small>Журнал на этом устройстве недоступен.</small>:rows.length>0&&
+   <section aria-label="Операции с серверами" className="stack">
+    <small>Операции с серверами · на этом телефоне</small>
+    {rows.map((r,i)=><div className="card stack" key={r.ref+i}>
+     <b>{actions[r.kind]}</b>
+     <div className="row"><small>{time(r.at)}</small><small>№ {r.ref}</small></div>
+     <span className={r.status==='COMMITTED'?'mint':''}>{states[r.status]}</span>
+    </div>)}
+   </section>}
+ </>
+}

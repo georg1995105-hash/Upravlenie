@@ -1,0 +1,82 @@
+    // Included only by the permission-free, offline credential fixture.
+    private boolean loseServiceReply,changedNeighbour;
+    private static final String FAKE_ROW="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    private static final String FAKE_REV="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    private static final String FAKE_PROOF="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private static final String FAKE_ID="12121212121212121212121212121212";
+    private static final String FAKE_PLAN="dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    private static final String FAKE_REGISTRY="eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    private JSONObject registryFixture(JSONObject roster)throws Exception{
+        if(changedNeighbour)roster.getJSONArray("items").getJSONObject(0).put("port",22022);
+        if(prefs().getBoolean("fixture.mismatch",false)&&!changedNeighbour&&
+                prefs().getString(OperationHistory.REGISTRY,"").contains("ROLLED_BACK"))
+            prefs().edit().putBoolean("fixture.seenRollback",true).commit();
+        return roster;
+    }
+    private void seedPendingRegistry()throws Exception{
+        String raw="[[\""+FAKE_ROW+"\",\"sample-test\",\"192.0.2.33\",22,\"direct\",\"allowed\"]]";
+        String digest=new Bridge().registryHash(raw);
+        JSONObject pending=new JSONObject().put("schema",2).put("preparedAt",ServiceRepair.now()-20)
+            .put("neighbours",digest).put("operation","add").put("confirmAction","REGISTER_CONTROL_SERVER")
+            .put("planHash",FAKE_REGISTRY).put("nonce",FAKE_ID).put("alias","uprav-owned-rollback")
+            .put("address","192.0.2.42").put("port",22).put("rosterRevision",FAKE_REV)
+            .put("enrollmentId",FAKE_ID).put("serverId","").put("outcome","UNKNOWN");
+        if(!new Bridge().saveControlRegistryPending(pending.toString()))throw new IOException("registry checkpoint");
+    }
+    private void verifyRepairGuards(JSONObject reply)throws Exception{
+        if(!ServiceRepair.reserved("serviceRepairExecute")||!ServiceRepair.reserved("serviceRepairExecute&retry")||
+           !ServiceRepair.reserved("serviceRepairPrepare")||ServiceRepair.reserved("serviceRepairAvailability"))throw new IOException();
+        String valid=reply.toString();
+        String[] invalid={valid+"{}",valid.substring(0,valid.length()-1)+",\"schema\":2}",
+                          valid.replace("\"schema\":2","\"schema\":2.0"),valid.replace("\"PREPARED\"","{}")};
+        for(String bad:invalid){
+            boolean rejected=false;
+            try{ServiceRepair.parse(bad,12);}catch(Exception expected){rejected=true;}
+            if(!rejected)throw new IOException("invalid repair response accepted");
+        }
+    }
+    private JSONObject repairFixture(String op,JSONObject request,JSONObject body)throws Exception{
+        if(!"POST".equals(request.get("method"))||request.length()!=3||body==null)throw new IOException();
+        long at=ServiceRepair.now();
+        if("controlServerStatus".equals(op)){
+            if(body.length()!=2||!FAKE_REGISTRY.equals(body.get("planHash"))||!FAKE_ID.equals(body.get("nonce"))||
+               prefs().getBoolean("fixture.mismatch",false))throw new IOException();
+            changedNeighbour=true;
+            if(!prefs().edit().putBoolean("fixture.mismatch",true).commit())throw new IOException();
+            return new JSONObject().put("status","ROLLED_BACK");
+        }
+        JSONObject reply=new JSONObject().put("schema",2).put("scenario","vpn.start.stopped")
+                .put("operationId",FAKE_ID).put("planHash",FAKE_PLAN).put("resubmit",false);
+        if("serviceRepairPrepare".equals(op)){
+            if(body.length()!=3||!FAKE_ROW.equals(body.get("rowId"))||!FAKE_PROOF.equals(body.get("repairRef"))||
+               !FAKE_REV.equals(body.get("sourceRevision"))||prefs().contains(ServiceRepair.PENDING))throw new IOException();
+            reply.put("status","PREPARED").put("requiresConfirmation",true).put("issuedAt",at)
+                    .put("expiresAt",at+45).put("rowId",FAKE_ROW).put("sourceRevision",FAKE_REV).put("repairRef",FAKE_PROOF);
+            verifyRepairGuards(reply);
+            return reply;
+        }
+        if(!FAKE_ID.equals(body.get("operationId"))||!FAKE_PLAN.equals(body.get("planHash")))throw new IOException();
+        String marker=prefs().getString(ServiceRepair.PENDING,"");
+        if(!marker.contains(FAKE_ID)||!marker.contains(FAKE_PLAN)||marker.contains(FAKE_PROOF)||
+            marker.contains(FAKE_ROW)||marker.contains("confirmAction"))throw new IOException();
+        if("serviceRepairExecute".equals(op)){
+            int sends=prefs().getInt("fixture.repairPosts",0)+1;
+            if(!prefs().edit().putInt("fixture.repairPosts",sends).commit())throw new IOException();
+            if(body.length()!=5||repairDispatch.get()==null||sends!=1||!FAKE_ROW.equals(body.get("rowId"))||
+               !FAKE_PROOF.equals(body.get("repairRef"))||!"START_ONE_STOPPED_TEST_SERVICE".equals(body.get("confirmAction")))
+                throw new IOException();
+            loseServiceReply=true;
+            if(!prefs().edit().putBoolean("fixture.dropped",true).commit())throw new IOException();
+            throw new IOException("synthetic response lost");
+        }
+        if(body.length()!=2||loseServiceReply||!prefs().getBoolean("fixture.dropped",false)||
+           prefs().getInt("fixture.repairPosts",0)!=1)throw new IOException();
+        if("serviceRepairStatus".equals(op)){
+            if(!prefs().edit().putBoolean("fixture.status",true).commit())throw new IOException();
+            return reply.put("status","VERIFYING").put("at",at);
+        }
+        if(!"serviceRepairRecover".equals(op)||!prefs().getBoolean("fixture.status",false))throw new IOException();
+        seedPendingRegistry();
+        return reply.put("status","COMMITTED").put("at",at);
+    }
+

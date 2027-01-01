@@ -1,4 +1,6 @@
 import test from 'node:test'
+import {createHash} from 'node:crypto'
+const hash=text=>createHash('sha256').update(text).digest('hex')
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {inspectServerPassport,passportElapsed,passportRemaining,xrayConfirmed,nodeCheckResult} from '../src/serverInventory.mjs'
@@ -205,15 +207,15 @@ test('strict public plan, explicit confirmation request, durable nonce and no bl
   assert.equal(normalizeControlPlan({...reply,plan:{...p,...bad}},target,'uprav-owned-new-literal',now),null)
  }
  assert.equal(normalizeControlPlan({...reply,extra:true},target,'uprav-owned-new-literal',now),null)
- const nonce='8'.repeat(32),req=controlCommitRequest(p,target,capRoster,now,nonce)
+ const nonce='8'.repeat(32),req=controlCommitRequest(p,target,capRoster,now,nonce,hash)
  assert.deepEqual(req.body,{planHash:p.planHash,nonce,confirmAction:'REGISTER_CONTROL_SERVER'})
  assert.deepEqual(normalizeControlPending(JSON.stringify(req.pending)),req.pending)
  assert.equal(normalizeControlPending({...req.pending,nonce:'bad'}),null)
  assert.equal(normalizeControlPending({...req.pending,signedPacket:'never stored'}),null)
- assert.equal(controlCommitRequest(p,target,rootRoster,now,nonce),null)
- assert.equal(controlCommitRequest(p,target,{...capRoster,capabilityProofRevision:'3'.repeat(64)},now,nonce),null)
- assert.equal(controlCommitRequest(p,target,capRoster,now+61,nonce),null)
- assert.equal(controlCommitRequest(p,target,capRoster,now,'bad'),null)
+ assert.equal(controlCommitRequest(p,target,rootRoster,now,nonce,hash),null)
+ assert.equal(controlCommitRequest(p,target,{...capRoster,capabilityProofRevision:'3'.repeat(64)},now,nonce,hash),null)
+ assert.equal(controlCommitRequest(p,target,capRoster,now+61,nonce,hash),null)
+ assert.equal(controlCommitRequest(p,target,capRoster,now,'bad',hash),null)
  assert.deepEqual(controlStatusRequest(req.pending),{planHash:p.planHash,nonce})
  assert.equal(normalizeControlOutcome({status:'COMMITTED',replayed:false}),'COMMITTED')
  assert.equal(normalizeControlOutcome({status:'HOLD'}),'HOLD')
@@ -222,17 +224,17 @@ test('strict public plan, explicit confirmation request, durable nonce and no bl
  assert.equal(normalizeControlOutcome({status:'COMMITTED',extra:true}),null)
  const committed={...req.pending,outcome:'COMMITTED'}
  assert.equal(controlStatusRequest(committed),null)
- const after={...rootRoster,sourceRevision:'9'.repeat(64),
-  items:[...rootRoster.items,{...registered,id:'a'.repeat(64),alias:'uprav-owned-new-literal',address:target.address,port:target.port,managementAdmission:'not_admitted',canDetach:false}]}
- assert.equal(controlRosterReadback(committed,after,now),true)
- assert.equal(controlRosterReadback(committed,{...after,sourceRevision:rootRevision},now),false)
- assert.equal(controlRosterReadback(committed,{...after,complete:false},now),false)
- assert.equal(controlRosterReadback(committed,rootRoster,now),false)
- const det=targetDetach(),dp=normalizeControlPlan(publicPlan(det),det,det.alias,now),dreq=controlCommitRequest(dp,det,detachRoster,now,'9'.repeat(32))
- assert.equal(controlCommitRequest(dp,det,{...detachRoster,capabilityProofRevision:'3'.repeat(64)},now,'9'.repeat(32)),null)
+ const after={...rootRoster,generatedAt:now+1,expiresAt:now+1201,sourceRevision:'9'.repeat(64),
+  items:[...capRoster.items,{...registered,id:'a'.repeat(64),alias:'uprav-owned-new-literal',address:target.address,port:target.port,managementAdmission:'not_admitted',canDetach:false}]}
+ assert.equal(controlRosterReadback(committed,after,now+1,hash),true)
+ assert.equal(controlRosterReadback(committed,{...after,sourceRevision:rootRevision},now+1,hash),false)
+ assert.equal(controlRosterReadback(committed,{...after,complete:false},now+1,hash),false)
+ assert.equal(controlRosterReadback(committed,rootRoster,now+1,hash),false)
+ const det=targetDetach(),dp=normalizeControlPlan(publicPlan(det),det,det.alias,now),dreq=controlCommitRequest(dp,det,detachRoster,now,'9'.repeat(32),hash)
+ assert.equal(controlCommitRequest(dp,det,{...detachRoster,capabilityProofRevision:'3'.repeat(64)},now,'9'.repeat(32),hash),null)
  const dcommit={...dreq.pending,outcome:'COMMITTED'}
- assert.equal(controlRosterReadback(dcommit,{...rootRoster,sourceRevision:'a'.repeat(64)},now),true)
- assert.equal(controlRosterReadback(dcommit,{...rootRoster,sourceRevision:'a'.repeat(64),items:[...rootRoster.items,{...registeredReady,canDetach:false}]},now),false)
+ assert.equal(controlRosterReadback(dcommit,{...rootRoster,generatedAt:now+1,expiresAt:now+1201,sourceRevision:'a'.repeat(64)},now+1,hash),true)
+ assert.equal(controlRosterReadback(dcommit,{...rootRoster,sourceRevision:'a'.repeat(64),items:[...rootRoster.items,{...registeredReady,canDetach:false}]},now+1,hash),false)
 })
 test('isolated authority marker and owned alias apply to both actual capability and preflight; old roster stays read-only',()=>{
  const owned='uprav-owned-new-literal'
@@ -263,7 +265,7 @@ test('isolated authority marker and owned alias apply to both actual capability 
  assert.deepEqual(controlOnDemandPlanRequest(pd,pd.alias,availability,now),{op:'controlServerPlanDetach',body:{serverId:eligibleId,expectedRosterRevision:rootRevision}})
  assert.equal(controlOnDemandPlanRequest(pa,'new-literal',availability,now),null)
  assert.equal(controlPlanRequest(pa,owned,availability,now),null)
- assert.equal(controlCommitRequest(publicPlan(pa,owned).plan,pa,availability,now,'a'.repeat(32)),null)
+ assert.equal(controlCommitRequest(publicPlan(pa,owned).plan,pa,availability,now,'a'.repeat(32),hash),null)
  const legacy={...availability,registrationAuthority:undefined}
  assert.equal(controlPreflightRegisterTarget(registerSnap,registerItem,true,now,legacy),null)
  assert.equal(controlPreflightDetachTarget(legacy,eligibleId,now),null)
@@ -538,4 +540,44 @@ test('stopped VPN requires two new observations on the same admitted test placem
  assert.equal(check(base,v,{...rootRoster,items:[{...registered,managementAdmission:'not_admitted'},proxy]},rosterId,now),null)
  row.roles[0].activeVpn=null
  assert.equal(inspect(),null)
+})
+
+test('a fresh exact rollback survives process death, rejects a stale read and checks every other identity',()=>{
+ for(const [target,root] of [[targetAdd(),capRoster],[targetDetach(),detachRoster]]){
+  const plan=publicPlan(target,target.alias||'uprav-owned-new-literal').plan
+  const args=[plan,target,root,now,'9'.repeat(32)]
+  assert.equal(controlCommitRequest(...args),null)
+  assert.equal(controlCommitRequest(...args,()=>{throw Error('locked')}),null)
+  const pending=controlCommitRequest(...args,hash).pending
+  assert.equal(pending.schema,2)
+  assert.equal(normalizeControlPending({...pending,neighbours:'x'}),null)
+  const cold=normalizeControlPending(JSON.stringify({...pending,outcome:'ROLLED_BACK'}))
+  assert.equal(controlStatusRequest(cold),null)
+  const read=(reply,stamp=now+4)=>controlRosterReadback(cold,reply,stamp,hash)
+  const fresh={...root,generatedAt:now+1,expiresAt:now+1201,items:root.items.slice().reverse()}
+  assert.equal(read(undefined),false)
+  assert.equal(read(root),false)
+  assert.equal(read(fresh),true)
+  assert.equal(read({...fresh,sourceRevision:post}),false)
+  assert.equal(read({...fresh,complete:false}),false)
+  assert.equal(read({...fresh,items:fresh.items.slice(1)}),false)
+  assert.equal(read({...fresh,items:fresh.items.map(x=>({...x,observedAt:now-1,observedStatus:'ok'}))}),true)
+  for(const change of [{alias:'moved'},{address:'192.0.2.77'},{id:'4'.repeat(64)},{port:22},
+                      {routeKind:'proxy_declared'},{managementAdmission:'unknown'}]){
+   assert.equal(read({...fresh,items:fresh.items.map(row=>row.id===registered.id?{...row,...change}:row)}),false)
+  }
+  if(target.operation==='detach'){
+   for(const change of [{id:'4'.repeat(64)},{managementAdmission:'allowed'},{address:'192.0.2.77'},{routeKind:'proxy_declared'}])
+    assert.equal(read({...fresh,items:fresh.items.map(row=>row.id===target.serverId?{...row,...change}:row)}),false)
+   const committed={...cold,outcome:'COMMITTED'}
+   const result={...fresh,sourceRevision:post,items:rootRoster.items}
+   assert.equal(controlRosterReadback(committed,result,now+4,hash),true)
+   assert.equal(controlRosterReadback(committed,{...result,items:[registered]},now+4,hash),false)
+  }
+  const {neighbours,preparedAt,...old}=cold
+  const legacy={...old,schema:1}
+  assert.equal(controlRosterReadback(legacy,fresh,now+4,hash),true)
+  assert.deepEqual(controlStatusRequest({...legacy,outcome:'UNKNOWN'}),{planHash:plan.planHash,nonce:pending.nonce})
+  assert.equal(controlRosterReadback({...cold,outcome:'HOLD'},fresh,now+4,hash),false)
+ }
 })
