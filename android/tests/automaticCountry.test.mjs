@@ -100,7 +100,9 @@ test('durable plan-only catalog accepts 4/5/256 and rejects 257 without increasi
  }
  assert.equal(normalizeControlRoster({...base,registrationAvailability:avail(ids(257))},now).registrationAvailability,undefined)
  const cap=n=>({...base,canRegister:true,capabilityProofRevision:'c'.repeat(64),capabilityGeneratedAt:now,capabilityExpiresAt:now+60,registerableWorkflowIds:ids(n)})
- assert.equal(normalizeControlRoster(cap(4),now).canRegister,true)
+ assert.equal(normalizeControlRoster(cap(1),now).canRegister,true)
+ assert.equal(normalizeControlRoster(cap(2),now).canRegister,false)
+ assert.equal(normalizeControlRoster(cap(4),now).canRegister,false)
  assert.equal(normalizeControlRoster(cap(5),now).canRegister,false)
  const sid='d'.repeat(64),server={id:sid,alias:'uprav-owned-registered-vps',address:'192.0.2.1',port:6187,registered:true,managementAdmission:'not_admitted',routeKind:'direct',reachability:'unknown',observedStatus:'unknown',observedAt:null,canDetach:false}
  const mix=(add,detach=[sid],row=server)=>({...base,items:[row],registrationAvailability:avail(add,detach)})

@@ -117,7 +117,7 @@ test('fresh complete root inventory required in addition to exact V4 archive pro
 const eligibleId='2'.repeat(64),registeredReady={...registered,id:eligibleId,alias:'uprav-owned-old-literal',address:'192.0.2.3',managementAdmission:'not_admitted',canDetach:true}
 const ambiguous={...rootRoster,registrationAuthority:'isolated',items:[registered,proxy,registeredReady],canRegister:true,canDetach:true,
  capabilityProofRevision:'7'.repeat(64),capabilityGeneratedAt:now-5,capabilityExpiresAt:now+60,registerableWorkflowIds:[id]}
-const capRoster={...ambiguous,items:[registered,proxy],canDetach:false}
+const capRoster={...ambiguous,items:[registered,proxy,{...registeredReady,canDetach:false}],canDetach:false}
 const detachRoster={...ambiguous,canRegister:false,registerableWorkflowIds:[]}
 const registerItem={...ready,ip:'192.0.2.1',port:6187}
 const registerSnap={...snap,items:[registerItem]}
