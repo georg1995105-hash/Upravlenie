@@ -56,15 +56,19 @@ jobs:
           df -h "$RUNNER_TEMP"
           test "$(df --output=avail -k "$RUNNER_TEMP" | tail -1)" -gt 8388608
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$sdk/sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
-          python3 -IB android/tests/build_emulator_fixture.py "$RUNNER_TEMP/qa-apk"
+          timeout 420 "$sdk/sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
+          timeout 180 python3 -IB android/tests/build_emulator_fixture.py "$RUNNER_TEMP/qa-apk" --system-pin
           apk="$RUNNER_TEMP/qa-apk/Upravlenie-fixture.apk"
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
-          grep -q "^package: name='pro.veor.upravlenie.fixture' versionCode='27' versionName='1.1.23'" "$RUNNER_TEMP/badging"
+          grep -Fq "package: name='pro.veor.upravlenie.fixture' versionCode='27' versionName='1.1.23'" "$RUNNER_TEMP/badging"
+          grep -Fq "launchable-activity: name='pro.veor.upravlenie.MainActivity'" "$RUNNER_TEMP/badging"
           "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/permissions"
           if grep -q '^uses-permission' "$RUNNER_TEMP/permissions"; then exit 1; fi
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest"
+          if grep -Eq '^\s*E: (receiver|service|uses-permission[^ ]*)\b' "$RUNNER_TEMP/manifest"; then exit 1; fi
           "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/signer"
+          grep -qx 'Number of signers: 1' "$RUNNER_TEMP/signer"
           grep -qx 'Signer #1 certificate DN: CN=Upravlenie offline fixture' "$RUNNER_TEMP/signer"
           sha256sum "$apk" > "$RUNNER_TEMP/health-proof/fixture.sha256"
       - name: Verify the Android 17 app on one clean virtual phone
@@ -79,7 +83,7 @@ jobs:
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          adb keygen "$HOME/.android/adbkey"
+          if ! test -s "$HOME/.android/adbkey"; then adb keygen "$HOME/.android/adbkey"; fi
           adb start-server
           export ANDROID_SERIAL=emulator-5554
           "$ANDROID_HOME/emulator/emulator" -avd HealthPhone -port 5554 -accel on -memory 3072 -no-snapshot -no-boot-anim -no-window -no-audio -no-metrics -gpu software > "$RUNNER_TEMP/health-emulator.log" 2>&1 &
@@ -95,7 +99,7 @@ jobs:
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$setting" 0
           done
-          timeout 240 python3 -IB android/tests/run_health_android.py "$RUNNER_TEMP/qa-apk/Upravlenie-fixture.apk" "$RUNNER_TEMP/health-proof"
+          timeout 240 python3 -IB -u android/tests/run_health_android.py "$RUNNER_TEMP/qa-apk/Upravlenie-fixture.apk" "$RUNNER_TEMP/health-proof"
       - name: Keep only synthetic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

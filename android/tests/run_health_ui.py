@@ -111,12 +111,21 @@ def exercise(browser, width):
         page.wait_for_function("n=>calls.filter(x=>x.op==='nodes').length>n",arg=count)
         expect(sheet).to_have_count(0)
         # Keep the existing app usable if the optional operation is unavailable.
-        for route,title in [('servers','Серверы'),('servers/new','Подготовка сервера'),
-                            ('servers/sample','Серверы'),('settings','Настройки'),
-                            ('history','История действий'),('create','Создание подписки'),
-                            ('edit/1','Изменение подписки'),('search','Подписки'),
-                            ('shop','Магазин'),('expenses','Расходы')]:
+        for route,heading,guide_title in [
+            ('servers','Серверы','Серверы'),
+            ('servers/new','Подготовка VPS','Подготовка сервера'),
+            ('servers/sample','Серверы','Серверы'),
+            ('settings','Настройки','Настройки'),
+            ('history','История действий','История действий'),
+            ('create','Создать подписку','Создание подписки'),
+            ('edit/1','Изменить или продлить','Изменение подписки'),
+            ('search','Подписки','Подписки'),
+            ('shop','Магазин','Магазин'),
+            ('expenses','Расходы','Расходы')
+        ]:
             navigate(route)
+            print('Checking',route,heading,guide_title,flush=True)
+            expect(page.locator('h1.page-title')).to_have_text(heading)
             if route=='servers/sample':
                 expect(page.locator('.preparedDetailIdentity')).to_be_visible()
             elif route=='create':
@@ -131,10 +140,8 @@ def exercise(browser, width):
                 expect(page.get_by_text('Пока нет действий')).to_be_visible()
             elif route=='expenses':
                 expect(page.get_by_text('Тестовый ответ отсутствует').first).to_be_visible()
-            else:
-                expect(page.locator('h1.page-title')).to_have_text(title)
             help_panel()
-            expect(sheet.locator('h2')).to_have_text(title)
+            expect(sheet.locator('h2')).to_have_text(guide_title)
             if route=='servers/sample':
                 expect(sheet).to_contain_text('Требуется проверка')
                 page.screenshot(path=evidence/f'web-server-{width}.png')

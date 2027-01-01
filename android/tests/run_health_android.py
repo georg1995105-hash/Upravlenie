@@ -1,5 +1,6 @@
 """One disposable, GitHub-hosted AVD. Enrol and use its real system credential."""
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -27,14 +28,19 @@ def focus():
     lines = shell('dumpsys','window').splitlines()
     return next((line.strip() for line in lines if 'mCurrentFocus=' in line),'')
 
+serial = itertools.count()
 def visible():
-    path='/data/local/tmp/health-qa.xml'
+    # A failed dump must never reuse the previous screen.
+    path='/data/local/tmp/health-qa-'+str(next(serial))+'.xml'
     shell('uiautomator','dump','--compressed',path)
     raw = adb('exec-out','cat',path)
     return raw, list(ET.fromstring(raw).iter('node'))
 
+def labels(node):
+    return [' '.join(node.get(key,'').split()) for key in ('text','content-desc')]
+
 def label(node):
-    return (node.get('text') or node.get('content-desc','')).strip()
+    return ' '.join(labels(node)).strip()
 
 def wait_for(predicate,description):
     deadline=time.monotonic()+26
@@ -46,18 +52,21 @@ def wait_for(predicate,description):
         except (ET.ParseError,subprocess.SubprocessError):
             pass
         time.sleep(0.35)
+    print('No UI match for',description,'foreground',focus(),flush=True)
     raise AssertionError('Expected UI anchor '+description)
 
 def find(text):
     return wait_for(lambda node:text in label(node),text)
 
 def tap(text):
-    node=wait_for(lambda n:label(n)==text and n.get('enabled')=='true' and n.get('clickable')=='true',text)
+    print('Tap',text,flush=True)
+    node=wait_for(lambda n:text in labels(n) and n.get('enabled')=='true' and n.get('clickable')=='true',text)
     left,top,right,bottom=map(int,re.findall(r'-?\d+',node.get('bounds','')))
     assert 0<=(left+right)//2<412 and 0<=(top+bottom)//2<900 and left<right and top<bottom
     shell('input','tap',(left+right)//2,(top+bottom)//2)
 
 def capture(name,anchors):
+    print('Capture',name,flush=True)
     before=focus()
     if package+'/'+activity not in before:
         raise AssertionError('Synthetic app is not foreground')
@@ -73,26 +82,44 @@ def capture(name,anchors):
     assert png.startswith(b'\x89PNG\r\n\x1a\n') and package+'/'+activity in after
     assert all(any(text in label(node) for node in nodes) for text in anchors),anchors
 
-assert shell('getprop','ro.kernel.qemu')=='1'
+assert adb('emu','avd','name').decode().splitlines()[0]=='HealthPhone'
+assert '1' in [shell('getprop',key) for key in ('ro.kernel.qemu','ro.boot.qemu')]
 assert shell('getprop','ro.build.version.sdk')=='37'
-adb('install','-r',apk,timeout=60)
+print('Installing on Android 17 test phone',flush=True)
+assert b'Success' in adb('install','-r',apk,timeout=60)
+paths=shell('pm','path',package).splitlines()
+assert len(paths)==1 and paths[0].startswith('package:/data/app/') and paths[0].endswith('/base.apk')
+installed=hashlib.sha256(adb('exec-out','cat',paths[0][len('package:'):],timeout=30)).hexdigest()
+assert installed==hashlib.sha256(apk.read_bytes()).hexdigest()
+(evidence/'installed.sha256').write_text(installed+'\n')
 shell('input','keyevent','KEYCODE_WAKEUP')
 shell('wm','dismiss-keyguard')
 shell('wm','size','412x900')
 shell('wm','density',160)
 pin=str(100000+secrets.randbelow(900000))
 # Never print PIN or credential UI. The workflow disposes the entire AVD.
-credential = subprocess.run(['adb','shell','locksettings','set-pin',pin],stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,timeout=12)
+print('Enrolling disposable system credential',flush=True)
+try:
+    credential = subprocess.run(['adb','shell','locksettings','set-pin',pin],stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,timeout=18)
+except subprocess.TimeoutExpired:
+    raise AssertionError('Credential enrolment timeout') from None
 if credential.returncode != 0:
     raise AssertionError('Cannot enrol a fresh emulator credential')
-shell('am','start','-W','-n',package+'/'+activity)
+print('Opening test app and waiting for SystemUI',flush=True)
+adb('shell','am','start','-W','-n',package+'/'+activity,timeout=30)
 wait_for(lambda n:n.get('package') in {'com.android.systemui','com.android.settings'} and
          (n.get('password')=='true' or n.get('class')=='android.widget.EditText'
           or 'Подтвердите вход' in label(n)), 'system credential prompt')
-for digit in pin:
-    shell('input','keyevent','KEYCODE_'+digit)
-shell('input','keyevent','KEYCODE_ENTER')
+print('Credential prompt visible',flush=True)
+try:
+    result=subprocess.run(['adb','shell','input','keyevent',*['KEYCODE_'+digit for digit in pin],'KEYCODE_ENTER'],
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12)
+except subprocess.TimeoutExpired:
+    raise AssertionError('Credential input timeout') from None
+assert result.returncode==0
+del pin
+print('Waiting for signed-in fixture screen',flush=True)
 try:
     find('Бот · Неисправно')
     capture('home',['Бот · Неисправно','Помощник'])

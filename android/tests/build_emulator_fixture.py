@@ -110,8 +110,8 @@ STUB = r"""
 """
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Pass a directory for the fixture APK")
+    if len(sys.argv) not in (2,3) or sys.argv[2:] not in ([],["--system-pin"]):
+        raise SystemExit("Pass a directory for the fixture APK and optionally --system-pin")
     output = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="upravlenie-emulator-fixture-") as work:
         staged = Path(work)
@@ -121,6 +121,15 @@ if __name__ == "__main__":
         marker = "    private Object execute(String request) throws Exception{\n        guardBeforeSend();\n"
         guard = '        if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);'
         source = java.read_text()
+        if sys.argv[2:] == ["--system-pin"]:
+            # The offline manifest strips every permission, including USE_BIOMETRIC.
+            # Select the existing system PIN path in this test copy only. Its
+            # generation, owner, freshness and activity-result checks stay intact.
+            prompt = "if(Build.VERSION.SDK_INT>=30){systemPrompt(id);return;}"
+            credential = 'createConfirmDeviceCredentialIntent("Подтвердите вход",null)'
+            if source.count(prompt) != 1 or source.count(credential) != 1:
+                raise SystemExit("Review the system credential flow before building this fixture.")
+            source = source.replace(prompt, "if(BuildValues.ONLINE && Build.VERSION.SDK_INT>=30){systemPrompt(id);return;}")
         source = source.replace('onNewIntent(Intent i){', 'onNewIntent(Intent i){ if(consumeFixtureOutcome(i)) {super.onNewIntent(i);return;} ', 1)
         if source.count(marker + guard) != 1:
             raise SystemExit("Native offline guard moved. Update the isolated fixture.")
