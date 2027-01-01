@@ -31,6 +31,14 @@ BRIDGE = r"""
           items:[{...sample,id:'b'.repeat(64),address:'192.0.2.33',alias:'sample-test',port:22,
           managementAdmission:'not_admitted',routeKind:'direct',canDetach:false}]}
       }
+      if(op==='hostingInventory'){
+        value={"schema":1,"view":"sync","status":"partial","reason":"history_gap","checkedAt":1800000000,"expiresAt":1800000120,"historyGap":true,"retryAfterSeconds":null,"data":{"currency":"USD","balanceMinor":-5,"monthlySpendMinor":7701,"active":1,"totalEver":3,"listed":2,"owned":1,"shared":1,"locked":1,"truncated":false,"items":[{"ordinal":1,"role":"owner","lifecycle":"active","power":"running","locked":false,"expiresAt":1802000000,"monthlyMinor":1999},{"ordinal":2,"role":"view","lifecycle":"expired_stopped","power":"stopped","locked":true,"expiresAt":1799999990,"monthlyMinor":173}]}}
+        value.checkedAt=now
+        value.expiresAt=now+120
+        value.data.items[0].expiresAt=now+2000000
+        value.data.items[1].expiresAt=now-10
+        if(window.failInventory)value.data.items[1].role='invalid'
+      }
       if(op==='recoveryCatalog') value={
         schema:1,at:now,independent:false,restoreAllowed:false,
         sources:['control','db','standby','nodes','restored','panel-restored','heartbeat'].map(key=>
@@ -183,6 +191,24 @@ def exercise(browser, width):
                 expect(passport).to_contain_text('Регистрация совпадает')
                 expect(page.get_by_text('Отвязать от CONTROL',exact=True)).to_have_count(0)
                 page.screenshot(path=evidence/f'web-passport-{width}.png')
+                section=page.locator('section[aria-label="Хостинг"]')
+                button(section,'Показать VPS хостинга').click()
+                expect(section).to_contain_text('Баланс · −0,05 USD')
+                expect(section).to_contain_text('Проверка неполная')
+                button(section,'Проверить в ближайшие 7 дней · 1').click()
+                expect(section).not_to_contain_text('VPS 1 · Владелец')
+                expect(section).to_contain_text('VPS 2 · Просмотр')
+                section.scroll_into_view_if_needed()
+                assert section.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                page.screenshot(path=evidence/f'web-hosting-{width}.png')
+                page.evaluate('window.failInventory=true')
+                button(section,'Обновить хостинг').click()
+                expect(section).to_contain_text('Данные хостинга не подтверждены')
+                expect(section).not_to_contain_text('USD')
+                page.evaluate('window.failInventory=false')
+                button(section,'Скрыть хостинг').click()
+                assert page.evaluate("calls.filter(x=>x.op==='hostingInventory').every(x=>x.method==='GET'&&x.body===null)")
+
             if route=='servers/sample':
                 expect(page.locator('.preparedDetailIdentity')).to_be_visible()
             elif route=='create':

@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
 import {SectionHelp} from './Health'
+import {Hosting,useHosting} from './Hosting'
 import {armArchive,loadArchive,resolveArchive} from './archivePending.mjs'
 import {inspectRegistration} from './serverInventory.mjs'
 import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOwnedAliasSuffix,controlOwnedAlias,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
@@ -859,6 +860,9 @@ function PreparedInventory({rows,enabled,canEnroll,needle,nowSec,busy,archiveReq
 }
 
 export function Servers({route}: {route?: string}) {
+ const hosting=useHosting()
+ const hostingOpen=!route&&hosting.state!=='closed'
+ useEffect(()=>{if(route)hosting.close()},[route])
  const [snapshot, setSnapshot] = useState<Status | null>(null)
  const [loadedScope, setLoadedScope] = useState<string | null>(null)
  const [stale, setStale] = useState(true)
@@ -1313,16 +1317,18 @@ export function Servers({route}: {route?: string}) {
    <h1 className="page-title">{heading}</h1>
    {!route&&canAdd&&<a className="small serverEntry" href="#servers/new" aria-label="Подготовить VPS"><Plus size={16} aria-hidden="true"/><span className="serverAddLong">Подготовить</span><span className="serverAddShort">VPS</span></a>}
   </header>
-  <SectionHelp key={JSON.stringify([route,nativeChoice?.id,pendingValue?.enrollmentId])}
+  <SectionHelp key={JSON.stringify([route,nativeChoice?.id,pendingValue?.enrollmentId,hostingOpen])}
     section={route==='new'?'newServer':'servers'}
-    facts={item ? ((stale||offline?'Сохранённая запись. ':'Запись подготовки. ')+
+    facts={hostingOpen?hosting.facts:item ? ((stale||offline?'Сохранённая запись. ':'Запись подготовки. ')+
       (Object.prototype.hasOwnProperty.call(labels,item.state)||blocked(item)?statusLabel(item):'Состояние неизвестно')+
       (recordPresentation(item,nowSec).at?' · '+age(item.updatedAt):' · время неизвестно')) :
       route==='new'?'Форма подготовки сервера.':route?'Выбранная запись недоступна.':'Реестр и история подготовки проверяются отдельно.'}
     operation={pendingState.invalid?'Нет подтверждения предыдущего действия.':pendingValue?'Сверьте незавершённое действие с регистрацией.':
-      busy?'Выполняется действие.':item&&archivePending.has(item.id)?'Архивирование пока не подтверждено.':
+      busy?'Выполняется действие.':hostingOpen?'Только чтение. Ручной бюджет не меняется.':item&&archivePending.has(item.id)?'Архивирование пока не подтверждено.':
       nativeChoice?'Открыта проверка регистрации.':stale||offline?'Свежий статус не получен.':loading?'Обновление статуса.':'Последний ответ получен.'}
-    read={refreshAll} label="Обновить статус" disabled={busy||loading||control.loading||offline}/>
+    read={hostingOpen?hosting.refresh:refreshAll}
+    label={hostingOpen?'Сверить хостинг с CONTROL':'Обновить статус'}
+    disabled={busy||offline||(hostingOpen?hosting.busy:loading||control.loading)}/>
   <ControlSummary control={control} disabled={busy||loading||control.loading||offline} refresh={refreshAll}/>
   {unavailable&&<p className="error" role="alert">Подготовка VPS: {unavailable} {currentSnapshot&&'Показаны сохранённые записи подготовки.'}</p>}
   {currentSnapshot?.enabled===false&&!stale&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}
@@ -1349,6 +1355,7 @@ export function Servers({route}: {route?: string}) {
    <ControlInventory needle={needle} control={control} detachEnabled={nativeReady&&!nativeChoice} onDetach={openDetach}/>
    <PreparedInventory rows={rows||[]} enabled={currentSnapshot?.enabled===true||archivePending.size>0} canEnroll={currentSnapshot?.canEnroll===true}
     needle={needle} nowSec={nowSec} busy={busy} archiveRequest={archiveRequestFor} archiveReason={archiveReasonFor} archive={row=>archiveEnrollment(row,true)}/>
+   <Hosting model={hosting} disabled={busy||offline}/>
    {((control.raw?.items.some(row=>row.countrySource==='dbip_lite'))||rows?.some(row=>row.countrySource==='dbip_lite'))&&
     <small className="controlRosterNote">{'Страны «по IP»: DB-IP Country Lite · '}<a href="https://db-ip.com/" target="_blank" rel="noreferrer">DB-IP</a></small>}
   </>}

@@ -24,6 +24,17 @@ STUB = r"""
         switch (op) {
             case "login": return new JSONObject().put("authorized",true);
             case "nodes": return new JSONObject().put("nodes",new JSONArray());
+            case "hostingInventory": {
+                if(!"GET".equals(request.getString("method"))||request.length()!=3||
+                    request.opt("body")!=JSONObject.NULL)throw new JSONException("inventory query");
+                JSONObject report=new JSONObject("{\"schema\":1,\"view\":\"sync\",\"status\":\"partial\",\"reason\":\"history_gap\",\"checkedAt\":1800000000,\"expiresAt\":1800000120,\"historyGap\":true,\"retryAfterSeconds\":null,\"data\":{\"currency\":\"USD\",\"balanceMinor\":-5,\"monthlySpendMinor\":7701,\"active\":1,\"totalEver\":3,\"listed\":2,\"owned\":1,\"shared\":1,\"locked\":1,\"truncated\":false,\"items\":[{\"ordinal\":1,\"role\":\"owner\",\"lifecycle\":\"active\",\"power\":\"running\",\"locked\":false,\"expiresAt\":1802000000,\"monthlyMinor\":1999},{\"ordinal\":2,\"role\":\"view\",\"lifecycle\":\"expired_stopped\",\"power\":\"stopped\",\"locked\":true,\"expiresAt\":1799999990,\"monthlyMinor\":173}]}}");
+                long now=System.currentTimeMillis()/1000;
+                report.put("checkedAt",now).put("expiresAt",now+120);
+                JSONArray cards=report.getJSONObject("data").getJSONArray("items");
+                cards.getJSONObject(0).put("expiresAt",now+2000000);
+                cards.getJSONObject(1).put("expiresAt",now-10);
+                return report;
+            }
             case "controlServerRoster":
             case "recoveryCatalog": {
                 if (!"GET".equals(request.getString("method")) || request.length()!=3 ||

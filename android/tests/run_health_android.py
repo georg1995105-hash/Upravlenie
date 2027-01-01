@@ -307,6 +307,15 @@ try:
         find(final)
         capture('archive-cold',[final])
         print('ARCHIVE_COLD_READ_PASS durable=1 posts=1 reply_lost=1 marker=1 retained=1',flush=True)
+        if os.environ.get('UPRAVLENIE_QA_HOSTING')=='1':
+            reach('Показать VPS хостинга')
+            reach('Баланс · −0,05 USD',False)
+            reach('Проверить в ближайшие 7 дней · 1')
+            reach('VPS 2 · Просмотр',False)
+            capture('hosting',['VPS 2 · Просмотр'])
+            reach('Обновить хостинг')
+            reach('VPS 1 · Владелец',False)
+            print('HOSTING_READBACK_PASS partial=1 shared=1 refresh=1',flush=True)
     del pin
     print('Synthetic Android summary, local help, draft and read-only refresh passed')
 except CaptureFailure:
