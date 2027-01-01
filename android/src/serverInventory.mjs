@@ -509,39 +509,12 @@ export function inspectServerPassport(value,raw,rowId,now){
 
 // This endpoint describes the sole current test incident. No repair reference,
 // target or server message becomes a capability or an executable request.
-const repairMessages={
- no_incident:'Подтверждённой тревоги об остановке тестовой службы нет.',
- multiple_incidents:'Обнаружено несколько тревог. Уточните ноду в диагностике.',
- second_observation:'Ожидается повторное наблюдение за службой.',
- repeated_sample:'Источники пока не подтвердили остановку повторно.',
- changed_instance:'Состояние службы изменилось. Нужна повторная проверка.',
- checking:'Проверка условий ещё идёт.',
- passport_unavailable:'Повторно сверьте характеристики сервера.',
- role_unconfirmed:'Активная роль VPN не подтверждена.',
- maintenance:'Ведётся обслуживание.',
- intentional_stop:'Служба остановлена намеренно.',
- restart_pending:'Ожидается штатный перезапуск.',
- incident_resolved:'Исходная тревога уже закрыта.',
- resource_busy:'Ресурс занят другой операцией.',
- competing_job:'Идёт другое задание.',
- changed_target:'Изменилось размещение ноды. Обновите список серверов.',
- stale_observation:'Нужны свежие данные мониторинга.',
- contradictory_signals:'Наблюдения за службой расходятся.',
- not_single_test_role:'Для ремонта нужна отдельная тестовая нода.',
- unhealthy_runtime:'Среда запуска не прошла проверку.',
- unreachable:'Связь с нодой не подтверждена.',
- insufficient_disk:'Не подтверждён запас свободного места.',
- unsafe_container:'Состояние или конфигурация контейнера не подтверждены.',
- not_stopped:'Полная остановка службы не подтверждена.',
- already_claimed:'По этой тревоге уже начата операция.',
- repair_cooldown:'После предыдущего ремонта действует пауза.',
- not_authorized:'Нет подтверждённого права на подготовку.',
- recovery_unavailable:'Способ восстановления не проверен.',
- neighbour_unhealthy:'Работа соседней ноды не подтверждена.',
- missing_observation:'Не хватает независимых наблюдений.',
- journal_unavailable:'Журнал операций недоступен для проверки.',
- expired:'Срок проверки истёк.',
- clock_changed:'Требуется сверка времени.'
+// A refused read has no row ID. Never attribute a global alarm to this machine.
+const generalCheck={
+ no_incident:'Общая проверка не нашла подтверждённой тревоги.',
+ multiple_incidents:'Общая проверка нашла несколько тревог.',
+ checking:'Общая проверка ещё идёт.',
+ second_observation:'Ожидается повторное наблюдение за службой.'
 }
 const incidentHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)
 export function inspectServiceStop(reply,view,roster,rowId,now){
@@ -552,7 +525,7 @@ export function inspectServiceStop(reply,view,roster,rowId,now){
     !['ok','partial'].includes(view.status)||!passportTime(view.checkedAt)||!passportTime(view.expiresAt)||
     view.checkedAt>now||view.expiresAt<=now||view.expiresAt>view.checkedAt+120||
     view.item.roles?.length!==1||view.item.roles[0]?.purpose!=='vpn'||view.item.roles[0]?.activeVpn!==true||
-    !passportShape(reply,'schema view scenario status reason sources rowId sourceRevision observedAt checkedAt expiresAt repairRef canPrepare execute requiresConfirmation')||
+    !passportShape(reply,'schema view scenario status reason sources rowId sourceRevision passportAt observedAt checkedAt expiresAt repairRef canPrepare execute requiresConfirmation')||
     reply.schema!==1||reply.view!=='serviceRepairAvailability'||reply.scenario!=='vpn.start.stopped'||
     reply.execute!==false||reply.requiresConfirmation!==true||
     !Array.isArray(reply.sources)||reply.sources.length>6||reply.sources.some((x,i,a)=>
@@ -560,15 +533,16 @@ export function inspectServiceStop(reply,view,roster,rowId,now){
     !Array.isArray(reply.observedAt))return null
  const {checkedAt,expiresAt,observedAt,reason}=reply
  if(reply.status==='blocked'){
-  if(reply.canPrepare!==false||[reply.repairRef,checkedAt,expiresAt,reply.rowId,reply.sourceRevision].some(x=>x!==null)||
+  if(reply.canPrepare!==false||[reply.repairRef,checkedAt,expiresAt,reply.rowId,reply.sourceRevision,reply.passportAt].some(x=>x!==null)||
      observedAt.length||typeof reason!=='string'||!/^[a-z_]{1,48}$/.test(reason)||reason==='ready')return null
-  return {message:Object.hasOwn(repairMessages,reason)?repairMessages[reason]:'Условия восстановления пока не подтверждены.',
+  return {message:Object.hasOwn(generalCheck,reason)?generalCheck[reason]:'Нет адресного подтверждения для этой ноды.',
     expiresAt:Math.min(now+15,view.expiresAt,current.expiresAt)}
  }
  const [first,second]=observedAt
  if(reply.status!=='available'||reason!=='ready'||reply.canPrepare!==true||reply.sources.length||
     !incidentHash(reply.repairRef)||reply.rowId!==rowId||reply.sourceRevision!==current.sourceRevision||
     observedAt.length!==2||![first,second,checkedAt,expiresAt].every(passportTime)||
+    reply.passportAt!==view.checkedAt||reply.passportAt>first||expiresAt>reply.passportAt+120||
     first>=second||second>checkedAt||checkedAt>now||expiresAt<=now||expiresAt>first+60||
     view.item.containers!==null&&!view.item.containers?.includes('vpn'))return null
  return {message:'Остановка подтверждена дважды. Запуск не выполнялся.',first,second,

@@ -585,7 +585,7 @@ function SurveyFacts({item:r}){
  const vpn=r.roles.find(role=>role.purpose==='vpn')
  return <>
   <div className="row"><small>Назначение</small><b>{r.roles.map(v=>passportNames[v.purpose]).join(', ')||'Не подтверждено'}</b></div>
-  {vpn&&<small>{'Активность VPN · '+(vpn.activeVpn===null?'неизвестна':vpn.activeVpn?'подтверждена':'VPN неактивна')}</small>}
+  {vpn&&<small>{vpn.activeVpn===null?'Активность VPN · неизвестна':vpn.activeVpn?'Роль VPN назначена в панели':'Роль VPN неактивна в панели'}</small>}
   {r.surveyedAt===null?<small>Сервер пока не обследован.</small>:<>
    <small>Обследование · {timestamp(r.surveyedAt)}</small>
    <div className="row"><small>Система</small><b>{r.os?passportOS[r.os]+(r.version?' '+r.version:' · версия неизвестна'):'Нет данных'}</b></div>

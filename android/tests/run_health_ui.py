@@ -31,12 +31,24 @@ BRIDGE = r"""
         value={schema:1,source:'control-ssh-registry-v1',sourceRevision:'c'.repeat(64),generatedAt:now,expiresAt:now+1200,
           complete:true,canRegister:false,canDetach:false,control:{...sample,id:'CONTROL',alias:'CONTROL',managementAdmission:'self'},
           items:[{...sample,id:'b'.repeat(64),address:'192.0.2.33',alias:'sample-test',port:22,
-          managementAdmission:'not_admitted',routeKind:'direct',canDetach:false}]}
+          managementAdmission:'allowed',routeKind:'direct',canDetach:false}]}
       }
       if(op==='controlServerRoster'&&window.delayRegistration){
         window.delayRegistration=false
         window.finishRegistration=()=>window.answer(id,JSON.stringify(value))
         return
+      }
+      if(op==='serviceRepairAvailability'){
+        const at=Math.floor(Date.now()/1000)
+        value={schema:1,view:op,scenario:'vpn.start.stopped',status:'available',reason:'ready',sources:[],
+          rowId:'b'.repeat(64),sourceRevision:'c'.repeat(64),passportAt:window.roleSurveyAt,observedAt:[at-4,at-2],checkedAt:at,
+          expiresAt:at+3,repairRef:'a'.repeat(64),canPrepare:true,execute:false,requiresConfirmation:true}
+        if(window.stopCase==='blocked')Object.assign(value,{status:'blocked',reason:'intentional_stop',canPrepare:false,
+          rowId:null,sourceRevision:null,passportAt:null,observedAt:[],checkedAt:null,expiresAt:null,repairRef:null})
+        if(window.stopCase==='delay'){
+          window.finishService=()=>window.answer(id,JSON.stringify(value))
+          return
+        }
       }
       if(op==='serverPassports'){
         const at=Math.floor(Date.now()/1000)
@@ -44,6 +56,12 @@ BRIDGE = r"""
         value.checkedAt=at
         value.expiresAt=at+(window.passportCase==='short'?2:120)
         value.items.forEach(row=>row.surveyedAt=at)
+        if(window.passportCase==='active'){
+          value.status='ok';value.reason='ok'
+          value.checkedAt=window.roleSurveyAt=at-10;value.expiresAt=at+110
+          value.items.forEach(row=>row.surveyedAt=at-10)
+          value.items[1].roles[0].activeVpn=true;value.items[1].containers=['vpn']
+        }
         if(window.passportCase==='foreign')value.sourceRevision='a'.repeat(64)
         if(window.passportCase==='wrongRow')value.items[1].rowId='e'.repeat(64)
         if(window.passportCase==='extra')value.items[0].note='NEVER_RENDER'
@@ -282,6 +300,33 @@ def exercise(browser, width):
                 assert page.evaluate("calls.filter(x=>x.op==='serverPassports').every(x=>x.method==='GET'&&x.body===null)")
                 assert page.evaluate("calls.filter(x=>x.op==='serverPassports').length") == 9
                 central.locator('summary').click()
+                # A second manual survey returns an independently verified role.
+                page.evaluate("window.passportCase='active'")
+                passport.locator('summary').click()
+                read.click()
+                stop=button(passport,'Проверить остановку VPN')
+                expect(stop).to_be_visible()
+                assert not page.evaluate("calls.some(x=>x.op==='serviceRepairAvailability')")
+                baseline=page.evaluate("calls.length")
+                stop.click()
+                expect(passport).to_contain_text('Остановка подтверждена дважды.')
+                expect(passport).to_contain_text('Наблюдения ·')
+                expect(passport).to_contain_text('Проверка устарела.',timeout=6000)
+                expect(passport).not_to_contain_text('Остановка подтверждена дважды.')
+                expect(passport).not_to_contain_text('Наблюдения ·')
+                page.evaluate("window.stopCase='blocked'")
+                stop.click()
+                expect(passport).to_contain_text('Нет адресного подтверждения для этой ноды.')
+                expect(passport).not_to_contain_text('Служба остановлена намеренно')
+                page.evaluate("window.stopCase='delay'")
+                stop.click()
+                page.wait_for_function("typeof window.finishService==='function'")
+                page.evaluate("window.dispatchEvent(new Event('entryLockChanged'));window.finishService()")
+                expect(passport).not_to_contain_text('Остановка подтверждена дважды.')
+                expect(passport).not_to_contain_text('Проверить остановку VPN')
+                assert page.evaluate("n=>calls.slice(n).filter(x=>x.op==='serviceRepairAvailability').length===3 && calls.slice(n).every(x=>x.method==='GET'&&(x.op!=='serviceRepairAvailability'||x.body===null))",baseline)
+                passport.locator('summary').click()
+                print('SERVICE_WINDOW_PASS width',width,'reads=3 expiry=1 late=1',flush=True)
             if route=='servers/sample':
                 expect(page.locator('.preparedDetailIdentity')).to_be_visible()
             elif route=='create':

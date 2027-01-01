@@ -135,6 +135,9 @@ if __name__ == "__main__":
         STUB=STUB.replace(r'\"managementAdmission\":\"not_admitted\",\"routeKind\":\"direct\"',
                           r'\"managementAdmission\":\"allowed\",\"routeKind\":\"direct\"')
         change=r'''                if(++surveys>1){
+                    roleSurveyAt=at-10;
+                    result.put("checkedAt",roleSurveyAt).put("expiresAt",at+110);
+                    for(int i=0;i<rows.length();++i)rows.getJSONObject(i).put("surveyedAt",roleSurveyAt);
                     result.put("status","ok").put("reason","ok");
                     rows.getJSONObject(1).getJSONArray("roles").getJSONObject(0).put("activeVpn",true);
                     rows.getJSONObject(1).getJSONArray("containers").put("vpn");
@@ -142,7 +145,7 @@ if __name__ == "__main__":
 '''
         marker='                for(int i=0;i<rows.length();++i)rows.getJSONObject(i).put("surveyedAt",at);\n'
         assert STUB.count(marker)==1
-        STUB='    private int surveys=0;\n'+STUB.replace(marker,marker+change)
+        STUB='    private int surveys=0; private long roleSurveyAt;\n'+STUB.replace(marker,marker+change)
         operation=r'''            case "serviceRepairAvailability": {
                 if(!"GET".equals(request.getString("method")) || request.length()!=3 ||
                      request.opt("body")!=JSONObject.NULL||surveys<2)throw new JSONException("bad service read");
@@ -150,7 +153,7 @@ if __name__ == "__main__":
                 return new JSONObject().put("schema",1).put("view","serviceRepairAvailability")
                     .put("scenario","vpn.start.stopped").put("rowId","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
                     .put("sourceRevision","cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
-                    .put("observedAt",new JSONArray().put(at-8).put(at-2)).put("checkedAt",at).put("expiresAt",at+50)
+                    .put("passportAt",roleSurveyAt).put("observedAt",new JSONArray().put(at-8).put(at-2)).put("checkedAt",at).put("expiresAt",at+50)
                     .put("repairRef","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
                     .put("canPrepare",true).put("execute",false).put("requiresConfirmation",true)
                     .put("status","available").put("reason","ready").put("sources",new JSONArray());

@@ -500,24 +500,38 @@ test('passport broker accepts one strict JSON document and never sends an identi
 test('stopped VPN requires two new observations on the same admitted test placement and never grants execution',async()=>{
  const {inspectServiceStop:check}=await import('../src/serverInventory.mjs')
  const p=examplePassports(),row=p.items[2]
+ p.checkedAt=now-10;p.expiresAt=now+110
+ p.items.forEach(x=>x.surveyedAt=p.checkedAt)
  row.roles[0].activeVpn=true
  row.containers=['vpn']
  const v=inspectPass(p)
  const base={schema:1,view:'serviceRepairAvailability',scenario:'vpn.start.stopped',status:'available',
-  reason:'ready',sources:[],rowId:rosterId,sourceRevision:rootRevision,observedAt:[now-6,now-1],
+  reason:'ready',sources:[],rowId:rosterId,sourceRevision:rootRevision,passportAt:now-10,observedAt:[now-6,now-1],
   checkedAt:now,expiresAt:now+54,repairRef:'8'.repeat(64),canPrepare:true,execute:false,requiresConfirmation:true}
  const inspect=(patch={},at=now)=>check({...base,...patch},v,rootRoster,rosterId,at)
  assert.deepEqual(inspect(),{message:'Остановка подтверждена дважды. Запуск не выполнялся.',first:now-6,second:now-1,expiresAt:now+54})
  for(const patch of [{scenario:'vpn.restart'},{reason:'other'},{rowId:proxy.id},{sourceRevision:pre},
     {rowId:'CONTROL'},{execute:true},{canPrepare:false},{requiresConfirmation:false},{repairRef:null},
-    {message:'NEVER_RENDER'},{observedAt:[now-1,now-1]},{observedAt:[now,now-1]},{observedAt:[now,now+1]},
+    {message:'NEVER_RENDER'},{passportAt:now-11},{passportAt:now-9},{passportAt:null},{observedAt:[now-1,now-1]},{observedAt:[now,now-1]},{observedAt:[now,now+1]},
     {expiresAt:now+55},{checkedAt:now+1},{sources:['panel']}])assert.equal(inspect(patch),null)
  assert.equal(inspect({},now+54),null)
- const block={status:'blocked',reason:'second_observation',rowId:null,sourceRevision:null,observedAt:[],checkedAt:null,
+ const block={status:'blocked',reason:'second_observation',rowId:null,sourceRevision:null,passportAt:null,observedAt:[],checkedAt:null,
     expiresAt:null,repairRef:null,canPrepare:false}
  assert.equal(inspect(block).message,'Ожидается повторное наблюдение за службой.')
  assert.equal(inspect({...block,repairRef:base.repairRef}),null)
- assert.equal(inspect({...block,reason:'other'}).message,'Условия восстановления пока не подтверждены.')
+ assert.equal(inspect({...block,passportAt:now-10}),null)
+ const newer={...v,checkedAt:now-2}
+ assert.equal(check({...base,passportAt:now-2},newer,rootRoster,rosterId,now),null)
+ assert.equal(inspect({...block,reason:'other'}).message,'Нет адресного подтверждения для этой ноды.')
+ const eligible={...proxy,managementAdmission:'allowed',routeKind:'direct'}
+ const pair={...rootRoster,items:[registered,eligible]}
+ for(const id of [rosterId,eligible.id]){
+  const item={...v.item,rowId:id}
+  const failure=check({...base,...block,reason:'intentional_stop'},{...v,item},pair,id,now)
+  assert.equal(failure.message,'Нет адресного подтверждения для этой ноды.')
+  assert.equal(failure.first,undefined)
+  if(id!==rosterId)assert.equal(check(base,{...v,item},pair,id,now),null)
+ }
  assert.equal(check(base,v,{...rootRoster,items:[{...registered,managementAdmission:'not_admitted'},proxy]},rosterId,now),null)
  row.roles[0].activeVpn=null
  assert.equal(inspect(),null)
