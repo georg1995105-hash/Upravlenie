@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {hosted,reviewSoon,dollars} from '../src/hostingInventory.mjs'
+import {hosted,reviewSoon,dollars,inconsistent} from '../src/hostingInventory.mjs'
 const v={"schema":1,"view":"sync","status":"partial","reason":"history_gap","checkedAt":1800000000,"expiresAt":1800000120,"historyGap":true,"retryAfterSeconds":null,"data":{"currency":"USD","balanceMinor":-5,"monthlySpendMinor":7701,"active":1,"totalEver":3,"listed":2,"owned":1,"shared":1,"locked":1,"truncated":false,"items":[{"ordinal":1,"role":"owner","lifecycle":"active","power":"running","locked":false,"expiresAt":1802000000,"monthlyMinor":1999},{"ordinal":2,"role":"view","lifecycle":"expired_stopped","power":"stopped","locked":true,"expiresAt":1799999990,"monthlyMinor":173}]}}
 const at=v.checkedAt
 test('partial evidence is visible, separated from the manual ledger, and expires',()=>{
@@ -22,7 +22,7 @@ test('partial evidence is visible, separated from the manual ledger, and expires
  assert.equal(dollars(Number.MAX_SAFE_INTEGER),'90071992547409,91 USD')
 })
 test('untrusted inventory fields, invalid ownership, truncation and invented prices are rejected',()=>{
- for(const delta of [{token:'synthetic'},{listed:1},{shared:2},{owned:0,shared:2},{balanceMinor:1.75},{currency:'RUB'},{truncated:true},{locked:2},{monthlySpendMinor:-1},{totalEver:0}]){
+ for(const delta of [{token:'synthetic'},{listed:1},{shared:2},{owned:{toString:null}},{owned:0,shared:2},{balanceMinor:1.75},{currency:'RUB'},{truncated:true},{locked:2},{monthlySpendMinor:-1},{totalEver:0}]){
   assert.equal(hosted({...v,data:{...v.data,...delta}},at),null)
  }
  for(const delta of [{ordinal:2},{id:1},{role:'__proto__'},{power:'active'},{locked:0},{monthlyMinor:null},{expiresAt:253402300800}]){
@@ -43,4 +43,12 @@ test('unavailable has no residual balance and a bounded retry suggestion',()=>{
  for(const x of [{retryAfterSeconds:-1},{reason:'no_access'},{data:v.data},{extra:1}]){
   assert.equal(hosted({...empty,...x},at),null)
  }
+})
+
+test('lifecycle and already passed deadlines never imply current coverage',()=>{
+ const r=v.data.items[0]
+ assert.equal(inconsistent(r,r.expiresAt),true)
+ assert.equal(inconsistent(r,r.expiresAt-1),false)
+ assert.equal(inconsistent({...r,lifecycle:'expired_stopped'},at),true)
+ assert.equal(inconsistent({...r,expiresAt:null},at),false)
 })

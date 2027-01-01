@@ -23,8 +23,8 @@ export function hosted(value,now){
  if(typeof g!=='boolean'||after!==null||!int(t,1,now)||!int(e,now+1,Math.min(epochEnd,t+120))||
   !exact(d,'currency balanceMinor monthlySpendMinor active totalEver listed owned shared locked truncated items')||
   d.currency!=='USD'||!int(d.balanceMinor,Number.MIN_SAFE_INTEGER)||!int(d.monthlySpendMinor)||
-  !int(d.active)||!int(d.totalEver,d.active)||!int(d.listed,0,128)||d.owned+d.shared!==d.listed||
-  !['owned','shared','locked'].every(k=>int(d[k],0,d.listed))||d.truncated!==(d.listed>100)||
+  !int(d.active)||!int(d.totalEver,d.active)||!int(d.listed,0,128)||
+  !['owned','shared','locked'].every(k=>int(d[k],0,d.listed))||d.owned+d.shared!==d.listed||d.truncated!==(d.listed>100)||
   !Array.isArray(d.items)||d.items.length!==Math.min(d.listed,100))return null
  let owned=0,locked=0,incomplete=d.truncated
  for(let i=0;i<d.items.length;++i){
@@ -42,6 +42,10 @@ export function dollars(cents){
  if(!Number.isSafeInteger(cents))throw Error('amount')
  const raw=String(Math.abs(cents)).padStart(3,'0')
  return (cents<0?'−':'')+raw.slice(0,-2)+','+raw.slice(-2)+' USD'
+}
+export function inconsistent(r,now){
+ return r.expiresAt!==null&&((r.lifecycle==='active'&&r.expiresAt<=now)||
+  (r.lifecycle==='expired_stopped'&&r.expiresAt>now))
 }
 export function reviewSoon(items,now){
  return items.filter(r=>r.locked||r.lifecycle!=='active'||r.power==='unknown'||r.expiresAt===null||

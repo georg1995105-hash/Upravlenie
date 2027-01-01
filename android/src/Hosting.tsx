@@ -1,6 +1,6 @@
 import React, {useEffect,useRef,useState} from 'react'
 import {readFresh} from './request'
-import {hosted,dollars,reviewSoon} from './hostingInventory.mjs'
+import {hosted,dollars,reviewSoon,inconsistent} from './hostingInventory.mjs'
 const now=()=>Math.floor(Date.now()/1000)
 const local=t=>new Date(t*1000).toLocaleString('ru-RU',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})
 const unavailable={
@@ -13,7 +13,18 @@ export function useHosting(){
  const [snapshot,update]=useState(null), [state,set]=useState('closed')
  const [clock,tick]=useState(now)
  const run=useRef(0), elapsed=useRef(0), wall=useRef(0), waiting=useRef(false)
- useEffect(()=>()=>{run.current++;waiting.current=false},[])
+ useEffect(()=>{
+  function hide(){if(document.hidden)close()}
+  document.addEventListener('visibilitychange',hide)
+  window.addEventListener('entryLockChanged',close)
+  window.addEventListener('pagehide',close)
+  return ()=>{
+   run.current++;waiting.current=false
+   document.removeEventListener('visibilitychange',hide)
+   window.removeEventListener('entryLockChanged',close)
+   window.removeEventListener('pagehide',close)
+  }
+ },[])
  useEffect(()=>{
   if(!snapshot?.data)return
   function check(){
@@ -31,13 +42,14 @@ export function useHosting(){
  },[snapshot])
  function close(){run.current++;waiting.current=false;update(null);set('closed')}
  async function refresh(){
-  if(waiting.current)return
+  if(waiting.current||document.hidden)return
   const id=++run.current
   waiting.current=true;update(null);set('reading')
   const start=Date.now(), stamp=performance.now()
   try{
    const response=await readFresh('hostingInventory',null,16000)
    if(run.current!==id)return
+   if(document.hidden){close();return}
    const at=now(), data=hosted(response,at)
    if(!data||Math.abs(Date.now()-start-(performance.now()-stamp))>2000)throw Error('inventory')
    elapsed.current=stamp;wall.current=start
@@ -49,6 +61,7 @@ export function useHosting(){
  const facts=busy?'Запрашиваем данные хостинга.':state==='expired'?'Срок проверки истёк. Обновите хостинг.':
   !snapshot?'Данные хостинга не подтверждены.':snapshot.status==='unavailable'?unavailable[snapshot.reason]:
   snapshot.historyGap?'Проверка неполная. В истории есть пропуски.':
+  snapshot.data.items.some(r=>inconsistent(r,clock))?'Сведения о сроках расходятся. Нужна сверка.':
   snapshot.status==='partial'?'Список или сведения о VPS неполные.':'Получен список VPS провайдера.'
  return {snapshot,state,clock,close,busy,refresh,facts}
 }
@@ -70,7 +83,7 @@ function HostedList({data,clock}){
   {urgent&&!list.length&&<small>Среди показанных VPS нет сроков на ближайшую неделю или нерешённых вопросов аренды.</small>}
   {list.map(r=><div key={r.ordinal} className="stack">
    <b>VPS {r.ordinal} · {role[r.role]}</b>
-   <small>{lifecycle[r.lifecycle]} · {power[r.power]}{r.locked?' · заблокирован':''}</small>
+   <small>{inconsistent(r,clock)?'Сведения о сроке расходятся':lifecycle[r.lifecycle]} · {power[r.power]}{r.locked?' · заблокирован':''}</small>
    <span>{r.expiresAt===null?'Срок не получен':(r.expiresAt<=clock?'Срок прошёл · ':'До ')+local(r.expiresAt)}</span>
    <small>{dollars(r.monthlyMinor)} в месяц</small>
   </div>)}

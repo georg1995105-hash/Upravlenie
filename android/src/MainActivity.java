@@ -454,6 +454,11 @@ public final class MainActivity extends Activity {
                 byte[] buf=new byte[4096];int n;
                 while((n=in.read(buf))!=-1){data.write(buf,0,n);if(data.size()>(summary?65536:2000000))throw new IOException();}
                 if(summary && (code!=200||!bridgeAllowed(executionTicket.get().epoch)))throw new IOException();
+                if("hostingInventory".equals(msg.optString("op"))){
+                    // The single strict parser is JSON.parse in the response broker.
+                    return StandardCharsets.UTF_8.newDecoder()
+                        .decode(java.nio.ByteBuffer.wrap(data.toByteArray())).toString();
+                }
                 return new JSONTokener(data.toString("UTF-8")).nextValue();
             }
         }finally{c.disconnect();}
@@ -813,6 +818,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void request(int id,String value){
             final long epoch=publishedBridgeEpoch;
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
+            final boolean inventory;
             final ArchiveFence.Grant archiveGrant;
             final String raw;
             final boolean summary;
@@ -825,6 +831,7 @@ public final class MainActivity extends Activity {
                 String method=msg.optString("method","GET");
                 if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
                 String operation=msg.optString("op");
+                inventory="hostingInventory".equals(operation);
                 summary="healthSummary".equals(operation) || "recoveryCatalog".equals(operation) || "hostingInventory".equals(operation);
                 if((operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog") || operation.startsWith("hostingInventory")) && (!summary || !"GET".equals(msg.opt("method"))
                         || msg.length()!=3 || msg.opt("body")!=JSONObject.NULL))throw new NotSent();
@@ -856,7 +863,13 @@ public final class MainActivity extends Activity {
                         reply=ticket.read?localError("READ_FAILED","Нет ответа от сервера."):
                               localError("WRITE_UNKNOWN","Результат записи не подтверждён.");
                     }finally{archiveDispatch.remove();executionTicket.remove();}
-                    answer(id,reply);
+                    if(inventory){
+                        final String out=reply;
+                        runOnUiThread(()->{
+                            if(bridgeAllowedOnMain(epoch))answer(id,out);
+                            else answer(id,localError("READ_FAILED","Обновите данные после входа."));
+                        });
+                    }else answer(id,reply);
                 });
             }catch(RejectedExecutionException e){answer(id,localError("NOT_SENT","Очередь занята. Запрос не отправлен."));}
         }

@@ -309,6 +309,7 @@ try:
         print('ARCHIVE_COLD_READ_PASS durable=1 posts=1 reply_lost=1 marker=1 retained=1',flush=True)
         if os.environ.get('UPRAVLENIE_QA_HOSTING')=='1':
             reach('Показать VPS хостинга')
+            reach('Проверка неполная. В истории есть пропуски.',False)
             reach('Баланс · −0,05 USD',False)
             reach('Проверить в ближайшие 7 дней · 1')
             reach('VPS 2 · Просмотр',False)

@@ -38,6 +38,7 @@ BRIDGE = r"""
         value.data.items[0].expiresAt=now+2000000
         value.data.items[1].expiresAt=now-10
         if(window.failInventory)value.data.items[1].role='invalid'
+        if(window.delayInventory){window.replyInventory=()=>window.answer(id,JSON.stringify(value));return}
       }
       if(op==='recoveryCatalog') value={
         schema:1,at:now,independent:false,restoreAllowed:false,
@@ -194,7 +195,13 @@ def exercise(browser, width):
                 section=page.locator('section[aria-label="Хостинг"]')
                 button(section,'Показать VPS хостинга').click()
                 expect(section).to_contain_text('Баланс · −0,05 USD')
-                expect(section).to_contain_text('Проверка неполная')
+                expect(section).to_contain_text('Проверка неполная. В истории есть пропуски.')
+                count=page.evaluate("calls.filter(x=>x.op==='hostingInventory').length")
+                help_panel()
+                button(sheet,'Выполнить').click()
+                button(sheet,'Сверить хостинг с CONTROL').click()
+                page.wait_for_function("n=>calls.filter(x=>x.op==='hostingInventory').length===n+1",arg=count)
+                expect(section).to_contain_text('Баланс · −0,05 USD')
                 button(section,'Проверить в ближайшие 7 дней · 1').click()
                 expect(section).not_to_contain_text('VPS 1 · Владелец')
                 expect(section).to_contain_text('VPS 2 · Просмотр')
@@ -207,6 +214,12 @@ def exercise(browser, width):
                 expect(section).not_to_contain_text('USD')
                 page.evaluate('window.failInventory=false')
                 button(section,'Скрыть хостинг').click()
+                page.evaluate('window.delayInventory=true')
+                button(section,'Показать VPS хостинга').click()
+                page.wait_for_function("typeof window.replyInventory==='function'")
+                page.evaluate("window.dispatchEvent(new Event('entryLockChanged'));window.replyInventory();window.delayInventory=false")
+                expect(button(section,'Показать VPS хостинга')).to_be_visible()
+                expect(section).not_to_contain_text('USD')
                 assert page.evaluate("calls.filter(x=>x.op==='hostingInventory').every(x=>x.method==='GET'&&x.body===null)")
 
             if route=='servers/sample':
