@@ -1,0 +1,32 @@
+.healthCard{padding:9px 13px;margin-top:12px;overflow-wrap:anywhere}
+.healthCard .row{gap:5px}
+.healthCard svg,.healthHelp svg{flex-shrink:0}
+.healthCard>small{margin-block:3px}
+.healthCard [data-check],.healthSheet [data-check]{color:var(--quiet)}
+:is(.healthCard,.healthSheet) [data-check=ok]{color:var(--accent)}
+:is(.healthCard,.healthSheet) :is([data-check=failed],[data-check=unreachable]){color:#ffbdb2}
+:is(.healthCard,.healthSheet) :is([data-check=stale],[data-check=partial]){color:var(--sun)}
+.healthHelp{min-height:42px;width:max-content;max-width:100%;margin:0 0 8px;align-self:start;justify-self:start}
+.healthQuestion{display:inline-grid;place-items:center;min-width:18px;height:18px;border:1.6px solid currentColor;border-radius:50%;line-height:1;font-size:13px;font-weight:700}
+.healthCompact{margin:0;padding:10px;min-width:42px}
+.healthCard :is(.healthIssue,.healthRow,.healthToggle){display:flex;align-items:center;gap:7px;min-height:43px;padding:4px 0;width:100%;border:none;background:none;text-align:left;overflow-wrap:anywhere;font-size:14px}
+.healthCard .healthIssue{justify-content:space-between;font-size:13px}
+.healthIssue small{margin-top:4px}
+.healthToggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.healthCard .healthRow{border-top:1px solid var(--line);font-size:13px}
+.healthRow b{margin-left:auto;text-align:right;font-size:12px}
+.healthRead{margin:6px 0}
+.healthSheet{overflow:auto;overscroll-behavior:contain}
+.healthSheet>.stack{padding:15px;overflow-wrap:anywhere;font-size:14px}
+.healthTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.healthTabs button{min-height:44px;font-size:13px}
+.healthFacts dl{display:grid;gap:0;margin:0;font-size:13px}
+.healthFacts dl>div{display:grid;grid-template-columns:2fr 3fr;gap:9px;padding-block:6px;border-top:1px solid var(--line)}
+.healthFacts dt{color:var(--quiet)}
+.healthFacts dd{margin:0;text-align:right}
+.healthGuide .chips{margin:12px 0}
+.healthGuide,.healthSheet,.healthFacts,.healthPreview{user-select:text}
+.healthStop,.healthPreview,.healthSheet textarea{padding:12px;border-radius:15px;background:var(--input);white-space:pre-wrap;overflow-wrap:anywhere}
+.healthStop b{display:block;color:var(--accent);margin-bottom:5px}
+.healthSheet textarea{font:inherit;width:100%;border:1px solid var(--line);resize:vertical;color:var(--fg)}
+@media(max-width:350px){.healthTabs button{font-size:12px;padding:6px 3px}.healthFacts dl>div{grid-template-columns:1fr;gap:3px}.healthFacts dd{text-align:left}}

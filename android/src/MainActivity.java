@@ -26,6 +26,10 @@ public final class MainActivity extends Activity {
     private static final String ALIAS="owner-v1";
     private final ExecutorService queue=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<Runnable>(RequestQueuePolicy.CAPACITY),new ThreadPoolExecutor.AbortPolicy());
+    // An optional read must never hold up the owner's serial action queue.
+    // No pending work is kept here. A second simultaneous read is refused.
+    private final ExecutorService summaryReader=new ThreadPoolExecutor(0,1,15L,TimeUnit.SECONDS,
+            new SynchronousQueue<Runnable>(),new ThreadPoolExecutor.AbortPolicy());
     private volatile long requestEpoch=0;
     // Only the main thread publishes a usable bridge generation. A single
     // volatile capture cannot see a future epoch during a closed→open transition.
@@ -49,11 +53,12 @@ public final class MainActivity extends Activity {
     private boolean bridgeAllowedOnMain(long epoch){
         return bridgeAllowed(epoch)&&presentationReady();
     }
-    // Accessed only by the existing single worker. Never carried across operations.
-    private RequestQueuePolicy.Ticket executionTicket;
+    // Each worker owns its own guard and clears it even on a failed request.
+    private final ThreadLocal<RequestQueuePolicy.Ticket> executionTicket=new ThreadLocal<>();
     private static final class NotSent extends IOException {}
     private void guardBeforeSend() throws NotSent {
-        if(executionTicket!=null&&!executionTicket.canStart(SystemClock.elapsedRealtime(),requestEpoch,bridgeAllowed(executionTicket.epoch)))
+        RequestQueuePolicy.Ticket ticket=executionTicket.get();
+        if(ticket==null||!ticket.canStart(SystemClock.elapsedRealtime(),requestEpoch,bridgeAllowed(ticket.epoch)))
             throw new NotSent();
     }
     private static String localError(String code,String text){
@@ -412,7 +417,7 @@ public final class MainActivity extends Activity {
         clearSoftFocusLoss();unlocked=false;requestEpoch++;maskContent();
     }
     @Override public void onBackPressed(){if(!unlocked){finish();return;}web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
-    @Override protected void onDestroy(){closeBridgeGate();clearSoftFocusLoss();clearChallenge();requestEpoch++;queue.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){closeBridgeGate();clearSoftFocusLoss();clearChallenge();requestEpoch++;queue.shutdownNow();summaryReader.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
     private static String base(byte[] data){return Base64.encodeToString(data,Base64.NO_WRAP);}
     private Object execute(String request) throws Exception{
         guardBeforeSend();
@@ -432,7 +437,8 @@ public final class MainActivity extends Activity {
         byte[] body=packet.toString().getBytes(StandardCharsets.UTF_8);
         HttpsURLConnection c=(HttpsURLConnection)new URL(ENDPOINT).openConnection();
         c.setRequestMethod("POST");c.setDoOutput(true);c.setInstanceFollowRedirects(false);
-        c.setConnectTimeout(8000);c.setReadTimeout(20000);
+        boolean summary="healthSummary".equals(msg.optString("op"));
+        c.setConnectTimeout(summary?3500:8000);c.setReadTimeout(summary?6000:20000);
         c.setRequestProperty("Content-Type","application/json");
         c.setFixedLengthStreamingMode(body.length);
         try{
@@ -441,7 +447,8 @@ public final class MainActivity extends Activity {
             int code=c.getResponseCode();
             try(InputStream in=code>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;
-                while((n=in.read(buf))!=-1){data.write(buf,0,n);if(data.size()>2000000)throw new IOException();}
+                while((n=in.read(buf))!=-1){data.write(buf,0,n);if(data.size()>(summary?65536:2000000))throw new IOException();}
+                if(summary && (code!=200||!bridgeAllowed(executionTicket.get().epoch)))throw new IOException();
                 return new JSONTokener(data.toString("UTF-8")).nextValue();
             }
         }finally{c.disconnect();}
@@ -747,7 +754,7 @@ public final class MainActivity extends Activity {
             }
             final RequestQueuePolicy.Ticket ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),RequestQueuePolicy.DEFAULT_MS,epoch,true);
             try{queue.execute(()->{
-                executionTicket=ticket;
+                executionTicket.set(ticket);
                 try{
                     guardBeforeSend();
                     JSONObject pkg=(JSONObject)execute("{\"op\":\"package\",\"method\":\"GET\",\"body\":null}");
@@ -768,7 +775,7 @@ public final class MainActivity extends Activity {
                             progress("Подтвердите установку в Android.");
                         }catch(Exception e){progress("Не удалось открыть установщик.");}
                     });
-                }catch(Exception e){progress("Не удалось проверить обновление.");}finally{executionTicket=null;}
+                }catch(Exception e){progress("Не удалось проверить обновление.");}finally{executionTicket.remove();}
             });}catch(RejectedExecutionException e){progress("Очередь занята. Загрузка не начата.");}
         }
 
@@ -780,6 +787,7 @@ public final class MainActivity extends Activity {
             final long epoch=publishedBridgeEpoch;
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             final String raw;
+            final boolean summary;
             final RequestQueuePolicy.Ticket ticket;
             try{
                 if(value==null||value.length()>30000)throw new NotSent();
@@ -788,25 +796,29 @@ public final class MainActivity extends Activity {
                 msg.remove("_queueTimeoutMs"); // local scheduling metadata is never signed or sent to the server
                 String method=msg.optString("method","GET");
                 if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
+                String operation=msg.optString("op");
+                summary="healthSummary".equals(operation);
+                if(operation.startsWith("healthSummary") && (!summary || !"GET".equals(msg.opt("method"))
+                        || msg.length()!=3 || msg.opt("body")!=JSONObject.NULL))throw new NotSent();
                 raw=msg.toString();
                 ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),timeout,epoch,"GET".equals(method));
             }catch(Exception e){answer(id,localError("NOT_SENT","Запрос не отправлен: неверные параметры."));return;}
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             try{
-                queue.execute(()->{
+                (summary?summaryReader:queue).execute(()->{
                     String reply;
-                    executionTicket=ticket;
+                    executionTicket.set(ticket);
                     try{
                         guardBeforeSend();
                         Object response=execute(raw);
                         reply=response.toString();
-                        syncCalendar(raw,response);
+                        if(!summary)syncCalendar(raw,response);
                     }catch(NotSent e){
                         reply=localError("NOT_SENT","Запрос не отправлен: истекло ожидание очереди или экран закрыт.");
                     }catch(Exception e){
                         reply=ticket.read?localError("READ_FAILED","Нет ответа от сервера."):
                               localError("WRITE_UNKNOWN","Результат записи не подтверждён.");
-                    }finally{executionTicket=null;}
+                    }finally{executionTicket.remove();}
                     answer(id,reply);
                 });
             }catch(RejectedExecutionException e){answer(id,localError("NOT_SENT","Очередь занята. Запрос не отправлен."));}

@@ -24,6 +24,17 @@ STUB = r"""
         switch (op) {
             case "login": return new JSONObject().put("authorized",true);
             case "nodes": return new JSONObject().put("nodes",new JSONArray());
+            case "healthSummary": {
+                if (!"GET".equals(request.getString("method")) || request.length()!=3 ||
+                        request.opt("body")!=JSONObject.NULL) throw new JSONException("invalid summary read");
+                long now = System.currentTimeMillis()/1000;
+                JSONObject sample = new JSONObject().put("key","bot").put("state","failed")
+                        .put("source","Монитор бота").put("attemptAt",now).put("successAt",now-300)
+                        .put("period",30).put("maxAge",120).put("observed","Обнаружен сбой")
+                        .put("expected","Обработчик отвечает").put("reason","Проверка выявила ошибку")
+                        .put("confidence","confirmed").put("evidence","Контейнер и обработчик");
+                return new JSONObject().put("schema",1).put("at",now).put("items",new JSONArray().put(sample));
+            }
             case "vpsWorkflowStatus": {
                 JSONArray items = new JSONArray();
                 if (fixtureVps != null) {
@@ -107,7 +118,7 @@ if __name__ == "__main__":
         shutil.copytree(ROOT / "android", staged / "android", ignore=shutil.ignore_patterns("tests"))
         shutil.copytree(ROOT / "management" / "app", staged / "management" / "app")
         java = staged / "android" / "src" / "MainActivity.java"
-        marker = "    private Object execute(String request) throws Exception{\n"
+        marker = "    private Object execute(String request) throws Exception{\n        guardBeforeSend();\n"
         guard = '        if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);'
         source = java.read_text()
         source = source.replace('onNewIntent(Intent i){', 'onNewIntent(Intent i){ if(consumeFixtureOutcome(i)) {super.onNewIntent(i);return;} ', 1)

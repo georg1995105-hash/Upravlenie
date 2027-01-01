@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import Mobile from './mobile'
+import {HealthProvider,OfflineGuide} from './Health'
 import {badge} from './graphics'
 import {api} from './request'
 import './globals.css'
@@ -27,7 +28,7 @@ function Root(){
   }catch(e){fail(e.message)}finally{wait(false)}
  }
  useEffect(()=>{check()},[])
- if(active)return <Mobile theme={theme} choose={choose}/>
+ if(active)return <HealthProvider><Mobile theme={theme} choose={choose}/></HealthProvider>
  return <main className="screen">
  <header className="hero"><p className="identity">{badge}УПРАВЛЕНИЕ</p><h1>Серверы<br/>и подписки<span>.</span></h1><p className="status">Личный доступ</p></header>
  <form className="records" onSubmit={e=>{e.preventDefault();check(code)}}>
@@ -38,6 +39,6 @@ function Root(){
  </div>}
  {error&&<p className="error">{error}</p>}
  <button type="submit" className="action main" disabled={busy}>{busy?'Проверка доступа…':first?'Подключить':'Повторить'}</button>
- </form></main>
+ </form><OfflineGuide/></main>
 }
 createRoot(document.getElementById('root')).render(<Root/>)

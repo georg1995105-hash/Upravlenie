@@ -1,4 +1,6 @@
 from pathlib import Path
+for asset in ('Health.tsx', 'health.css', 'healthLabels.mjs', 'healthSummary.mjs', 'helpGuide.mjs'):
+    Path('out/ui', asset).write_bytes(Path(__file__).with_name(asset).read_bytes())
 Path("out/ui/requestSafety.mjs").write_bytes(Path(__file__).with_name("requestSafety.mjs").read_bytes())
 Path("out/ui/financeProjection.mjs").write_bytes(Path(__file__).with_name("financeProjection.mjs").read_bytes())
 Path("out/ui/rentalDateInput.mjs").write_bytes(Path(__file__).with_name("rentalDateInput.mjs").read_bytes())
@@ -31,7 +33,7 @@ s=s.replace('if (screen === "home")','''const chrome=<Chrome screen={screen} the
  const extra={settings:['Настройки',<Settings theme={theme} choose={choose}/>],history:['История действий',<Journal/>],shop:['Магазин',<Shop/>],expenses:['Расходы',<Expenses/>]}[screen]
  if(extra)return <main className="screen">{chrome}<div className="row heading"><h1 className="page-title">{extra[0]}</h1><a className="small" href={screen==='settings'?'#home':screen==='history'?'#search':'#settings'}>{screen==='settings'||screen==='history'?'Назад':'Настройки'}</a></div>{extra[1]}</main>
  if (screen === "home")''')
-s=s.replace('<Hero demo={data?.demo ?? null} />','{chrome}<Banner data={data} theme={theme}/>').replace('<div className="topbar">','{chrome}<div className="topbar">').replace('screen === "edit" ? "#search"','screen === "edit" ? "#"+from').replace(': "Изменить или продлить"',': screen==="search"?"Подписки":"Изменить или продлить"').replace('<Search q={q} change={change} />','<People q={q} change={change} filter={filter} select={select}/>')
+s=s.replace('<Hero demo={data?.demo ?? null} />','{chrome}<Banner data={data} theme={theme}/><HealthSummary/>').replace('<div className="topbar">','{chrome}<div className="topbar">').replace('screen === "edit" ? "#search"','screen === "edit" ? "#"+from').replace(': "Изменить или продлить"',': screen==="search"?"Подписки":"Изменить или продлить"').replace('<Search q={q} change={change} />','<People q={q} change={change} filter={filter} select={select}/>')
 s='import {Panel} from "./Panel";\n'+s[:s.index('function Card(')]+'function Card({node,detail=false}){return <Panel n={node} detail={detail}/>}\n'+s[s.index('function Detail('):]
 start = s.index('<section className="records" aria-label="Ноды">')
 end = s.index('</section>', start) + len('</section>')
@@ -39,10 +41,27 @@ assert s.count('<section className="records" aria-label="Ноды">') == 1
 assert '<Card key={n.uuid} node={n} />' in s[start:end]
 s = 'import {HomeNodes} from "./HomeNodes";\n' + s[:start] + '<HomeNodes nodes={data?.nodes} error={error} loaded={Boolean(data)}/>' + s[end:]
 s=s.replace('className="topbar"','className="topbar brandbar"')
+s='import {SectionHelp, HealthSummary} from "./Health";\nimport {nodeFacts} from "./helpGuide.mjs";\n'+s
+assert s.count('<Card node={n} detail />') == 1
+s=s.replace('function Detail({','function Detail({ outdated,').replace('<Detail key={key} n={node}', '<Detail key={key} outdated={!!error} n={node}')
+s=s.replace('<Card node={n} detail />','''<SectionHelp section="node" facts={(outdated?"Сохранённые данные. ":"")+nodeFacts(n)}
+        operation={busy?"Проверка или сохранение выполняется":"Штатная проверка ноды"}
+        disabled={busy} read={()=>perform(false)} label="Проверить ноду"/>
+      <Card node={n} detail />''')
+s=s.replace('{node && data ? (','''{!node && <SectionHelp section="node" key={key} facts="Запись ноды пока недоступна."/>}
+          {node && data ? (''')
 p.write_text(s)
 p=Path('out/ui/subscription.tsx')
 s=p.read_text().replace('import { api, dateText }','import {Devices} from "./features";\nimport { api, dateText }')
-s=s.replace('<fieldset disabled={saving}>','{current&&<Devices user={current}/>}<fieldset disabled={saving}>')
+s='import {SectionHelp} from "./Health";\nimport {subscriptionFacts} from "./helpGuide.mjs";\n'+s
+assert s.count('if (error) return <p className="error">{error}</p>;') == 1
+s=s.replace('if (error) return <p className="error">{error}</p>;', '''if (error) return <><SectionHelp section={id?"edit":"create"} facts="Нет ответа по выбранной записи."/><p className="error">{error}</p></>;''')
+s=s.replace('if (!init) return <p className="hint">Загрузка…</p>;', '''if (!init) return <><SectionHelp section={id?"edit":"create"} facts="Загрузка записи."/><p className="hint">Загрузка…</p></>;''')
+s=s.replace('<h2 className="name">Подписка создана</h2>','<SectionHelp section="create" operation="Получен ответ о создании подписки."/><h2 className="name">Подписка создана</h2>')
+s=s.replace('<fieldset disabled={saving}>','''<SectionHelp section={current?"edit":"create"}
+        facts={current?subscriptionFacts(current.status):"Новая подписка"}
+        operation={saving?"Выполняется сохранение":error?"Проверьте результат перед повтором":message?"Изменения сохранены":"Форма открыта"}/>
+      {current&&<Devices user={current}/>}<fieldset disabled={saving}>''')
 a=s.index('{current ? (',s.index('<fieldset'));b=s.index('<label className="field">',a)
 s=s[:a]+'{current ? null : ('+s[b:]
 a=s.index('<label className="field">',s.index('<summary>Дополнительные настройки'))

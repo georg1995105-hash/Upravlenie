@@ -1,3 +1,4 @@
+import {SectionHelp} from './Health'
 import {dayCaption} from './shopPeriods.mjs'
 import {makeReadController,isUnknownWrite} from './requestSafety.mjs'
 import {monthlyFinance} from './financeProjection.mjs'
@@ -51,7 +52,9 @@ export function Settings({theme,choose}){
  const [lock,setLock]=useState(window.Device.locked()),[info,err,retry]=useLoad('version'),[message,tell]=useState('')
  const [local]=useState(JSON.parse(window.Device.version()))
  useEffect(()=>{window.updateProgress=tell;const sync=()=>setLock(window.Device.locked());window.addEventListener('entryLockChanged',sync);return()=>{delete window.updateProgress;window.removeEventListener('entryLockChanged',sync)}},[])
- return <div className="stack"><h2>Оформление</h2><div className="themes">{styles.map(([key,title,desc])=><button key={key} type="button" data-color={key} aria-pressed={theme===key} onClick={()=>choose(key)}>
+ return <div className="stack"><SectionHelp section="settings" facts={lock?'Подтверждение входа включено.':'Подтверждение входа отключено.'}
+   operation={err?'Версию на сервере проверить не удалось.':info?'Ответ о версии получен.':'Проверяем версию.'}
+   read={()=>retry()} label="Проверить обновления"/><h2>Оформление</h2><div className="themes">{styles.map(([key,title,desc])=><button key={key} type="button" data-color={key} aria-pressed={theme===key} onClick={()=>choose(key)}>
  <div className="mini"><Art theme={key} id={key}/>{theme===key&&<Check size={18}/>}</div><b>{title}</b><small>{desc}</small></button>)}</div>
  <div className="card"><label className="row"><b>Подтверждать вход</b><input type="checkbox" role="switch" checked={lock} onChange={()=>window.Device.lock(!lock)}/></label><small>{lock?'Android предложит доступную защищённую биометрию или код телефона. Повторный вход нужен спустя минуту вне приложения. На Android 12L и старше защита также отключает снимки экрана.':'Приложение открывается без подтверждения входа.'}</small></div>
  <div className="card stack"><div className="row"><b>Обновление</b><small>Версия {local.name}</small></div>
@@ -95,7 +98,8 @@ export function People({q,change,filter,select}){
  const [rows,error,run]=useLoad('subscriptions',30000),[limit,more]=useState(40)
  const [sort,order]=useState(preferences.peopleOrder||'last')
  useEffect(()=>more(40),[q,filter,sort])
- if(!rows)return <Wait error={error} retry={run}/>
+ const help=<SectionHelp section="search" facts={error?'Не удалось обновить список.':rows?'Список подписок загружен.':'Загрузка списка.'} read={run} label="Обновить список"/>
+ if(!rows)return <>{help}<Wait error={error} retry={run}/></>
  const selected=rows.filter(p=>{
  const text=q.trim().toLowerCase()
  if(text&&!p.username.toLowerCase().includes(text)&&p.id+''!==text&&p.tg!==text)return false
@@ -105,7 +109,7 @@ export function People({q,change,filter,select}){
  if(p.status!=='ACTIVE'||Date.parse(p.expireAt)<=Date.now()||!p.online)return false
  return filter==='today'?new Date(p.online).toDateString()===new Date().toDateString():Date.now()-Date.parse(p.online)>=Number(filter)*day
  }).sort(sort==='last'?recent:newest)
- return <div className="stack"><div className="row"><a className="small" href="#create"><Plus size={16}/>Создать</a><a className="small" href="#history"><History size={16}/>История</a></div>
+ return <div className="stack">{help}<div className="row"><a className="small" href="#create"><Plus size={16}/>Создать</a><a className="small" href="#history"><History size={16}/>История</a></div>
  <label className="field"><input type="search" placeholder="Юзернейм, ID или Telegram ID" value={q} onChange={e=>change(e.target.value)}/></label>
  <Chips value={filter} set={select} list={[['all','Все'],['today','Сегодня'],['7','7+ дней'],['14','14+ дней'],['30','30+ дней'],['never','Ни разу'],['expired','Истекли']]}/>
  <Ordering value={sort} set={v=>{preferences.peopleOrder=v;order(v)}}/>
@@ -168,7 +172,8 @@ export function Devices({user}){
 export function Journal(){
  const [items,err,run]=useLoad('history')
  const fields={activeInternalSquads:'сквады',externalSquadUuid:'внешний сквад',trafficLimitBytes:'трафик',trafficLimitStrategy:'сброс трафика',hwidDeviceLimit:'лимит устройств',telegramId:'Telegram ID',tag:'тег',description:'описание',email:'email'}
- return !items?<Wait error={err} retry={run}/>:<div className="stack"><small>Последние действия в приложении с версии 1.1</small>{!items.length&&<p>Пока нет действий</p>}{items.map((r,i)=><a className="card stack" key={i} href={'#edit/'+r.id}><div className="row"><b>{r.name}</b><small>{df(r.at*1000)}</small></div>
+ const help=<SectionHelp section="history" facts={err?'История недоступна.':items?.length?'История получена.':items?'В журнале нет действий.':'Загрузка истории.'} read={run} label="Обновить историю"/>
+ return !items?<>{help}<Wait error={err} retry={run}/></>:<div className="stack">{help}<small>Последние действия в приложении с версии 1.1</small>{!items.length&&<p>Пока нет действий</p>}{items.map((r,i)=><a className="card stack" key={i} href={'#edit/'+r.id}><div className="row"><b>{r.name}</b><small>{df(r.at*1000)}</small></div>
  <span className="mint">{r.kind==='create'?'Создана подписка':r.kind==='detach'?'Отвязано устройство':Date.parse(r.expiry)>Date.parse(r.previous)?'Продление': 'Изменена подписка'}</span>
  {r.previous!==r.expiry&&r.expiry&&<small>{r.previous&&df(r.previous)+' → '}{df(r.expiry)}</small>}<small>{r.fields.split(',').map(k=>fields[k]).filter(Boolean).join(', ')}</small></a>)}</div>
 }
@@ -189,7 +194,11 @@ export function Shop(){
  const [chosen,choose]=useState(preferences.shopRange),[sort,order]=useState(preferences.clientOrder)
  const [people,problem,reload]=useLoad(tab==='clients'?'subscriptions':'',30000)
  const parsed=React.useMemo(()=>s?parsePayments(s.payments,s.at):[],[s]),days=React.useMemo(()=>paymentDays(parsed),[parsed])
- if(!s)return <Wait error={e} retry={r}/>
+ const help=<SectionHelp key={focus?.id??tab} section="shop" component={focus||tab!=='clients'?'payments':'shop'}
+   facts={focus?'Выбрана карточка клиента.':tab==='clients'?'Список клиентов.':tab==='issues'?'Платежи без подтверждения выдачи.':'Платежи за выбранный период.'}
+   operation={busy?'Чтение отчёта.':e||!s||needsRefresh(s.at)?'Текущий отчёт не подтверждён.':'Получен отчёт магазина.'}
+   disabled={busy} read={r} label="Обновить платежи"/>
+ if(!s)return <>{help}<Wait error={e} retry={r}/></>
  const index=new Map(s.clients.map(c=>[c.id,c]))
  const label=c=>c?.username?'@'+c.username:c?.tg?'Telegram '+c.tg:'Клиент №'+(c?.id||'—')
  const matches=c=>!q.trim()||[c?.username,c?.tg,String(c?.id)].some(x=>x&&x.toLowerCase().includes(q.trim().replace(/^@/,'').toLowerCase()))
@@ -204,6 +213,7 @@ export function Shop(){
  const list=focus?s.payments.filter(p=>p.client===focus.id):tab==='clients'?clients:(tab==='paid'?periodData.paid:problems).filter(p=>matches(index.get(p.client)))
  const kinds={NEW:'Покупка',RENEW:'Продление',CHANGE:'Смена тарифа',TRAFFIC:'Трафик'}
  return <div className="stack">
+ {help}
  {e&&<p className="error">{e}</p>}
  {!focus?<><section className="card balance revenue">
  <div className="row"><b>Выручка</b></div>
@@ -313,8 +323,12 @@ export function Expenses(){
   fill({...priceFields(row.price),name:row.name||'',alias:row.alias||'',due:row.due||'',dueTouched:false,url:row.url||''})
   requestAnimationFrame(()=>document.getElementById('p'+edit)?.scrollIntoView({block:'center'}))
  },[edit,!!budget])
- if(!s)return <Wait error={e} retry={run}/>
- if(!budget)return <div className="card">Обновление расчёта расходов пока недоступно на сервере. <button className="small" type="button" onClick={run}>Повторить</button></div>
+ const help=<SectionHelp key={edit} section="expenses"
+   facts={edit?'Выбрана строка расходов. Дата в форме может ещё не быть сохранена.':'Сводка расходов и сроков.'}
+   operation={busy?'Сохранение выполняется.':refreshNeeded||notice?'Перед повтором сверьте результат записи.':e||!budget?'Нет текущего расчёта.':'Расчёт получен.'}
+   disabled={busy} read={retry} label="Обновить расходы"/>
+ if(!s)return <>{help}<Wait error={e} retry={run}/></>
+ if(!budget)return <>{help}<div className="card">Обновление расчёта расходов пока недоступно на сервере. <button className="small" type="button" onClick={run}>Повторить</button></div></>
  const {monthly,nextSeven,earliest,optionalUnpriced,fxDate,fxState,review}=budget
  const exclusions=review?.exclusions||[]
  function open(key){
@@ -373,6 +387,7 @@ export function Expenses(){
   </div>
  }
  return <div className="stack">
+ {help}
  {notice&&<small role="status">{notice}</small>}
  {(e||refreshNeeded)&&<small role="alert">{refreshNeeded?(notice?'Требуется сверка текущих данных.':'Сохранено. Не удалось обновить экран.'):e} <button type="button" className="small" onClick={retry}>Обновить</button></small>}
  <section className="card balance"><small>Расходы в месяц</small><strong>{exclusions.length&&!monthly.priced?'Нет подтверждённых сумм':costText(monthly)}</strong>

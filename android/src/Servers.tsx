@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
+import {SectionHelp} from './Health'
 import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOwnedAliasSuffix,controlOwnedAlias,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
@@ -1270,6 +1271,16 @@ export function Servers({route}: {route?: string}) {
    <h1 className="page-title">{heading}</h1>
    {!route&&canAdd&&<a className="small serverEntry" href="#servers/new" aria-label="Подготовить VPS"><Plus size={16} aria-hidden="true"/><span className="serverAddLong">Подготовить</span><span className="serverAddShort">VPS</span></a>}
   </header>
+  <SectionHelp key={JSON.stringify([route,nativeChoice?.id,pendingValue?.enrollmentId])}
+    section={route==='new'?'newServer':'servers'}
+    facts={item ? ((stale||offline?'Сохранённая запись. ':'Запись подготовки. ')+
+      (Object.prototype.hasOwnProperty.call(labels,item.state)||blocked(item)?statusLabel(item):'Состояние неизвестно')+
+      (recordPresentation(item,nowSec).at?' · '+age(item.updatedAt):' · время неизвестно')) :
+      route==='new'?'Форма подготовки сервера.':route?'Выбранная запись недоступна.':'Реестр и история подготовки проверяются отдельно.'}
+    operation={pendingState.invalid?'Нет подтверждения предыдущего действия.':pendingValue?'Сверьте незавершённое действие с регистрацией.':
+      busy?'Выполняется действие.':item&&archivePending.has(item.id)?'Удаление пока не подтверждено.':
+      nativeChoice?'Открыта проверка регистрации.':stale||offline?'Свежий статус не получен.':loading?'Обновление статуса.':'Последний ответ получен.'}
+    read={refreshAll} label="Обновить статус" disabled={busy||loading||control.loading||offline}/>
   <ControlSummary control={control} disabled={busy||loading||control.loading||offline} refresh={refreshAll}/>
   {unavailable&&<p className="error" role="alert">Подготовка VPS: {unavailable} {currentSnapshot&&'Показаны сохранённые записи подготовки.'}</p>}
   {currentSnapshot?.enabled===false&&!stale&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}
