@@ -34,6 +34,32 @@ test('write timeout is unknown; no automatic resend; fresh readback waits old re
  assert.equal(h.sent.filter(x=>x.msg.method!=='GET').length,1)
  assert.equal(readbackTarget('vpsStartWorkflow',{id:7}),null)
 })
+test('a second passport click cannot dispatch later, even after an old epoch fails',async()=>{
+ for(const error of [false,true]){
+  const h=harness(),a=h.b.freshRead('serverPassports',null,16000)
+  const b=h.b.freshRead('serverPassports',null,16000)
+  await assert.rejects(b,{code:'READ_BUSY'})
+  h.reply(0,error?{error:'expired'}:{schema:1})
+  if(error)await assert.rejects(a)
+  else assert.deepEqual(await a,{schema:1})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(h.sent.length,1)
+  const c=h.b.freshRead('serverPassports',null,16000)
+  h.reply(1,{schema:1})
+  assert.deepEqual(await c,{schema:1})
+ }
+})
+test('manual registration read is dropped if the card closes during a roster read',async()=>{
+ const h=harness(),a=h.b.request('controlServerRoster')
+ let active=true
+ const b=h.b.freshRead('controlServerRoster',null,35000,()=>active)
+ active=false
+ h.reply(0,{schema:1})
+ await a
+ await assert.rejects(b,{code:NOT_SENT})
+ assert.equal(h.sent.length,1)
+ assert.equal(h.timers.size,0)
+})
 test('read controller preserves last success, coalesces, drops disposed reply; forced refresh after pending',async()=>{
  let resolve,reads=0,latest=null,err=''
  const c=makeReadController({read:()=>{reads++;return new Promise(r=>resolve=r)},now:()=>123,ok:(v,at)=>{latest={v,at}},fail:e=>err=e})

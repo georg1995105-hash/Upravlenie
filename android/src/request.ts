@@ -12,4 +12,4 @@ export async function api(op,method='GET',body=null,timeout=50000){
 }
 
 // An owner readback must not coalesce with pre-mutation in-flight GET.
-export function readFresh(op,body=null,timeout=50000){return broker.freshRead(op,body,timeout)}
+export function readFresh(op,body=null,timeout=50000,current=null){return broker.freshRead(op,body,timeout,current)}

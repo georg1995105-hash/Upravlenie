@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {inspectServerPassport} from '../src/serverInventory.mjs'
+import {inspectServerPassport,passportElapsed,passportRemaining,xrayConfirmed,nodeCheckResult} from '../src/serverInventory.mjs'
 import {createBroker} from '../src/requestSafety.mjs'
 import {normalizePanelInventory,rosterPresentation,recordPresentation,matchesSearch,archiveRequest,archiveReceipt,archivedRows,archiveReadback,normalizeControlRoster,controlRosterProblem,controlEndpoint,controlServerPresentation,controlArchiveRequest,controlRegisterTarget,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOnDemandPlanRequest,controlOwnedAliasSuffix,controlOwnedAlias,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag} from '../src/serverInventory.mjs'
 const now=1800000000
@@ -19,6 +19,25 @@ test('panel inventory and preparation remain different identities and statuses',
  assert.equal(normalizePanelInventory({demo:true,nodes:[]}),null)
  assert.equal(normalizePanelInventory({demo:false,nodes:[{uuid:'bad',name:'x'}]}),null)
  assert.equal(matchesSearch(['Express','192.0.2.1'],'express'),true)
+})
+test('online requires a positive Xray observation, including the supplied uptime',()=>{
+ const node={uuid:'12345678-0000-4000-8000-0123456789ab',name:'Test',state:'Онлайн',service:'работает'}
+ const projected=value=>normalizePanelInventory({demo:false,nodes:[value]})[0]
+ for(const value of [node,{...node,uptime:1}]){
+  assert.equal(xrayConfirmed(value),true)
+  assert.equal(rosterPresentation(projected(value),true).positive,true)
+  assert.equal(rosterPresentation(projected(value),false).positive,false)
+  assert.match(nodeCheckResult(value),/Нода доступна/)
+ }
+ for(const change of [{state:'Офлайн'},{state:'Онлайн '},{service:null},{service:undefined},
+  {service:'NEVER_RENDER'},{service:' работает '},{service:'запуск не подтверждён'},
+  {service:true},{uptime:'10'},{uptime:0},{uptime:null},{uptime:-1},{uptime:NaN}]){
+  const value={...node,...change}
+  assert.equal(xrayConfirmed(value),false)
+  assert.equal(rosterPresentation(projected(value),true).positive,false)
+  assert.match(nodeCheckResult(value),/не подтверждён/)
+  assert.doesNotMatch(nodeCheckResult(value),/Нода доступна|NEVER_RENDER/)
+ }
 })
 test('current server cannot archive; capability/proof/expiry/link all gate',()=>{
  assert.equal(archiveRequest({enabled:true,items:[ready]},ready,true,now),null)
@@ -362,6 +381,9 @@ test('CONTROL literal aliases preserve lowercase and reject every C0/DEL control
 test('passport requires the same entry in a verified current roster',async()=>{
  const {inspectRegistration}=await import('../src/serverInventory.mjs')
  assert.equal(inspectRegistration(registered,rootRoster,rootRoster,now).revision,rootRoster.sourceRevision)
+ const next={...rootRoster,generatedAt:now,expiresAt:now+1200}
+ assert.equal(inspectRegistration(registered,rootRoster,next,now).expiresAt,rootRoster.expiresAt)
+ assert.equal(inspectRegistration(registered,rootRoster,next,rootRoster.expiresAt).revision,undefined)
  for(const changed of [{id:'f'.repeat(64)},{address:'192.0.2.177'},{port:9999},{alias:'changed'}]){
   const fresh={...rootRoster,items:[{...registered,...changed}]}
   assert.equal(inspectRegistration(registered,rootRoster,fresh,now).mismatch,true)
@@ -370,6 +392,21 @@ test('passport requires the same entry in a verified current roster',async()=>{
  assert.equal(inspectRegistration(registered,rootRoster,{...rootRoster,complete:false},now).revision,undefined)
 })
 
+test('passport time uses the stricter clock from dispatch, including display expiry',()=>{
+ const t={start:now*1000,tick:350}
+ const remaining=(delta,elapsed)=>passportRemaining(t,now+120,t.start+delta,t.tick+elapsed)
+ assert.equal(passportElapsed(t,t.start+16000,t.tick+15500),16000)
+ assert.equal(passportElapsed(t,t.start+15500,t.tick+16000),16000)
+ assert.equal(remaining(119999,119998),1)
+ assert.equal(remaining(118000,120000),0)
+ assert.equal(remaining(120000,118000),0)
+ assert.equal(remaining(-1,1),0)
+ assert.equal(remaining(1,-1),0)
+ assert.equal(remaining(3000,999),0)
+ assert.equal(remaining(999,3000),0)
+ assert.equal(passportRemaining(t,now+1200,t.start+1199999,t.tick+1199999),1)
+ assert.equal(passportRemaining(t,now+1200,t.start+1200000,t.tick+1199999),0)
+})
 function examplePassports(){
  const record=(rowId,purpose)=>({rowId,surveyedAt:now,os:'ubuntu',version:'24.04',cpu:'x86_64',
   cores:4,ramBytes:4294967296,diskBytes:10737418240,diskFreeBytes:0,services:['dns','web'],containers:[],

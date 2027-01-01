@@ -30,6 +30,10 @@ public final class MainActivity extends Activity {
     // No pending work is kept here. A second simultaneous read is refused.
     private final ExecutorService summaryReader=new ThreadPoolExecutor(0,1,15L,TimeUnit.SECONDS,
             new SynchronousQueue<Runnable>(),new ThreadPoolExecutor.AbortPolicy());
+    // A socket timeout applies to one read only. Interrupt the specific passport
+    // connection at the absolute deadline, even when a read is still blocked.
+    private final ScheduledThreadPoolExecutor passportWatch=new ScheduledThreadPoolExecutor(1);
+    private volatile HttpsURLConnection passportConnection;
     private volatile long requestEpoch=0;
     // Only the main thread publishes a usable bridge generation. A single
     // volatile capture cannot see a future epoch during a closed→open transition.
@@ -37,6 +41,9 @@ public final class MainActivity extends Activity {
     private void closeBridgeGate(){
         if(EntryVisibilityPolicy.bridgePublished(publishedBridgeEpoch)){
             publishedBridgeEpoch=EntryVisibilityPolicy.CLOSED_BRIDGE_EPOCH;requestEpoch++;
+            final HttpsURLConnection pending=passportConnection;
+            if(pending!=null)try{passportWatch.execute(pending::disconnect);}
+            catch(RejectedExecutionException ignored){} // already tearing down
         }
     }
     private void openBridgeGate(){
@@ -60,6 +67,13 @@ public final class MainActivity extends Activity {
         RequestQueuePolicy.Ticket ticket=executionTicket.get();
         if(ticket==null||!ticket.canStart(SystemClock.elapsedRealtime(),requestEpoch,bridgeAllowed(ticket.epoch)))
             throw new NotSent();
+    }
+    private long guardPassportRead() throws IOException {
+        RequestQueuePolicy.Ticket ticket=executionTicket.get();
+        long left=ticket==null?0:ticket.passportRemaining(SystemClock.elapsedRealtime(),
+                requestEpoch,bridgeAllowed(ticket.epoch));
+        if(left<=0)throw new IOException();
+        return left;
     }
     private static String localError(String code,String text){
         return "{\"code\":"+JSONObject.quote(code)+",\"error\":"+JSONObject.quote(text)+"}";
@@ -417,7 +431,7 @@ public final class MainActivity extends Activity {
         clearSoftFocusLoss();unlocked=false;requestEpoch++;maskContent();
     }
     @Override public void onBackPressed(){if(!unlocked){finish();return;}web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
-    @Override protected void onDestroy(){closeBridgeGate();clearSoftFocusLoss();clearChallenge();requestEpoch++;queue.shutdownNow();summaryReader.shutdownNow();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){closeBridgeGate();clearSoftFocusLoss();clearChallenge();requestEpoch++;queue.shutdownNow();summaryReader.shutdownNow();passportWatch.shutdown();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
     private static String base(byte[] data){return Base64.encodeToString(data,Base64.NO_WRAP);}
     private Object execute(String request) throws Exception{
         guardBeforeSend();
@@ -442,26 +456,47 @@ public final class MainActivity extends Activity {
         c.setConnectTimeout(summary?3500:8000);c.setReadTimeout(summary?6000:20000);
         c.setRequestProperty("Content-Type","application/json");
         c.setFixedLengthStreamingMode(body.length);
+        ScheduledFuture<?> deadline=null;
         try{
+            if(passport){
+                passportConnection=c;
+                deadline=passportWatch.schedule(c::disconnect,guardPassportRead(),TimeUnit.MILLISECONDS);
+            }
             guardBeforeSend();
             checkArchive(msg);
             try(OutputStream out=c.getOutputStream()){
                 guardBeforeSend();
                 checkArchive(msg);
+                if(passport)guardPassportRead();
                 out.write(body);
             }
+            if(passport)guardPassportRead();
             int code=c.getResponseCode();
+            if(passport)guardPassportRead();
             try(InputStream in=code>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;
                 int limit=passport?131072:summary?65536:2000000;
-                while((n=in.read(buf))!=-1){if(n>limit-data.size())throw new IOException();data.write(buf,0,n);}
+                for(;;){
+                    if(passport)guardPassportRead();
+                    n=in.read(buf);
+                    if(passport)guardPassportRead();
+                    if(n==-1)break;
+                    if(n>limit-data.size())throw new IOException();
+                    data.write(buf,0,n);
+                }
                 if(summary && (code!=200||!bridgeAllowed(executionTicket.get().epoch)))throw new IOException();
                 // Preserve the complete document for the strict parser in the broker.
                 if(passport)return StandardCharsets.UTF_8.newDecoder()
                     .decode(java.nio.ByteBuffer.wrap(data.toByteArray())).toString();
                 return new JSONTokener(data.toString("UTF-8")).nextValue();
             }
-        }finally{c.disconnect();}
+        }finally{
+            if(passport){
+                passportConnection=null;
+                if(deadline!=null)deadline.cancel(false);
+            }
+            c.disconnect();
+        }
     }
     private SharedPreferences prefs(){return getSharedPreferences("settings",MODE_PRIVATE);}
     private static int blendVisualColor(int a,int b,float weight){
@@ -817,6 +852,7 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void request(int id,String value){
             final long epoch=publishedBridgeEpoch;
+            final long received=SystemClock.elapsedRealtime();
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             final ArchiveFence.Grant archiveGrant;
             final String raw;
@@ -840,7 +876,8 @@ public final class MainActivity extends Activity {
                     if(archiveGrant==null)throw new NotSent();
                 }else archiveGrant=null;
                 raw=msg.toString();
-                ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),timeout,epoch,"GET".equals(method));
+                if(passport)timeout=Math.min(timeout,RequestQueuePolicy.PASSPORT_MS);
+                ticket=RequestQueuePolicy.capture(passport?received:SystemClock.elapsedRealtime(),timeout,epoch,"GET".equals(method));
             }catch(Exception e){answer(id,localError("NOT_SENT","Запрос не отправлен: неверные параметры."));return;}
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             try{
@@ -864,7 +901,8 @@ public final class MainActivity extends Activity {
                     }finally{archiveDispatch.remove();executionTicket.remove();}
                     if(passport){
                         final String result=reply;
-                        runOnUiThread(()->answer(id,bridgeAllowedOnMain(epoch)?result:
+                        runOnUiThread(()->answer(id,ticket.passportRemaining(SystemClock.elapsedRealtime(),
+                                requestEpoch,bridgeAllowedOnMain(epoch))>0?result:
                                 localError("READ_FAILED","Проверьте паспорт после входа.")));
                     }else answer(id,reply);
                 });

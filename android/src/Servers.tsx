@@ -3,7 +3,7 @@ import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, P
 import {api,readFresh} from './request'
 import {SectionHelp} from './Health'
 import {armArchive,loadArchive,resolveArchive} from './archivePending.mjs'
-import {inspectRegistration,inspectServerPassport} from './serverInventory.mjs'
+import {inspectRegistration,inspectServerPassport,passportElapsed,passportRemaining} from './serverInventory.mjs'
 import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOwnedAliasSuffix,controlOwnedAlias,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
@@ -573,7 +573,7 @@ function automaticCountryLabel(row){
 const passportOS={linux:'Linux',debian:'Debian',ubuntu:'Ubuntu',alpine:'Alpine Linux',freebsd:'FreeBSD',windows:'Windows',other:'Другая ОС'}
 const passportNames={control:'Управление',monitor:'Мониторинг',panel:'Панель',shop:'Магазин',vpn:'VPN',auxiliary:'Вспомогательная',
  gateway:'Шлюз',backup:'Резервные копии',dns:'DNS',proxy:'Прокси',database:'База данных',web:'Веб-сервер',bot:'Бот',agent:'Агент'}
-const passportErrors={unavailable:'Характеристики пока недоступны.',conflict:'Реестр изменился. Обновите список.',
+const passportErrors={busy:'Другая сверка характеристик ещё выполняется. Повторите позже.',unavailable:'Характеристики пока недоступны.',conflict:'Реестр изменился. Обновите список.',
  stale:'Срок проверки истёк. Повторите сверку.',invalid_data:'Сведения о сервере не подтверждены.'}
 function passportSize(bytes){
  if(bytes===null)return 'Нет данных'
@@ -599,47 +599,61 @@ function SurveyFacts({item:r}){
   </>}
  </>
 }
-function ServerSurvey({rowId,roster,disabled}){
- const [view,setView]=useState(null)
+// A manual check belongs to the currently open card and owner session only.
+function usePassportEvidence(expired){
+ const [snapshot,setSnapshot]=useState(null)
  const active=useRef(null)
  const timer=useRef(null)
  const clear=()=>{active.current=null;clearTimeout(timer.current)}
+ const reset=()=>{clear();setSnapshot(null)}
  useEffect(()=>{
-  const reset=()=>{clear();setView(null)}
+  const events=['pagehide','offline','entryLockChanged','hashchange']
   document.addEventListener('visibilitychange',reset)
-  for(const name of ['pagehide','offline','entryLockChanged'])window.addEventListener(name,reset)
+  for(const name of events)window.addEventListener(name,reset)
   return ()=>{
    clear()
    document.removeEventListener('visibilitychange',reset)
-   for(const name of ['pagehide','offline','entryLockChanged'])window.removeEventListener(name,reset)
+   for(const name of events)window.removeEventListener(name,reset)
   }
  },[])
+ function begin(progress){
+  clear()
+  const ticket={start:Date.now(),tick:performance.now(),route:location.hash}
+  active.current=ticket
+  setSnapshot(progress)
+  return ticket
+ }
+ const current=ticket=>active.current===ticket&&location.hash===ticket.route&&!document.hidden&&navigator.onLine!==false
+ function finish(ticket,value){
+  if(active.current!==ticket)return
+  if(!current(ticket)){reset();return}
+  active.current=null
+  if(!value.expiresAt){setSnapshot(value);return}
+  const check=()=>{
+   const left=passportRemaining(ticket,value.expiresAt,Date.now(),performance.now())
+   if(!left){setSnapshot(expired);return}
+   timer.current=setTimeout(check,Math.min(1000,Math.ceil(left)))
+  }
+  setSnapshot({...value,ticket})
+  check()
+ }
+ // A late timer must not allow a rerender to re-publish expired facts.
+ const view=snapshot?.expiresAt&&!passportRemaining(snapshot.ticket,snapshot.expiresAt,Date.now(),performance.now())?
+  expired:snapshot
+ return {view,active,begin,current,finish,reset}
+}
+function ServerSurvey({rowId,roster,disabled}){
+ const {view,active,begin,finish}=usePassportEvidence({reason:'stale'})
  async function read(){
   if(disabled||active.current||document.hidden||navigator.onLine===false)return
-  clear()
-  const token={},start=Date.now(),tick=performance.now()
-  active.current=token
-  setView({status:'reading'})
-  const consistent=()=>{
-   const elapsed=performance.now()-tick,delta=Date.now()-start
-   return elapsed>=0&&delta>=0&&Math.abs(delta-elapsed)<=2000
-  }
+  const ticket=begin({status:'reading'})
   try{
    const reply=await readFresh('serverPassports',null,16000)
-   if(active.current!==token)return
-   if(document.hidden||navigator.onLine===false){setView(null);return}
+   if(active.current!==ticket)return
    const value=inspectServerPassport(reply,roster,rowId,Math.floor(Date.now()/1000))
-   if(!value||!consistent()||performance.now()-tick>=16000){setView({reason:'invalid_data'});return}
-   if(!value.item){setView(value);return}
-   const check=()=>{
-    const left=value.expiresAt*1000-Math.max(Date.now(),start+(performance.now()-tick))
-    if(left<=0||!consistent()){setView({reason:'stale'});return}
-    timer.current=setTimeout(check,Math.min(1000,Math.ceil(left)))
-   }
-   setView(value)
-   check()
-  }catch{if(active.current===token)setView({reason:'unavailable'})}
-  finally{if(active.current===token)active.current=null}
+   if(!value||passportElapsed(ticket,Date.now(),performance.now())>=16000){finish(ticket,{reason:'invalid_data'});return}
+   finish(ticket,value)
+  }catch(error){finish(ticket,{reason:error?.code==='READ_BUSY'?'busy':'unavailable'})}
  }
  const busy=view?.status==='reading'
  const message=busy?'Сверяем характеристики…':!view?'':!view.item?passportErrors[view.reason]:
@@ -654,14 +668,7 @@ function ServerSurvey({rowId,roster,disabled}){
 function Passport({row,control,country=null,admission='',available=false,eligible=false,central=false}){
  const [expanded,expand]=useState(false)
  const roster=control.raw
- const [check,setCheck]=useState(null)
- const active=useRef(null)
- useEffect(()=>{
-  const reset=()=>{active.current=null;setCheck(null)}
-  document.addEventListener('visibilitychange',reset)
-  window.addEventListener('offline',reset)
-  return ()=>{active.current=null;document.removeEventListener('visibilitychange',reset);window.removeEventListener('offline',reset)}
- },[])
+ const {view:check,active,begin,current,finish,reset}=usePassportEvidence({text:'Срок сверки регистрации истёк. Повторите сверку.'})
  const obstacle=row.routeKind!=='direct'?'Прокси-маршрут. Нужна прямая регистрация.':
    row.managementAdmission==='allowed'?'Есть допуск к управлению. Сначала требуется отдельный отзыв и сверка зависимостей.':
    row.managementAdmission!=='not_admitted'?'Допуск не подтверждён.':
@@ -669,23 +676,20 @@ function Passport({row,control,country=null,admission='',available=false,eligibl
    !available?'Дождитесь завершения текущего действия.':'Доступна проверка условий отвязки. Для записи требуется свежий план.'
  async function verify(){
   if(!roster||active.current||control.loading||document.hidden||navigator.onLine===false)return
-  const ticket={}
-  active.current=ticket
-  setCheck({text:'Проверяем запись…'})
+  const ticket=begin({text:'Проверяем запись…'})
   try{
-   const value=await readFresh('controlServerRoster',null,35000)
-   if(active.current!==ticket||document.hidden||navigator.onLine===false)return
-   const now=Math.floor(Date.now()/1000)
-   const result=inspectRegistration(row,roster,value,now)
-   if(active.current!==ticket)return
-   setCheck({text:result.text,at:result.at,revision:result.revision,mismatch:result.mismatch})
+   const value=await readFresh('controlServerRoster',null,35000,()=>current(ticket))
+   if(!current(ticket)||passportElapsed(ticket,Date.now(),performance.now())>=35000){
+    finish(ticket,{text:'Свежий реестр не подтверждён.'});return
+   }
+   const result=inspectRegistration(row,roster,value,Math.floor(Date.now()/1000))
+   finish(ticket,result)
    if(result.mismatch)control.refresh()
-  }catch{if(active.current===ticket)setCheck({text:'Связь с реестром не подтверждена.'})}
-  finally{if(active.current===ticket){active.current=null;setCheck(x=>x?{...x}:null)}}
+  }catch{finish(ticket,{text:'Связь с реестром не подтверждена.'})}
  }
  return <details className="serverPassport" onToggle={e=>{
   expand(e.currentTarget.open)
-  if(!e.currentTarget.open){active.current=null;setCheck(null)}
+  if(!e.currentTarget.open)reset()
  }}>
   <summary>{central?'Паспорт CONTROL':'Паспорт сервера'}</summary>
   <div className="stack">

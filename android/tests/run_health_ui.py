@@ -13,6 +13,8 @@ BRIDGE = r"""
     reason:'Проверка выявила ошибку', confidence:'confirmed', evidence:'Контейнер и обработчик'}
   const nodes = ['aa','bb'].map((uuid,i)=>({uuid, name:'Демо '+uuid, alias:'', cc:'', place:'',
     state:i?'Офлайн':'Онлайн',load:12,memory:30,service:'запуск не подтверждён', custom:'', url:''}))
+  nodes.push({...nodes[0],uuid:'cc',name:'Демо cc',service:'NEVER_RENDER',uptime:10},
+    {...nodes[0],uuid:'dd',name:'Демо dd',service:'работает',uptime:10})
   window.calls = []
   window.reply = {schema:1,at:now,items:[bot]}
   window.Device = {
@@ -30,6 +32,11 @@ BRIDGE = r"""
           complete:true,canRegister:false,canDetach:false,control:{...sample,id:'CONTROL',alias:'CONTROL',managementAdmission:'self'},
           items:[{...sample,id:'b'.repeat(64),address:'192.0.2.33',alias:'sample-test',port:22,
           managementAdmission:'not_admitted',routeKind:'direct',canDetach:false}]}
+      }
+      if(op==='controlServerRoster'&&window.delayRegistration){
+        window.delayRegistration=false
+        window.finishRegistration=()=>window.answer(id,JSON.stringify(value))
+        return
       }
       if(op==='serverPassports'){
         const at=Math.floor(Date.now()/1000)
@@ -99,6 +106,18 @@ def exercise(browser, width):
         assert page.evaluate("calls.filter(x=>x.op==='healthSummary')") == [
             {'op':'healthSummary','method':'GET','body':None}]
         page.screenshot(path=evidence/f'web-home-{width}.png')
+        unknown=page.locator('[data-node-id="cc"]')
+        confirmed=page.locator('[data-node-id="dd"]')
+        expect(unknown.locator('.signal')).to_have_text('Проверить')
+        expect(confirmed.get_by_role('img',name='Нода доступна')).to_have_count(1)
+        button(unknown,'Проверить').click()
+        expect(unknown.locator('.result')).to_contain_text('Запуск Xray не подтверждён')
+        expect(unknown).not_to_contain_text('NEVER_RENDER')
+        button(page,'Список').click()
+        expect(unknown.locator('.nodeState')).to_have_text('Проверить')
+        expect(unknown.locator('.nodeState')).to_have_attribute('aria-label','Проверить')
+        expect(confirmed.locator('.nodeState')).to_have_text('В сети')
+        button(page,'Карточки').click()
         summary.locator('.healthToggle').click()
         expect(summary.locator('.healthRow')).to_have_count(11)
         summary.locator('.healthRow').filter(has_text='Бот').click()
@@ -160,6 +179,11 @@ def exercise(browser, width):
         button(summary,'Обновить сводку').click()
         expect(summary).to_contain_text('Сводка недоступна')
         expect(summary).not_to_contain_text('UNKNOWN_TEXT')
+        navigate('node/cc')
+        expect(page.locator('.page-title')).to_have_text('Демо cc')
+        button(page.locator('.node-actions'),'Проверить').click()
+        expect(page.locator('p.result[aria-live="polite"]')).to_contain_text('Запуск Xray не подтверждён')
+        expect(page.locator('body')).not_to_contain_text('NEVER_RENDER')
         navigate('node/aa')
         expect(page.locator('.page-title')).to_have_text('Демо aa')
         help_panel()
@@ -225,14 +249,31 @@ def exercise(browser, width):
                 page.evaluate("window.passportCase='delay'")
                 read.click()
                 page.wait_for_function("typeof window.finishSurvey==='function'")
+                central=page.locator('.serverControl .serverPassport')
+                central.locator('summary').click()
+                button(central,'Сверить характеристики').click()
+                expect(central).to_contain_text('Другая сверка характеристик ещё выполняется.')
+                central.locator('summary').click()
                 page.evaluate("window.dispatchEvent(new Event('entryLockChanged'));window.finishSurvey();window.passportCase=''")
+                expect(passport).not_to_contain_text('Регистрация совпадает')
+                assert page.evaluate("calls.filter(x=>x.op==='serverPassports').length") == 7
+                page.evaluate('window.delayRegistration=true')
+                button(passport,'Сверить с CONTROL').click()
+                page.wait_for_function("typeof window.finishRegistration==='function'")
+                page.evaluate("window.dispatchEvent(new Event('entryLockChanged'));window.finishRegistration()")
+                expect(passport).not_to_contain_text('Регистрация совпадает')
+                button(passport,'Сверить с CONTROL').click()
+                expect(passport).to_contain_text('Регистрация совпадает')
+                page.evaluate('window.originalWall=Date.now;Date.now=()=>window.originalWall()+5000')
+                expect(passport).to_contain_text('Срок сверки регистрации истёк.')
+                page.evaluate('Date.now=window.originalWall')
+                expect(passport).not_to_contain_text('Регистрация совпадает')
                 expect(read).to_be_enabled()
                 expect(passport).not_to_contain_text('Ubuntu')
                 read.click()
                 expect(passport).to_contain_text('Ubuntu 24.04')
                 passport.locator('summary').click()
                 expect(passport).not_to_contain_text('Ubuntu')
-                central=page.locator('.serverControl .serverPassport')
                 central.locator('summary').click()
                 button(central,'Сверить характеристики').click()
                 expect(central).to_contain_text('Debian 12')

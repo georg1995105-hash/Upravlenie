@@ -4,21 +4,32 @@ const shaPattern=/^[0-9a-f]{64}$/
 const workflowId=v=>typeof v==='string'&&workflowPattern.test(v)
 const revision=v=>typeof v==='string'&&shaPattern.test(v)
 const text=(value,max=160)=>typeof value==='string'?value.trim().slice(0,max):''
+export function xrayConfirmed(node){
+ // Old projections lack uptime. A supplied counter must agree with the label.
+ return node?.state==='Онлайн'&&node.service==='работает'&&
+  (!Object.prototype.hasOwnProperty.call(node,'uptime')||Number.isFinite(node.uptime)&&node.uptime>0)
+}
+export function nodeCheckResult(node){
+ if(!node)return 'Нода не найдена'
+ if(xrayConfirmed(node))return 'Нода доступна · Xray — работает'
+ const state=node.state==='Онлайн'?'Панель видит ноду':node.state==='Офлайн'?'Нода недоступна':'Состояние ноды неизвестно'
+ return state+' · Запуск Xray не подтверждён'
+}
 export function normalizePanelInventory(raw){
  if(raw?.demo!==false||!Array.isArray(raw.nodes)||raw.nodes.length>256)return null
  const seen=new Set(),rows=[]
  for(const n of raw.nodes){
   if(!n||typeof n.uuid!=='string'||!uuidPattern.test(n.uuid)||seen.has(n.uuid)||!text(n.name))return null
   seen.add(n.uuid)
-  rows.push({uuid:n.uuid,name:text(n.alias)||text(n.name),place:text(n.place),provider:text(n.provider),state:text(n.state,80),service:text(n.service,80)})
+  rows.push({uuid:n.uuid,name:text(n.alias)||text(n.name),place:text(n.place),provider:text(n.provider),state:n.state==='Онлайн'||n.state==='Офлайн'?n.state:'',service:xrayConfirmed(n)?'работает':'запуск не подтверждён'})
  }
  return rows
 }
 export function rosterPresentation(node,fresh){
  // Panel's node status is its own observation, not proof of VPS health.
  const state=node.state||'Нет данных'
- const service=node.state==='Онлайн'&&node.service==='запуск не подтверждён'?' · Xray не подтверждён':''
- return {status:(fresh?'Панель: ':'Последнее состояние: ')+state+service,positive:fresh&&node.state==='Онлайн'&&!service}
+ const service=node.state==='Онлайн'&&!xrayConfirmed(node)?' · Xray не подтверждён':''
+ return {status:(fresh?'Панель: ':'Последнее состояние: ')+state+service,positive:fresh&&xrayConfirmed(node)}
 }
 export function recordPresentation(item,nowSec){
  const at=Number.isFinite(item.updatedAt)&&item.updatedAt>0&&item.updatedAt<=nowSec?item.updatedAt:null
@@ -416,7 +427,19 @@ export function inspectRegistration(row,previous,answer,now){
  const same=actual&&['alias','address','port','routeKind','managementAdmission'].every(k=>actual[k]===known[k])
  if(!same||fresh.sourceRevision!==prior.sourceRevision)
    return {text:'Регистрация изменилась. Обновляем список.',mismatch:true}
- return {text:'Регистрация совпадает с реестром CONTROL.',at:fresh.generatedAt,revision:fresh.sourceRevision}
+ return {text:'Регистрация совпадает с реестром CONTROL.',at:fresh.generatedAt,revision:fresh.sourceRevision,
+  expiresAt:Math.min(prior.expiresAt,fresh.expiresAt)}
+}
+
+// Measure both request and display time against the same starting point.
+// A wall-clock correction must never prolong an observation.
+export function passportElapsed(ticket,wall,monotonic){
+ const elapsed=monotonic-ticket.tick,delta=wall-ticket.start
+ return elapsed>=0&&delta>=0&&Math.abs(delta-elapsed)<=2000?Math.max(elapsed,delta):Infinity
+}
+export function passportRemaining(ticket,expiresAt,wall,monotonic){
+ const elapsed=passportElapsed(ticket,wall,monotonic)
+ return Math.max(0,expiresAt*1000-ticket.start-elapsed)
 }
 
 // Read-only facts. The roster remains the sole source of registration and permissions.

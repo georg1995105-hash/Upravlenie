@@ -3,6 +3,7 @@ import {Clock3,Users,ChevronRight,Plus,Activity,MemoryStick,ArrowUpRight,ScanLin
 import {term} from './model'
 import {api} from './request'
 import {NodeHistory} from './NodeHistory'
+import {xrayConfirmed,nodeCheckResult} from './serverInventory.mjs'
 export function Flag({cc}){
  const stripes={NL:['#b72840','#fff','#2552a4'],RU:['white','#184db8','#e73b45'],DE:['#222','#e33540','#ffce46'],PL:['white','#ec325a'],FI:['white'],SE:['#087ab7']}
  const colors=stripes[cc]
@@ -13,7 +14,7 @@ function Meter({label,value,Icon}){
  const pct=Number.isFinite(value)?Math.round(value):null
  return <div><div className="metric"><Icon size={15}/>{label}<b>{pct===null?'—':pct+'%'}</b></div><div className="track"><i style={{width:Math.min(100,pct||0)+'%',background:pct>85?'#ffab84':undefined}}/></div></div>
 }
-export function Panel({n,detail,compact=false}){
+export function Panel({n,detail,compact=false,outdated=false}){
  const [more,setMore]=React.useState(false)
  const [report,set]=React.useState('')
  const [busy,wait]=React.useState(false)
@@ -21,10 +22,11 @@ export function Panel({n,detail,compact=false}){
  const [saving,saveBusy]=React.useState(false),[renameStatus,showRenameStatus]=React.useState('')
  const left=n.due?Date.parse(n.due)-Date.now():null
  const link='#node/'+n.uuid
- const online=n.state==='Онлайн'&&n.service!=='запуск не подтверждён'
+ const online=!outdated&&xrayConfirmed(n)
+ const status=online?'В сети':outdated?'Нет данных':n.state==='Офлайн'?'Офлайн':n.state==='Онлайн'?'Проверить':'Нет данных'
  async function inspect(){wait(true)
  try{const row=(await api('nodes')).nodes.find(x=>x.uuid===n.uuid)
- set(row?(row.state==='Онлайн'?'Нода доступна':row.state)+' · Xray — '+row.service:'Нода не найдена')}catch(e){set(e.message)}finally{wait(false)}}
+ set(nodeCheckResult(row))}catch(e){set(e.message)}finally{wait(false)}}
  async function saveAlias(event){
   event.preventDefault()
   if(saving)return
@@ -37,11 +39,11 @@ export function Panel({n,detail,compact=false}){
   }catch(e){showRenameStatus(e.message)}finally{saveBusy(false)}
  }
  const title=<a href={link} className="panelTop"><Flag cc={n.cc}/><div className="nodeInfo"><strong>{n.alias||n.name}</strong><small>{[n.place,n.provider].filter(Boolean).join(' · ')}</small></div>
- <div className="signal">{online?<i role="img" aria-label="Нода доступна"/>:<><i/>{n.state==='Онлайн'?'Проверить':n.state}</>}</div></a>
+ <div className="signal">{online?<i role="img" aria-label="Нода доступна"/>:<><i/>{status}</>}</div></a>
  if(compact&&!detail){
   const pct=v=>Number.isFinite(v)?Math.round(v)+'%':'—'
   return <article className={'panel nodeLine '+(online?'':'down')}>
-   <div className="nodeLineMain"><a className="nodeLineLink" href={link}><Flag cc={n.cc}/><div className="nodeLineInfo"><strong>{n.alias||n.name}</strong><small><span className={'nodeState '+(online?'up':'')} aria-label={online?'В сети':n.state}>{online?'В сети':(n.state==='Онлайн'?'Проверить':n.state||'Нет данных')}</span><span className="nodePerf">CPU {pct(n.load)} · RAM {pct(n.memory)}</span></small></div></a>
+   <div className="nodeLineMain"><a className="nodeLineLink" href={link}><Flag cc={n.cc}/><div className="nodeLineInfo"><strong>{n.alias||n.name}</strong><small><span className={'nodeState '+(online?'up':'')} aria-label={status}>{status}</span><span className="nodePerf">CPU {pct(n.load)} · RAM {pct(n.memory)}</span></small></div></a>
    <button className="nodeMore" type="button" aria-label={'Действия: '+(n.alias||n.name)} aria-expanded={more} onClick={()=>setMore(!more)}><MoreHorizontal aria-hidden="true" size={20}/></button></div>
    {more&&<div className="nodeLineActions" data-skip-drag><div className="panelActions"><button disabled={busy} onClick={inspect}><ScanLine size={16}/>{busy?'Проверка…':'Проверить'}</button><a href={n.url||link} rel="noreferrer">Продлить<ArrowUpRight size={16}/></a></div>{report&&<small className="result">{report}</small>}</div>}
   </article>

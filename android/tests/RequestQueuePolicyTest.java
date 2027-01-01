@@ -10,6 +10,17 @@ public final class RequestQueuePolicyTest {
         yes(!write.canStart(t,epoch+1,true));yes(!write.canStart(t,epoch,false));
         RequestQueuePolicy.Ticket shortWrite=RequestQueuePolicy.capture(t,5000,epoch,false);
         yes(shortWrite.canStart(t,epoch,true));yes(!shortWrite.canStart(t+1,epoch,true));
+        RequestQueuePolicy.Ticket passport=RequestQueuePolicy.capture(t,16000,epoch,true);
+        yes(passport.canStart(t+13999,epoch,true));
+        yes(!passport.canStart(t+14000,epoch,true));
+        for(long elapsed:new long[]{0,5000,10000,15000,15999,16000,16001,60000})
+            yes(passport.passportRemaining(t+elapsed,epoch,true)==Math.max(0L,16000-elapsed));
+        yes(passport.passportRemaining(t-1,epoch,true)==0);
+        yes(passport.passportRemaining(t+1,epoch+1,true)==0);
+        yes(passport.passportRemaining(t+1,epoch,false)==0);
+        yes(write.passportRemaining(t,epoch,true)==0);
+        yes(RequestQueuePolicy.capture(t,3500,epoch,true).passportRemaining(t+3500,epoch,true)==0);
+        yes(RequestQueuePolicy.capture(t,99999,epoch,true).passportRemaining(t+16000,epoch,true)==0);
         yes(RequestQueuePolicy.CAPACITY==8);
         yes(RequestQueuePolicy.capture(t,Long.MAX_VALUE,epoch,true).startBefore==t+298000);
         System.out.println("RequestQueuePolicy: deadline, epoch, lock, bounded capacity PASS");

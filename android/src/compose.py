@@ -42,12 +42,18 @@ assert '<Card key={n.uuid} node={n} />' in s[start:end]
 s = 'import {HomeNodes} from "./HomeNodes";\n' + s[:start] + '<HomeNodes nodes={data?.nodes} error={error} loaded={Boolean(data)}/>' + s[end:]
 s=s.replace('className="topbar"','className="topbar brandbar"')
 s='import {SectionHelp, HealthSummary} from "./Health";\nimport {nodeFacts} from "./helpGuide.mjs";\n'+s
+# Keep the detail readback consistent with the compact and full cards.
+report_status = '''(current.state === "Онлайн" ? "Нода доступна" : current.state) +
+            " · Xray — " +
+            current.service'''
+assert s.count(report_status) == 1
+s = 'import {nodeCheckResult} from "./serverInventory.mjs";\n' + s.replace(report_status,'nodeCheckResult(current)')
 assert s.count('<Card node={n} detail />') == 1
 s=s.replace('function Detail({','function Detail({ outdated,').replace('<Detail key={key} n={node}', '<Detail key={key} outdated={!!error} n={node}')
 s=s.replace('<Card node={n} detail />','''<SectionHelp section="node" facts={(outdated?"Сохранённые данные. ":"")+nodeFacts(n)}
         operation={busy?"Проверка или сохранение выполняется":"Штатная проверка ноды"}
         disabled={busy} read={()=>perform(false)} label="Проверить ноду"/>
-      <Card node={n} detail />''')
+      <Panel n={n} detail outdated={outdated}/>''')
 s=s.replace('{node && data ? (','''{!node && <SectionHelp section="node" key={key} facts="Запись ноды пока недоступна."/>}
           {node && data ? (''')
 p.write_text(s)

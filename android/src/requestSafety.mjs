@@ -49,14 +49,18 @@ export function createBroker(io){
   }catch(e){entry.no(entry.read?makeError('READ_FAILED','Не удалось прочитать ответ сервера.'):unknown('Ответ о записи повреждён.'))}
   return true
  }
- async function freshRead(op,body=null,timeout=50000){
+ async function freshRead(op,body=null,timeout=50000,current=null){
   const limit=timeoutValue(timeout),clock=io.now||(()=>Date.now()),start=clock()
   const key=JSON.stringify([op,'GET',body]),record=reads.get(key)
+  // A passport is explicitly requested from one open card. Never enqueue a
+  // second lookup behind an earlier owner's read, even if it eventually fails.
+  if(record&&op==='serverPassports')throw makeError('READ_BUSY','Другая сверка характеристик ещё выполняется.')
   if(record){
    let timer
    try{await Promise.race([record.promise.catch(()=>{}),new Promise((_,reject)=>{timer=io.timer(()=>reject(Error('Сверка не завершена вовремя.')),limit)})])}
    finally{if(timer!==undefined)io.clear(timer)}
   }
+  if(current&&!current())throw makeError(NOT_SENT,'Экран закрыт.')
   const remaining=limit-(clock()-start)
   if(remaining<1000)throw Error('Сверка не завершена вовремя.')
   return request(op,'GET',body,remaining)

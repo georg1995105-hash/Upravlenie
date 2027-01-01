@@ -1,4 +1,5 @@
 // Shipped with the app. No remote text, URLs, credentials or command identifiers.
+import {xrayConfirmed} from './serverInventory.mjs'
 export const guideEdition = 1
 export const sections = {
   home: ['Главная', 'app',
@@ -62,7 +63,7 @@ export function nodeFacts(node) {
   if (!node) return 'Нет данных о выбранной ноде.'
   const state = node.state === 'Онлайн' ? 'Панель видит ноду.' :
     node.state === 'Офлайн' ? 'По данным панели нода недоступна.' : 'Состояние ноды не подтверждено.'
-  const service = node.service === 'запуск не подтверждён' ? ' Запуск службы не подтверждён.' : ''
+  const service = !xrayConfirmed(node) ? ' Запуск службы не подтверждён.' : ''
   const metric = value => Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value) + '%' : 'нет данных'
   return state + service + ' CPU ' + metric(node.load) + ', память ' + metric(node.memory) + '.'
 }

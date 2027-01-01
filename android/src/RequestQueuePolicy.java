@@ -4,11 +4,21 @@ package pro.veor.upravlenie;
 final class RequestQueuePolicy {
     static final int CAPACITY = 8;
     static final long DEFAULT_MS = 50000, MAX_MS = 300000;
+    static final long PASSPORT_MS = 16000;
     static final class Ticket {
         final long startBefore, epoch;
         final boolean read;
-        Ticket(long deadline, long epoch, boolean read) {
+        private final long received, passportBudget;
+        Ticket(long deadline, long epoch, boolean read, long received, long ttl) {
             this.startBefore = deadline; this.epoch = epoch; this.read = read;
+            this.received = received;
+            this.passportBudget = Math.min(ttl,PASSPORT_MS);
+        }
+        // Unlike the queue window, the same absolute budget follows every chunk
+        // through to owner delivery. Neither progress nor a new session extends it.
+        long passportRemaining(long now, long currentEpoch, boolean allowed) {
+            if(!read || !allowed || epoch!=currentEpoch || received<0 || now<received)return 0;
+            return Math.max(0L,passportBudget-(now-received));
         }
         boolean canStart(long now, long currentEpoch, boolean unlocked) {
             return unlocked && currentEpoch == epoch && now < startBefore;
@@ -19,7 +29,7 @@ final class RequestQueuePolicy {
         // Reserve time for signing/delivery. Never start an old mutation after its UI wait has expired.
         long queueWindow=Math.max(1,ttl-2000);
         if(!read) queueWindow=Math.min(queueWindow,Math.max(1,ttl-30000));
-        return new Ticket(now+queueWindow,epoch,read);
+        return new Ticket(now+queueWindow,epoch,read,now,ttl);
     }
     private RequestQueuePolicy() {}
 }
