@@ -389,8 +389,13 @@ test('passports bind the full roster and the selected ID regardless of order',()
  assert.equal(inspectPass(p,now-1),null)
  assert.equal(inspectPass(p,now+120),null)
  assert.equal(inspectPass(p,now+119).item.rowId,rosterId)
- const until=now+10
- assert.equal(inspectServerPassport(p,{...rootRoster,generatedAt:until-1200,expiresAt:until},rosterId,now).expiresAt,until)
+ const until=rootRoster.expiresAt, checkedAt=until-10
+ const late={...p,checkedAt,expiresAt:checkedAt+120,items:p.items.map(row=>({...row,surveyedAt:checkedAt}))}
+ assert.equal(inspectPass(late,checkedAt).expiresAt,until)
+ assert.equal(inspectPass(late,until-1).item.rowId,rosterId)
+ assert.equal(inspectPass(late,until),null)
+ const invalid={...rootRoster,generatedAt:now-1190,expiresAt:now+10}
+ assert.equal(inspectServerPassport(p,invalid,rosterId,now),null)
  for(const items of [p.items.slice(1),[p.items[2],p.items[1],p.items[2]],
     [{...p.items[0],rowId:pre},...p.items.slice(1)],[p.items[0],p.items[2],p.items[0]]]){
   assert.equal(inspectPass({...p,items}),null)
