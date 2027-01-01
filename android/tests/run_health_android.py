@@ -6,7 +6,10 @@ import os
 from pathlib import Path
 import re
 import secrets
+import struct
 import subprocess
+import tempfile
+import zlib
 import sys
 import time
 from xml.etree import ElementTree as ET
@@ -65,22 +68,123 @@ def tap(text):
     assert 0<=(left+right)//2<412 and 0<=(top+bottom)//2<900 and left<right and top<bottom
     shell('input','tap',(left+right)//2,(top+bottom)//2)
 
+def validate_png(data):
+    # A guest screencap crash can return plain text even with adb exit code 0.
+    if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+        if b'hasReadColorBufferDma' in data:
+            raise ValueError('guest screencap aborted in hasReadColorBufferDma')
+        raise ValueError(f'not a PNG ({len(data)} bytes)')
+    if not data.endswith(b'\x00\x00\x00\x00IEND\xaeB\x60\x82'):
+        raise ValueError('incomplete PNG')
+    if data[8:16]!=b'\0\0\0\rIHDR' or len(data)>32*1024*1024:
+        raise ValueError('invalid PNG header or length')
+    width,height,depth,color,compression,filtering,interlace=struct.unpack('>IIBBBBB',data[16:29])
+    if not (320<=width<height<=4096 and depth==8 and color in (2,6)
+            and not (compression or filtering or interlace)):
+        raise ValueError(f'unexpected screen format {width}x{height}, {depth} bits, color type {color}')
+    offset=8
+    compressed=bytearray()
+    while offset<len(data):
+        size=int.from_bytes(data[offset:offset+4],'big')
+        end=offset+8+size
+        kind=data[offset+4:offset+8]
+        if end+4>len(data) or zlib.crc32(data[offset+4:end])!=int.from_bytes(data[end:end+4],'big'):
+            raise ValueError('PNG checksum mismatch')
+        if kind==b'IDAT':
+            compressed.extend(data[offset+8:end])
+        if kind==b'IEND' and end+4!=len(data):
+            raise ValueError('unexpected second frame')
+        offset=end+4
+    stride=1+width*(3 if color==2 else 4)
+    decoder=zlib.decompressobj()
+    scan=decoder.decompress(compressed,stride*height+1)
+    if not decoder.eof or decoder.unused_data or len(scan)!=stride*height or max(scan[::stride])>4:
+        raise ValueError('incomplete PNG scanlines')
+    if len(set(scan))<16:
+        raise ValueError('empty or blank screen')
+    return width,height
+
+def console_frame(mode):
+    # Emulator versions use either the selected directory or the AVD console_out directory.
+    avd=Path(os.environ['ANDROID_AVD_HOME'])/'HealthPhone.avd'
+    with tempfile.TemporaryDirectory(prefix='health-screen-') as folder:
+        name='health-'+secrets.token_hex(12)+'.png'
+        paths=[avd/'console_out'/name,Path.cwd()/name,avd/name]
+        if any(path.exists() for path in paths):
+            raise ValueError('pre-existing capture')
+        target={'relative':name,'absolute':Path(folder)/name,'directory':folder}[mode]
+        result=adb('emu','screenrecord','screenshot',target)
+        if b'KO:' in result:
+            raise ValueError('emulator refused this destination')
+        deadline=time.monotonic()+2
+        while time.monotonic()<deadline:
+            candidates=paths+list(Path(folder).glob('*.png'))
+            for path in candidates:
+                if path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=32*1024*1024:
+                    data=path.read_bytes()
+                    if data.endswith(b'IEND\xaeB\x60\x82'):
+                        return data
+            time.sleep(.1)
+    raise ValueError('emulator did not write a complete frame')
+
+def screenshot(notes):
+    # Prefer the host display. The Android 17 guest image may abort in GPU readback.
+    for source,read in [('console-file',lambda:console_frame('relative')),
+                        ('console-path',lambda:console_frame('absolute')),
+                        ('console-directory',lambda:console_frame('directory')),
+                        ('guest',lambda:adb('exec-out','screencap','-p'))]:
+        try:
+            data=read()
+            width,height=validate_png(data)
+        except (ValueError,OSError,subprocess.SubprocessError,struct.error,zlib.error) as error:
+            notes.append(source+' failed: '+str(error)[:200])
+            print(notes[-1],flush=True)
+            continue
+        notes.append(f'{source} {width}x{height} {len(data)} bytes')
+        print(notes[-1],flush=True)
+        return data
+    raise AssertionError('No valid Android screenshot: '+' / '.join(notes))
+
+class CaptureFailure(AssertionError):
+    pass
+
 def capture(name,anchors):
     print('Capture',name,flush=True)
-    before=focus()
-    if package+'/'+activity not in before:
-        raise AssertionError('Synthetic app is not foreground')
-    png=adb('exec-out','screencap','-p')
-    raw,nodes=visible()
-    after=focus()
-    files={name+'-before.txt':before.encode(),name+'.png':png,name+'-hierarchy.xml':raw,name+'-after.txt':after.encode()}
-    digests={}
-    for filename,value in files.items():
-        (evidence/filename).write_bytes(value)
-        digests[filename]=hashlib.sha256(value).hexdigest()
-    (evidence/(name+'-digests.json')).write_text(json.dumps(digests,sort_keys=True))
-    assert png.startswith(b'\x89PNG\r\n\x1a\n') and package+'/'+activity in after
-    assert all(any(text in label(node) for node in nodes) for text in anchors),anchors
+    files={}
+    notes=[]
+    try:
+        before=focus()
+        files[name+'-before.txt']=before.encode()
+        if package+'/'+activity not in before:
+            raise AssertionError(name+' fixture not in foreground before capture')
+        raw,nodes=visible()
+        try:
+            png=screenshot(notes)
+        finally:
+            try:
+                after=focus()
+            except (OSError,subprocess.SubprocessError) as error:
+                after=''
+                notes.append('final focus check failed: '+type(error).__name__)
+            files[name+'-after.txt']=after.encode()
+            if package+'/'+activity in after:
+                files[name+'-hierarchy.xml']=raw
+        if package+'/'+activity not in after:
+            raise AssertionError(name+' fixture lost foreground during capture')
+        files[name+'.png']=png
+        missing=[text for text in anchors if not any(text in label(node) for node in nodes)]
+        if missing:
+            raise AssertionError(name+' missing UI labels '+', '.join(missing))
+    except Exception as error:
+        notes.append(type(error).__name__+': '+str(error)[:512])
+        raise CaptureFailure(name+' '+notes[-1]) from error
+    finally:
+        files[name+'-capture.txt']='\n'.join(notes).encode()
+        digests={}
+        for filename,value in files.items():
+            (evidence/filename).write_bytes(value)
+            digests[filename]=hashlib.sha256(value).hexdigest()
+        (evidence/(name+'-digests.json')).write_text(json.dumps(digests,sort_keys=True))
 
 assert adb('emu','avd','name').decode().splitlines()[0]=='HealthPhone'
 assert '1' in [shell('getprop',key) for key in ('ro.kernel.qemu','ro.boot.qemu')]
@@ -123,6 +227,15 @@ print('Waiting for signed-in fixture screen',flush=True)
 try:
     find('Бот · Неисправно')
     capture('home',['Бот · Неисправно','Помощник'])
+    # Use the actual frame for negative cases. Never pass an error message or a damaged PNG.
+    frame=(evidence/'home.png').read_bytes()
+    for bad in (b'Assertion failed: hasReadColorBufferDma\nAborted',frame[:-1],
+                frame[:29]+bytes([frame[29]^1])+frame[30:]):
+        try:
+            validate_png(bad)
+        except ValueError:
+            continue
+        raise AssertionError('Accepted malformed capture')
     tap('Помощник')
     find('Монитор бота')
     capture('facts',['Что происходит?', 'Монитор бота'])
@@ -132,14 +245,21 @@ try:
     tap('Поручить Codex')
     find('Локальный черновик')
     tap('Предпросмотр')
-    find('Отправка недоступна')
+    find('Предпросмотр черновика')
     capture('draft',['Предпросмотр черновика','Отправка недоступна'])
     tap('Выполнить')
     tap('Обновить сводку')
     find('Бот · Неисправно')
     assert not any('Предпросмотр черновика' in label(n) for n in visible()[1])
+    capture('refresh',['Бот · Неисправно','Помощник'])
     print('Synthetic Android summary, local help, draft and read-only refresh passed')
+except CaptureFailure:
+    # This capture already saved independent evidence of the original failure.
+    raise
 except Exception:
-    if package+'/'+activity in focus():
-        capture('failed',[])
+    try:
+        if package+'/'+activity in focus():
+            capture('failed',[])
+    except Exception as diagnostic:
+        print('Additional diagnostic failed:',type(diagnostic).__name__,flush=True)
     raise
