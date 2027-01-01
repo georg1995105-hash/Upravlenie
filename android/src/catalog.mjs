@@ -11,7 +11,7 @@ export const gaps={
  coverage:'Неполный состав',failed:'Проверка с ошибкой',cleanup:'Очистка не подтверждена',
  catalog:'Расхождение каталога',offsite:'Копия на другой площадке не подтверждена',decrypt:'Расшифровка не подтверждена',
  shared_trust:'Общий административный доступ',access:'Доступ к зависимостям не проверен',
- trial:'Нужна репетиция восстановления',generation:'Не совпало поколение',observation:'Нет независимого наблюдения',
+ trial:'Нужна репетиция восстановления',generation:'Не совпало поколение',observation:'Наблюдение не подтверждает восстановление',
  scope:'Не подтверждён состав данных',consistency:'Не доказана согласованность',payments:'Не сверены выдачи и оплаты',
  rights:'Права требуют сверки',inventory:'Неполный инвентарь',owner_access:'Нет проверки аварийного входа',
  revocation:'Отзыв прежнего доступа не проверен',source_time:'Неизвестно время исходных данных',
@@ -49,12 +49,18 @@ export function catalog(raw,now){
  rows(raw.roles,roles,['key','state','gaps'],r=>['blocked','unknown'].includes(r.state)&&codes(r.gaps))
  return raw
 }
-export function grade(row,now,live){
+export function grade(row,now,live,primary=null){
  if(!live||!epoch(row.at)||row.at>now)return 'Нет текущего подтверждения'
  if(now-row.at>=row.maxAge||row.freshness==='stale'||row.state==='stale')return 'Устарело'
  if(row.stage!==undefined){
   if(row.freshness!=='fresh')return 'Давность не подтверждена'
   return row.gaps.length&&row.stage==='verified'?'Проверено частично':stages[row.stage]
+ }
+ if(row.state==='verified'||row.state==='degraded'){
+  if(primary?.key!=='control'||primary.stage!=='verified'||!epoch(primary.at)||primary.at>row.at)
+   return 'Нет текущего подтверждения'
+  if(primary.freshness==='stale'||now-primary.at>=primary.maxAge)return 'Устарело'
+  if(primary.freshness!=='fresh')return 'Давность не подтверждена'
  }
  return row.state==='verified'&&!row.count?'Количество не подтверждено':siteStates[row.state]
 }

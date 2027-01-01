@@ -34,7 +34,14 @@ BRIDGE = r"""
       if(op==='recoveryCatalog') value={
         schema:1,at:now,independent:false,restoreAllowed:false,
         sources:['control','db','standby','nodes','restored','panel-restored','heartbeat'].map(key=>
-          ({key,at:now-50,maxAge:3600,freshness:'fresh',stage:'verified',history:[],count:null,gaps:[]})),
+          {
+           const copy=['control','db','standby','nodes'].includes(key)
+           const n=key==='db'?3:copy?1:0
+           return {key,at:now-50,maxAge:({db:4500,standby:97200,control:86400,nodes:96000,heartbeat:210})[key]||691200,
+             freshness:'fresh',stage:copy?'verified':key==='heartbeat'?'probe':'partial',
+             history:Array.from({length:n},(_,i)=>({at:now-50-3600*i,current:i===0})),
+             count:n||null,gaps:key==='heartbeat'?['observation']:[]}
+          }),
         offsite:['nl','pl'].map(key=>({key,at:now-50,maxAge:86400,state:'verified',count:1})),
         roles:['control','monitor','panel','shop','vpn','shadow','owner'].map(key=>({key,state:'blocked',gaps:['full_trial']}))
       }
@@ -109,6 +116,7 @@ def exercise(browser, width):
         visible_header()
         button(sheet,'Проверить копии').click()
         expect(sheet).to_contain_text('NL-CDN')
+        expect(sheet).to_contain_text('Наблюдение не подтверждает восстановление')
         expect(sheet).to_contain_text('Нет полного испытания')
         assert page.evaluate("calls.filter(x=>x.op==='recoveryCatalog').length") == 1
         sheet.locator('.healthScroll').evaluate('el=>el.scrollTop=el.scrollHeight')

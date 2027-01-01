@@ -252,6 +252,38 @@ try:
     find('Бот · Неисправно')
     assert not any('Предпросмотр черновика' in label(n) for n in visible()[1])
     capture('refresh',['Бот · Неисправно','Помощник'])
+    def reach(text, click=True, *, prefix=False):
+        for _ in range(7):
+            nodes=visible()[1]
+            for n in nodes:
+                if not any((v.startswith(text) if prefix else v==text) for v in labels(n)):
+                    continue
+                left,top,right,bottom=map(int,re.findall(r'-?\d+',n.get('bounds','')))
+                if left<right and top<bottom and 32<=(top+bottom)//2<820:
+                    if click:
+                        shell('input','tap',(left+right)//2,(top+bottom)//2)
+                        time.sleep(.65)
+                    return
+            shell('input','swipe',210,732,210,436,360)
+            time.sleep(.4)
+        raise AssertionError('Cannot reach '+text)
+    reach('Бот · Неисправно')
+    reach('Резервные копии',prefix=True)
+    tap('Выполнить')
+    reach('Проверить копии')
+    reach('CONTROL · суточная копия',False,prefix=True)
+    capture('catalog',['CONTROL · суточная копия','Закрыть помощника'])
+    tap('Закрыть помощника')
+    shell('input','swipe',210,345,210,782,340)
+    time.sleep(.6)
+    reach('CONTROL',prefix=True)
+    tap('Выполнить')
+    reach('Серверы CONTROL')
+    reach('Паспорт сервера',prefix=True)
+    reach('Сверить с CONTROL')
+    reach('Регистрация совпадает',False,prefix=True)
+    capture('passport',['Регистрация совпадает'])
+    print('Android catalog and registered VPS passport reads passed')
     print('Synthetic Android summary, local help, draft and read-only refresh passed')
 except CaptureFailure:
     # This capture already saved independent evidence of the original failure.

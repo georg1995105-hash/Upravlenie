@@ -137,7 +137,7 @@ function Catalog(){
  const live=online()&&phase==='loaded'&&data&&t>=data.at&&t-data.at<120
  const issues=list=>list.map(x=>gaps[x]).join(' · ')
  const detail=r=><React.Fragment key={r.key}>
-  <div className="row"><b>{sources[r.key]||sites[r.key]}</b><span>{grade(r,t,live)}</span></div>
+  <div className="row"><b>{sources[r.key]||sites[r.key]}</b><span>{grade(r,t,live,data.sources.find(x=>x.key==='control'))}</span></div>
   <small>{r.at?stamp(r.at)+' · '+age(r.at,t):'Время не подтверждено'}{r.count!=null?' · Копий '+r.count:''}</small>
   {r.gaps?.length>0&&<small>{issues(r.gaps)}</small>}
   {r.history?.length>0&&<details><summary>Поколения</summary>{r.history.map(h=>

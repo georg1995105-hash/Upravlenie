@@ -11,7 +11,7 @@ test('receipt is never activation, freshness is checked per source',()=>{
  assert.equal(grade(r.sources[0],now,true),'Частично')
  assert.equal(grade(r.sources[0],now+100,true),'Устарело')
  assert.equal(grade(r.offsite[0],now,false),'Нет текущего подтверждения')
- assert.equal(grade({...r.offsite[0],count:null},now,true),'Количество не подтверждено')
+ assert.equal(grade({...r.offsite[0],count:null},now,true,{...r.sources[0],stage:'verified'}),'Количество не подтверждено')
  assert.throws(()=>catalog(r,now+120))
 })
 test('reject incomplete, duplicated, misrouted or unsafe data',()=>{
@@ -22,5 +22,23 @@ test('reject incomplete, duplicated, misrouted or unsafe data',()=>{
   const r=fresh()
   alter(r)
   assert.throws(()=>catalog(r,now))
+ }
+})
+
+test('late receipt never extends the original CONTROL backup',()=>{
+ const r=fresh()
+ const primary=Object.assign(r.sources[0],{at:now-86397,maxAge:86400,stage:'verified',
+   count:1,history:[{at:now-86397,current:true}]})
+ Object.assign(r.sources.find(x=>x.key==='db'),{stage:'verified',maxAge:4500,count:3,
+   history:[0,3600,7200].map(age=>({at:now-age,current:age===0}))})
+ Object.assign(r.sources.find(x=>x.key==='heartbeat'),{stage:'probe',maxAge:210,gaps:['observation']})
+ const site=catalog(r,now).offsite[0]
+ assert.equal(grade(site,now,true,primary),'Сверено')
+ for(const state of ['verified','degraded']){
+  assert.equal(grade({...site,state},now+3,true,primary),'Устарело')
+  assert.equal(grade({...site,state},now,true,{...primary,freshness:'stale'}),'Устарело')
+ }
+ for(const changed of [null,{...primary,at:now+1},{...primary,stage:'delivered'}]){
+  assert.equal(grade(site,now,true,changed),'Нет текущего подтверждения')
  }
 })
