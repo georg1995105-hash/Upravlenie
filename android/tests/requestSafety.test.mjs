@@ -20,7 +20,15 @@ test('write timeout is unknown; no automatic resend; fresh readback waits old re
  h.expire();let failure;await assert.rejects(write,e=>{failure=e;return e.code===WRITE_UNKNOWN})
  const stale=h.b.request('user&id=7')
  const recover=recoverWriteError(failure,'user',{id:7},path=>h.b.freshRead(path))
- assert.equal(h.sent.length,2);h.reply(1,{id:7,tag:'OLD'});await stale;await Promise.resolve()
+ assert.equal(h.sent.length,2);h.reply(1,{id:7,tag:'OLD'})
+ assert.deepEqual(await stale,{id:7,tag:'OLD'})
+ // freshRead awaits a chained Promise.race. Let every queued continuation run.
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(h.sent.map(x=>[x.msg.op,x.msg.method]),[
+  ['user','PATCH'],['user&id=7','GET'],['user&id=7','GET']
+ ])
+ assert.equal(h.sent[2].msg.body,null)
+ assert.notEqual(h.sent[2].id,h.sent[1].id)
  assert.equal(h.sent.length,3);h.reply(2,{id:7,tag:'ONE'});const checked=await recover
  assert.equal(checked.code,WRITE_UNKNOWN);assert.equal(checked.readback.tag,'ONE')
  assert.equal(h.sent.filter(x=>x.msg.method!=='GET').length,1)
