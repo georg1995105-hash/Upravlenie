@@ -931,6 +931,8 @@ export function Servers({route}: {route?: string}) {
     }
    }
    const pendingAtRead=archivePendingRef.current
+   const observedAt=Date.now()
+   const observedTick=performance.now()
    const hasPending=pendingAtRead.size>0
    // Only a new unscoped owner-authenticated status can reconcile deletion.
    const statusBody=hasPending?null:requestedScope ? {workflowId:requestedScope} : null
@@ -947,7 +949,9 @@ export function Servers({route}: {route?: string}) {
    }
    if(stored!==null&&hasPending&&archivePendingRef.current===pendingAtRead){
     for(const [id,value] of pendingAtRead){
-     const result=resolveArchive(window.Device,next,value,Math.floor(Date.now()/1000))
+     const received=Date.now()
+     const coherent=Math.abs(received-observedAt-(performance.now()-observedTick))<1500
+     const result=resolveArchive(window.Device,next,value,Math.floor(received/1000),coherent?Math.floor(observedAt/1000):null)
      if(!result)continue
      if(window.Device.finishArchive(value.tag,value.receipt?.archiveRevision||'')!==true){
        setArchiveFault(true)

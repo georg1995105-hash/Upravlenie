@@ -43,7 +43,7 @@ export function armArchive(device,row,request){
  return {...item,row,settled:false}
 }
 
-export function resolveArchive(device,status,pending,now){
+export function resolveArchive(device,status,pending,now,readStarted=null){
  if(!pending?.settled||!Number.isSafeInteger(now)||now<pending.attemptedAt||
     status?.enabled!==true||!Array.isArray(status.items))return ''
  const rows=archivedRows(status,now)
@@ -63,7 +63,9 @@ export function resolveArchive(device,status,pending,now){
  }
  // A still-valid POST may arrive after an active-list read. Only an expired
  // grant and a new explicit action can be considered after a lost response.
- if(!pending.receipt&&now>pending.expiresAt&&markers.length===0&&active.length===1&&same(active[0])){
+ if(!pending.receipt&&Number.isSafeInteger(readStarted)&&readStarted>pending.expiresAt&&readStarted<=now&&
+    markers.length===0&&active.length===1&&same(active[0])&&
+    Number.isSafeInteger(active[0].archiveProofExpiresAt)&&active[0].archiveProofExpiresAt-120>pending.expiresAt){
   const req=archiveRequest(status,active[0],true,now)
   if(req?.expectedRevision===pending.expectedRevision&&req.workflowId===id)return 'active'
  }

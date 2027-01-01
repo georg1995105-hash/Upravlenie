@@ -36,10 +36,12 @@ test('lost response requires an exact retained record, no conflicts, no id reuse
  }
 })
 test('no active proof before expiry and only a new manual decision afterwards',()=>{
- const active={...full,items:[{...row,archiveProofExpiresAt:320}]}
+ const active={...full,items:[{...row,archiveProofExpiresAt:331}]}
  assert.equal(resolveArchive(mock,active,saved,210),'')
- assert.equal(resolveArchive(mock,active,saved,211),'active')
- assert.equal(resolveArchive(mock,{...active,items:[{...active.items[0],archiveRevision:'c'.repeat(64)}]},saved,211),'')
+ for(const start of [undefined,209,210,210.5,212,null])assert.equal(resolveArchive(mock,active,saved,211,start),'')
+ assert.equal(resolveArchive(mock,active,saved,211,211),'active')
+ assert.equal(resolveArchive(mock,{...full,items:[{...row,archiveProofExpiresAt:330}]},saved,211,211),'')
+ assert.equal(resolveArchive(mock,{...active,items:[{...active.items[0],archiveRevision:'c'.repeat(64)}]},saved,211,211),'')
 })
 test('corrupt journals never authorize a new archive',()=>{
  for(const raw of ['!',null,'[]','{}',JSON.stringify({...record,extra:1}),JSON.stringify({...record,expiresAt:400})]){

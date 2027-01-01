@@ -94,21 +94,41 @@ final class ArchiveFence {
             }catch(Exception e){return "!";}
         }
     }
-    boolean consume(JSONObject body){
+    private static boolean valid(JSONObject x,JSONObject body,String ticket,long now) throws Exception {
+        return ticket!=null && x!=null && x.getString("receipt").isEmpty()
+            && now>=x.getLong("attemptedAt") && now<x.getLong("expiresAt")
+            && body!=null && body.length()==4
+            && "ARCHIVE_ENROLLMENT_ONLY".equals(body.opt("confirmAction"))
+            && x.getString("id").equals(body.opt("workflowId"))
+            && x.getString("expectedRevision").equals(body.opt("expectedRevision"))
+            && body.opt("proofHash") instanceof String
+            && ticket.equals(hash(x.getString("tag")+body.getString("proofHash")));
+    }
+    static final class Grant {
+        private final String ticket;
+        private final long until;
+        private Grant(String digest,long deadline){ticket=digest;until=deadline;}
+    }
+    Grant consume(JSONObject body){
         synchronized(ArchiveFence.class){
             String ticket=permit;
             permit=null;
             try{
                 JSONObject x=read();
-                long now=System.currentTimeMillis()/1000;
-                return ticket!=null && x!=null && x.getString("receipt").isEmpty()
-                    && now>=x.getLong("attemptedAt") && now<x.getLong("expiresAt")
-                    && body!=null && body.length()==4
-                    && "ARCHIVE_ENROLLMENT_ONLY".equals(body.opt("confirmAction"))
-                    && x.getString("id").equals(body.opt("workflowId"))
-                    && x.getString("expectedRevision").equals(body.opt("expectedRevision"))
-                    && body.opt("proofHash") instanceof String
-                    && ticket.equals(hash(x.getString("tag")+body.getString("proofHash")));
+                long tick=android.os.SystemClock.elapsedRealtime();
+                long wall=System.currentTimeMillis();
+                if(!valid(x,body,ticket,wall/1000))return null;
+                return new Grant(ticket,tick+x.getLong("expiresAt")*1000-wall);
+            }catch(Exception e){return null;}
+        }
+    }
+    boolean current(Grant grant,JSONObject body){
+        synchronized(ArchiveFence.class){
+            try{
+                JSONObject x=read();
+                return grant!=null && permit==null &&
+                    valid(x,body,grant.ticket,System.currentTimeMillis()/1000)
+                    && android.os.SystemClock.elapsedRealtime()<grant.until;
             }catch(Exception e){return false;}
         }
     }

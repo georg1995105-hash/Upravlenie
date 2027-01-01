@@ -443,7 +443,12 @@ public final class MainActivity extends Activity {
         c.setFixedLengthStreamingMode(body.length);
         try{
             guardBeforeSend();
-            try(OutputStream out=c.getOutputStream()){out.write(body);}
+            checkArchive(msg);
+            try(OutputStream out=c.getOutputStream()){
+                guardBeforeSend();
+                checkArchive(msg);
+                out.write(body);
+            }
             int code=c.getResponseCode();
             try(InputStream in=code>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;
@@ -562,6 +567,11 @@ public final class MainActivity extends Activity {
         } catch(Exception failure) {
             android.util.Log.w("PaymentCalendar","Could not refresh payment dates");
         }
+    }
+    private final ThreadLocal<ArchiveFence.Grant> archiveDispatch=new ThreadLocal<>();
+    private void checkArchive(JSONObject msg) throws NotSent {
+        if("vpsArchiveEnrollment".equals(msg.optString("op")) &&
+                !archives().current(archiveDispatch.get(),msg.optJSONObject("body")))throw new NotSent();
     }
     private ArchiveFence archives(){return new ArchiveFence(getNoBackupFilesDir());}
     public final class Bridge{
@@ -803,6 +813,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void request(int id,String value){
             final long epoch=publishedBridgeEpoch;
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
+            final ArchiveFence.Grant archiveGrant;
             final String raw;
             final boolean summary;
             final RequestQueuePolicy.Ticket ticket;
@@ -817,9 +828,11 @@ public final class MainActivity extends Activity {
                 summary="healthSummary".equals(operation) || "recoveryCatalog".equals(operation);
                 if((operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog")) && (!summary || !"GET".equals(msg.opt("method"))
                         || msg.length()!=3 || msg.opt("body")!=JSONObject.NULL))throw new NotSent();
-                if("vpsArchiveEnrollment".equals(operation) &&
-                        (!"POST".equals(method) || msg.length()!=3 ||
-                         !archives().consume(msg.optJSONObject("body"))))throw new NotSent();
+                if("vpsArchiveEnrollment".equals(operation)){
+                    if(!"POST".equals(method) || msg.length()!=3)throw new NotSent();
+                    archiveGrant=archives().consume(msg.optJSONObject("body"));
+                    if(archiveGrant==null)throw new NotSent();
+                }else archiveGrant=null;
                 raw=msg.toString();
                 ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),timeout,epoch,"GET".equals(method));
             }catch(Exception e){answer(id,localError("NOT_SENT","Запрос не отправлен: неверные параметры."));return;}
@@ -830,6 +843,10 @@ public final class MainActivity extends Activity {
                     executionTicket.set(ticket);
                     try{
                         guardBeforeSend();
+                        if(archiveGrant!=null){
+                            archiveDispatch.set(archiveGrant);
+                            checkArchive(new JSONObject(raw));
+                        }
                         Object response=execute(raw);
                         reply=response.toString();
                         if(!summary)syncCalendar(raw,response);
@@ -838,7 +855,7 @@ public final class MainActivity extends Activity {
                     }catch(Exception e){
                         reply=ticket.read?localError("READ_FAILED","Нет ответа от сервера."):
                               localError("WRITE_UNKNOWN","Результат записи не подтверждён.");
-                    }finally{executionTicket.remove();}
+                    }finally{archiveDispatch.remove();executionTicket.remove();}
                     answer(id,reply);
                 });
             }catch(RejectedExecutionException e){answer(id,localError("NOT_SENT","Очередь занята. Запрос не отправлен."));}
