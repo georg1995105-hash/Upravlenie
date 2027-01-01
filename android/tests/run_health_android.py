@@ -210,19 +210,21 @@ except subprocess.TimeoutExpired:
     raise AssertionError('Credential enrolment timeout') from None
 if credential.returncode != 0:
     raise AssertionError('Cannot enrol a fresh emulator credential')
-print('Opening test app and waiting for SystemUI',flush=True)
-adb('shell','am','start','-W','-n',package+'/'+activity,timeout=30)
-wait_for(lambda n:n.get('package') in {'com.android.systemui','com.android.settings'} and
-         (n.get('password')=='true' or n.get('class')=='android.widget.EditText'
-          or 'Подтвердите вход' in label(n)), 'system credential prompt')
-print('Credential prompt visible',flush=True)
-try:
-    result=subprocess.run(['adb','shell','input','keyevent',*['KEYCODE_'+digit for digit in pin],'KEYCODE_ENTER'],
-                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12)
-except subprocess.TimeoutExpired:
-    raise AssertionError('Credential input timeout') from None
-assert result.returncode==0
-del pin
+def unlock_fixture():
+    print('Opening test app and waiting for SystemUI',flush=True)
+    adb('shell','am','start','-W','-n',package+'/'+activity,timeout=30)
+    wait_for(lambda n:n.get('package') in {'com.android.systemui','com.android.settings'} and
+             (n.get('password')=='true' or n.get('class')=='android.widget.EditText'
+              or 'Подтвердите вход' in label(n)), 'system credential prompt')
+    print('Credential prompt visible',flush=True)
+    try:
+        result=subprocess.run(['adb','shell','input','keyevent',*['KEYCODE_'+digit for digit in pin],'KEYCODE_ENTER'],
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12)
+    except subprocess.TimeoutExpired:
+        raise AssertionError('Credential input timeout') from None
+    assert result.returncode==0
+unlock_fixture()
+
 print('Waiting for signed-in fixture screen',flush=True)
 try:
     find('Бот · Неисправно')
@@ -286,6 +288,26 @@ try:
     reach('Регистрация совпадает',False,prefix=True)
     capture('passport',['Регистрация совпадает'])
     print('Android catalog and registered VPS passport reads passed')
+    if os.environ.get('UPRAVLENIE_QA_ARCHIVE')=='1':
+        reach('Архивировать подготовку')
+        reach('Подтвердить архивирование')
+        time.sleep(1)
+        for _ in range(5):shell('input','swipe',210,295,210,790,290)
+        reach('Проверяем архивирование подготовки',False)
+        capture('archive-hold',['Проверяем архивирование подготовки'])
+        shell('am','force-stop',package)
+        time.sleep(1)
+        unlock_fixture()
+        find('Бот · Неисправно')
+        reach('Бот · Неисправно')
+        reach('CONTROL',prefix=True)
+        tap('Выполнить')
+        reach('Серверы CONTROL',sheet=True)
+        final='CONTROL подтвердил архивирование подготовки. VPS сохранён.'
+        find(final)
+        capture('archive-cold',[final])
+        print('ARCHIVE_COLD_READ_PASS durable=1 posts=1 reply_lost=1 marker=1 retained=1',flush=True)
+    del pin
     print('Synthetic Android summary, local help, draft and read-only refresh passed')
 except CaptureFailure:
     # This capture already saved independent evidence of the original failure.

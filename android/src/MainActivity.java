@@ -563,7 +563,24 @@ public final class MainActivity extends Activity {
             android.util.Log.w("PaymentCalendar","Could not refresh payment dates");
         }
     }
+    private ArchiveFence archives(){return new ArchiveFence(getNoBackupFilesDir());}
     public final class Bridge{
+        @JavascriptInterface public String archivePending(){
+            return unlocked?archives().pending():"!";
+        }
+        @JavascriptInterface public String armArchive(String id,String revision,String proof,String identity,long expiry){
+            if(!bridgeAllowed(publishedBridgeEpoch))return "!";
+            return archives().arm(id,revision,proof,identity,expiry);
+        }
+        @JavascriptInterface public boolean matchesArchive(String tag,String identity){
+            return unlocked && archives().matches(tag,identity);
+        }
+        @JavascriptInterface public boolean archiveAcknowledged(String tag,String revision){
+            return unlocked && archives().acknowledge(tag,revision);
+        }
+        @JavascriptInterface public boolean finishArchive(String tag,String receipt){
+            return unlocked && archives().clear(tag,receipt);
+        }
         @JavascriptInterface public int preferredSshPort(){return BuildValues.SSH_PORT;}
         @JavascriptInterface public boolean isReservedSshPort(int port){return BuildValues.isReservedSshPort(port);}
         @JavascriptInterface public boolean paymentsEnabled(){
@@ -800,6 +817,9 @@ public final class MainActivity extends Activity {
                 summary="healthSummary".equals(operation) || "recoveryCatalog".equals(operation);
                 if((operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog")) && (!summary || !"GET".equals(msg.opt("method"))
                         || msg.length()!=3 || msg.opt("body")!=JSONObject.NULL))throw new NotSent();
+                if("vpsArchiveEnrollment".equals(operation) &&
+                        (!"POST".equals(method) || msg.length()!=3 ||
+                         !archives().consume(msg.optJSONObject("body"))))throw new NotSent();
                 raw=msg.toString();
                 ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),timeout,epoch,"GET".equals(method));
             }catch(Exception e){answer(id,localError("NOT_SENT","Запрос не отправлен: неверные параметры."));return;}
