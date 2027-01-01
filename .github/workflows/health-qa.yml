@@ -1,0 +1,106 @@
+# Inert review template. On a dedicated QA branch add only this workflow,
+# with SOURCE_SHA replaced by its reviewed, immutable application parent.
+name: Android health UI on synthetic data
+on:
+  push:
+    branches: [qa-health-p01-20270101-b]
+    paths: ['.github/workflows/health-qa.yml']
+permissions:
+  contents: read
+jobs:
+  health:
+    if: github.repository == 'georg1995105-hash/Upravlenie' && github.event.repository.private == false && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: 3c30cea1eb2f1f9a33e210fc94c870c72a196adb
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require only this harness on top of the selected source
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/qa-health-p01-20270101-b
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/health-qa.yml
+          git switch --detach "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir -p "$RUNNER_TEMP/health-proof"
+          printf '%s\n' "$SOURCE_SHA" > "$RUNNER_TEMP/health-proof/source.txt"
+      - name: Check client contracts and ordinary entry guards
+        run: |
+          set -euo pipefail
+          python3 -IB android/tests/test_build_profiles.py
+          node --test android/tests/*.test.mjs
+          classes="$RUNNER_TEMP/policy"
+          mkdir -p "$classes"
+          javac --release 8 -encoding UTF-8 -d "$classes" android/src/{EntryVisibilityPolicy,RequestQueuePolicy,RentalDates}.java android/tests/{EntryVisibilityPolicyTest,RequestQueuePolicyTest,RentalDatesTest}.java
+          for name in EntryVisibilityPolicyTest RequestQueuePolicyTest RentalDatesTest; do
+            java -cp "$classes" "pro.veor.upravlenie.$name"
+          done
+      - name: Exercise packaged WebView assets at two widths
+        run: |
+          set -euo pipefail
+          npm --prefix management ci --ignore-scripts --no-audit --no-fund
+          bash android/build.sh --bundle-only
+          python3 -m venv "$RUNNER_TEMP/qa-python"
+          "$RUNNER_TEMP/qa-python/bin/pip" -q install playwright==1.56.0
+          "$RUNNER_TEMP/qa-python/bin/python" -IB android/tests/run_health_ui.py dist/assets "$(command -v google-chrome)" "$RUNNER_TEMP/health-proof"
+      - name: Build and verify an isolated Android package
+        run: |
+          set -euo pipefail
+          df -h "$RUNNER_TEMP"
+          test "$(df --output=avail -k "$RUNNER_TEMP" | tail -1)" -gt 8388608
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
+          python3 -IB android/tests/build_emulator_fixture.py "$RUNNER_TEMP/qa-apk"
+          apk="$RUNNER_TEMP/qa-apk/Upravlenie-fixture.apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep -q "^package: name='pro.veor.upravlenie.fixture' versionCode='27' versionName='1.1.23'" "$RUNNER_TEMP/badging"
+          "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/permissions"
+          if grep -q '^uses-permission' "$RUNNER_TEMP/permissions"; then exit 1; fi
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/signer"
+          grep -qx 'Signer #1 certificate DN: CN=Upravlenie offline fixture' "$RUNNER_TEMP/signer"
+          sha256sum "$apk" > "$RUNNER_TEMP/health-proof/fixture.sha256"
+      - name: Verify the Android 17 app on one clean virtual phone
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/health-avd"
+          mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name HealthPhone --package 'system-images;android-37.0;default;x86_64' --device pixel_6
+          test -c /dev/kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb keygen "$HOME/.android/adbkey"
+          adb start-server
+          export ANDROID_SERIAL=emulator-5554
+          "$ANDROID_HOME/emulator/emulator" -avd HealthPhone -port 5554 -accel on -memory 3072 -no-snapshot -no-boot-anim -no-window -no-audio -no-metrics -gpu software > "$RUNNER_TEMP/health-emulator.log" 2>&1 &
+          guest=$!
+          trap 'kill "$guest" 2>/dev/null || true' EXIT
+          deadline=$((SECONDS+240))
+          until timeout 6 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; do
+            kill -0 "$guest" && test "$SECONDS" -lt "$deadline" || { tail -30 "$RUNNER_TEMP/health-emulator.log"; exit 1; }
+            sleep 3
+          done
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb shell settings put global "$setting" 0
+          done
+          timeout 240 python3 -IB android/tests/run_health_android.py "$RUNNER_TEMP/qa-apk/Upravlenie-fixture.apk" "$RUNNER_TEMP/health-proof"
+      - name: Keep only synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Android-health-proof
+          path: ${{ runner.temp }}/health-proof
+          if-no-files-found: warn
+          retention-days: 7
