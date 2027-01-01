@@ -3,7 +3,7 @@ import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, P
 import {api,readFresh} from './request'
 import {SectionHelp} from './Health'
 import {armArchive,loadArchive,resolveArchive} from './archivePending.mjs'
-import {inspectRegistration,inspectServerPassport,passportElapsed,passportRemaining} from './serverInventory.mjs'
+import {inspectRegistration,inspectServerPassport,inspectServiceStop,passportElapsed,passportRemaining} from './serverInventory.mjs'
 import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOwnedAliasSuffix,controlOwnedAlias,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
@@ -642,6 +642,31 @@ function usePassportEvidence(expired){
   expired:snapshot
  return {view,active,begin,current,finish,reset}
 }
+function CheckStoppedService({view:survey,roster,rowId,disabled}){
+ const {view:result,active,begin,current,finish}=usePassportEvidence({message:'Проверка устарела. Сверьте состояние повторно.'})
+ const selected=roster.items.find(x=>x.id===rowId)
+ if(selected?.managementAdmission!=='allowed'||selected.routeKind!=='direct'||survey.item?.roles?.length!==1||
+    survey.item.roles[0].purpose!=='vpn'||survey.item.roles[0].activeVpn!==true)return null
+ async function verifyStop(){
+  if(disabled||document.hidden||navigator.onLine===false||active.current||
+     !passportRemaining(survey.ticket,survey.expiresAt,Date.now(),performance.now()))return
+  const ticket=begin({busy:true,message:'Сверяем остановку по данным мониторинга…'})
+  try{
+   const raw=await readFresh('serviceRepairAvailability',null,16000,()=>current(ticket))
+   if(active.current!==ticket)return
+   const proof=inspectServiceStop(raw,survey,roster,rowId,Math.floor(Date.now()/1000))
+   if(!proof||passportElapsed(ticket,Date.now(),performance.now())>=16000||
+      !passportRemaining(survey.ticket,survey.expiresAt,Date.now(),performance.now()))throw Error()
+   finish(ticket,proof)
+  }catch{finish(ticket,{message:'Нет свежего подтверждения для этой ноды.'})}
+ }
+ return <>
+  <button type="button" className="small" disabled={disabled||result?.busy||navigator.onLine===false} onClick={verifyStop}>Проверить остановку VPN</button>
+  {result&&<small role="status">{result.message}</small>}
+  {result?.first&&<small>Наблюдения · {timestamp(result.first)} и {timestamp(result.second)}</small>}
+ </>
+}
+
 function ServerSurvey({rowId,roster,disabled}){
  const {view,active,begin,finish}=usePassportEvidence({reason:'stale'})
  async function read(){
@@ -661,7 +686,7 @@ function ServerSurvey({rowId,roster,disabled}){
  return <div className="stack" aria-label="Характеристики сервера" role="group">
   <button type="button" className="small" disabled={disabled||busy||navigator.onLine===false} onClick={read}>Сверить характеристики</button>
   {message&&<small role="status">{message}</small>}
-  {view?.item&&<SurveyFacts item={view.item}/>}
+  {view?.item&&<><SurveyFacts item={view.item}/><CheckStoppedService view={view} rowId={rowId} roster={roster} disabled={disabled}/></>}
  </div>
 }
 

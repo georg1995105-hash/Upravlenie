@@ -451,7 +451,7 @@ public final class MainActivity extends Activity {
         byte[] body=packet.toString().getBytes(StandardCharsets.UTF_8);
         HttpsURLConnection c=(HttpsURLConnection)new URL(ENDPOINT).openConnection();
         c.setRequestMethod("POST");c.setDoOutput(true);c.setInstanceFollowRedirects(false);
-        boolean passport="serverPassports".equals(msg.optString("op"));
+        boolean passport="serverPassports".equals(msg.optString("op")) || "serviceRepairAvailability".equals(msg.optString("op"));
         boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op"));
         c.setConnectTimeout(summary?3500:8000);c.setReadTimeout(summary?6000:20000);
         c.setRequestProperty("Content-Type","application/json");
@@ -866,9 +866,9 @@ public final class MainActivity extends Activity {
                 String method=msg.optString("method","GET");
                 if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
                 String operation=msg.optString("op");
-                passport="serverPassports".equals(operation);
+                passport="serverPassports".equals(operation) || "serviceRepairAvailability".equals(operation);
                 summary=passport || "healthSummary".equals(operation) || "recoveryCatalog".equals(operation);
-                if((operation.startsWith("serverPassports") || operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog")) && (!summary || !"GET".equals(msg.opt("method"))
+                if((operation.startsWith("serviceRepairAvailability") || operation.startsWith("serverPassports") || operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog")) && (!summary || !"GET".equals(msg.opt("method"))
                         || msg.length()!=3 || msg.opt("body")!=JSONObject.NULL))throw new NotSent();
                 if("vpsArchiveEnrollment".equals(operation)){
                     if(!"POST".equals(method) || msg.length()!=3)throw new NotSent();

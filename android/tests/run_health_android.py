@@ -314,6 +314,12 @@ try:
         reach('Ubuntu 24.04',False)
         capture('server-survey',['Ubuntu 24.04','Активность VPN · неизвестна'])
         print('SERVER_PASSPORT_PASS after_archive_cold=1 unknown_vpn=1',flush=True)
+        reach('Сверить характеристики')
+        reach('Активность VPN · подтверждена',False)
+        reach('Проверить остановку VPN')
+        reach('Остановка подтверждена дважды.',False,prefix=True)
+        capture('server-stop-check',['Остановка подтверждена дважды. Запуск не выполнялся.'])
+        print('SERVICE_STOP_READ_PASS verified=2 execute=0',flush=True)
     del pin
     print('Synthetic Android summary, local help, draft and read-only refresh passed')
 except CaptureFailure:

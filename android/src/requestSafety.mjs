@@ -20,7 +20,7 @@ export function createBroker(io){
   if(read&&reads.has(key))return reads.get(key).promise
   if(!read&&writes.has(key))return Promise.reject(makeError(NOT_SENT,'Эта операция уже выполняется. Дождитесь результата.'))
   if(waiting.size>=10)return Promise.reject(makeError(NOT_SENT,'Очередь занята. Запрос не отправлен.'))
-  const entry={id:++serial,key,read,passport:op==='serverPassports'}
+  const entry={id:++serial,key,read,passport:(op==='serverPassports'||op==='serviceRepairAvailability')}
   entry.promise=new Promise((ok,no)=>{entry.ok=ok;entry.no=no})
   waiting.set(entry.id,entry);(read?reads:writes).set(key,entry)
   entry.timer=io.timer(()=>{
@@ -54,7 +54,7 @@ export function createBroker(io){
   const key=JSON.stringify([op,'GET',body]),record=reads.get(key)
   // A passport is explicitly requested from one open card. Never enqueue a
   // second lookup behind an earlier owner's read, even if it eventually fails.
-  if(record&&op==='serverPassports')throw makeError('READ_BUSY','Другая сверка характеристик ещё выполняется.')
+  if(record&&(op==='serverPassports'||op==='serviceRepairAvailability'))throw makeError('READ_BUSY','Другая сверка характеристик ещё выполняется.')
   if(record){
    let timer
    try{await Promise.race([record.promise.catch(()=>{}),new Promise((_,reject)=>{timer=io.timer(()=>reject(Error('Сверка не завершена вовремя.')),limit)})])}

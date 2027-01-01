@@ -130,6 +130,33 @@ STUB = r"""
 if __name__ == "__main__":
     if os.environ.get('UPRAVLENIE_QA_ARCHIVE')=='1':
         if sys.argv[2:]!=['--system-pin']:raise SystemExit('archive fixture requires disposable PIN')
+        # Only the disposable credential fixture has an admitted test placement.
+        assert STUB.count(r'\"managementAdmission\":\"not_admitted\",\"routeKind\":\"direct\"')==1
+        STUB=STUB.replace(r'\"managementAdmission\":\"not_admitted\",\"routeKind\":\"direct\"',
+                          r'\"managementAdmission\":\"allowed\",\"routeKind\":\"direct\"')
+        change=r'''                if(++surveys>1){
+                    result.put("status","ok").put("reason","ok");
+                    rows.getJSONObject(1).getJSONArray("roles").getJSONObject(0).put("activeVpn",true);
+                    rows.getJSONObject(1).getJSONArray("containers").put("vpn");
+                }
+'''
+        marker='                for(int i=0;i<rows.length();++i)rows.getJSONObject(i).put("surveyedAt",at);\n'
+        assert STUB.count(marker)==1
+        STUB='    private int surveys=0;\n'+STUB.replace(marker,marker+change)
+        operation=r'''            case "serviceRepairAvailability": {
+                if(!"GET".equals(request.getString("method")) || request.length()!=3 ||
+                     request.opt("body")!=JSONObject.NULL||surveys<2)throw new JSONException("bad service read");
+                long at=System.currentTimeMillis()/1000;
+                return new JSONObject().put("schema",1).put("view","serviceRepairAvailability")
+                    .put("scenario","vpn.start.stopped").put("rowId","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+                    .put("sourceRevision","cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+                    .put("observedAt",new JSONArray().put(at-8).put(at-2)).put("checkedAt",at).put("expiresAt",at+50)
+                    .put("repairRef","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+                    .put("canPrepare",true).put("execute",false).put("requiresConfirmation",true)
+                    .put("status","available").put("reason","ready").put("sources",new JSONArray());
+            }
+'''
+        STUB=STUB.replace('            case "serverPassports": {',operation+'            case "serverPassports": {')
         assert STUB.count('            case "vpsWorkflowStatus": {')==1
         STUB='    private boolean droppedArchive=false;\n    private static final String QA_ARCHIVE="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";\n    private static final String QA_BEFORE="1111111111111111111111111111111111111111111111111111111111111111";\n    private static final String QA_AFTER="2222222222222222222222222222222222222222222222222222222222222222";\n    private static final String QA_PROOF="3333333333333333333333333333333333333333333333333333333333333333";\n    private JSONObject archiveFixture() throws JSONException {\n        long now=System.currentTimeMillis()/1000;\n        int n=prefs().getInt("fixture.archives",0);\n        if(n>1 || droppedArchive)throw new JSONException("fixture reply unavailable");\n        JSONObject row=new JSONObject().put("id",QA_ARCHIVE).put("name","Test Archive").put("ip","192.0.2.77")\n            .put("updatedAt",1700000000).put("mode","safe").put("state","ready").put("port",22);\n        JSONObject result=new JSONObject().put("enabled",true).put("canArchiveEnrollment",true).put("canEnroll",false);\n        if(n==1){\n            long when=prefs().getLong("fixture.archivedAt",0);\n            if(!prefs().getBoolean("fixture.seen",false)){\n                String stored=archives().pending();\n                if(!stored.contains(QA_ARCHIVE)||stored.contains(QA_PROOF)||stored.contains("192.0.2.77")||\n                    !prefs().edit().putBoolean("fixture.seen",true).commit())throw new JSONException("no durable marker");\n            }\n            row.put("archived",true).put("recordRetained",true).put("archivedAt",when).put("archiveRevision",QA_AFTER);\n            return result.put("items",new JSONArray()).put("archivedItems",new JSONArray().put(row));\n        }\n        row.put("canArchiveEnrollment",true).put("archiveRevision",QA_BEFORE)\n            .put("archiveProofHash",QA_PROOF).put("archiveProofExpiresAt",now+110);\n        return result.put("items",new JSONArray().put(row)).put("archivedItems",new JSONArray());\n    }\n'+STUB.replace('            case "vpsWorkflowStatus": {','            case "vpsArchiveEnrollment": {\n                int n=prefs().getInt("fixture.archives",0)+1;\n                if(!"POST".equals(request.getString("method"))||body==null||body.length()!=4||\n                    !"ARCHIVE_ENROLLMENT_ONLY".equals(body.getString("confirmAction"))||\n                    !QA_ARCHIVE.equals(body.getString("workflowId"))||!QA_BEFORE.equals(body.getString("expectedRevision"))||\n                    !QA_PROOF.equals(body.getString("proofHash"))||!archives().pending().contains(QA_ARCHIVE))\n                    throw new JSONException("archive request shape");\n                if(!archives().current(archiveDispatch.get(),body)||archives().consume(body)!=null||archives().current(null,body)||archives().current(archiveDispatch.get(),new JSONObject(body.toString()).put("proofHash",QA_BEFORE)))throw new JSONException("dispatch recheck"); droppedArchive=true;\n                if(!prefs().edit().putInt("fixture.archives",n).putLong("fixture.archivedAt",System.currentTimeMillis()/1000).commit())\n                    throw new JSONException("cannot commit fixture");\n                throw new JSONException("intentionally lost reply");\n            }\n            case "vpsWorkflowStatus": {\n                if(fixtureVps==null && "GET".equals(request.optString("method")) && request.opt("body")==JSONObject.NULL)\n                    return archiveFixture();')
     if len(sys.argv) not in (2,3) or sys.argv[2:] not in ([],["--system-pin"]):
