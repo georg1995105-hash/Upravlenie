@@ -3,6 +3,7 @@ import {ChevronDown, ChevronRight, X} from 'lucide-react'
 import {readFresh} from './request'
 import {age, confidence, draft, mergeSummary, present, states} from './healthSummary.mjs'
 import {functions, guideEdition, sections, versionName} from './helpGuide.mjs'
+import {catalog, grade, gaps, roles, sites, sources} from './catalog.mjs'
 import './health.css'
 
 const Summary = createContext(null)
@@ -98,6 +99,69 @@ function SnapshotNote({status,saved,at}) {
     {!at && status !== 'loading' && ' · Справка работает без сети.'}</small>
 }
 
+const destinations={
+ control:['Серверы CONTROL','servers'],rent:['Календарь аренды','expenses'],
+ shop:['Открыть магазин','shop'],payments:['История действий','history'],
+ app:['Настройки приложения','settings']
+}
+function Catalog(){
+ const {now}=useContext(Summary)
+ const [data,set]=useState(null)
+ const [phase,mark]=useState('loading')
+ const request=useRef(null)
+ const load=useCallback(async()=>{
+   if(!online()){mark('offline');return}
+   if(request.current)return
+   const id={}
+   request.current=id
+   mark('loading')
+   try{
+     const answer=catalog(await readFresh('recoveryCatalog',null,16000),seconds())
+     if(request.current===id&&online()){
+       set(answer)
+       mark('loaded')
+     }
+   }catch{
+     if(request.current===id)mark(online()?'unavailable':'offline')
+   }finally{
+     if(request.current===id)request.current=null
+   }
+ },[])
+ useEffect(()=>{
+   void load()
+   const lost=()=>{request.current=null;mark('offline')}
+   window.addEventListener('offline',lost)
+   return ()=>{window.removeEventListener('offline',lost);request.current=null}
+ },[load])
+ const t=Math.max(seconds(),now)
+ const live=online()&&phase==='loaded'&&data&&t>=data.at&&t-data.at<120
+ const issues=list=>list.map(x=>gaps[x]).join(' · ')
+ const detail=r=><React.Fragment key={r.key}>
+  <div className="row"><b>{sources[r.key]||sites[r.key]}</b><span>{grade(r,t,live)}</span></div>
+  <small>{r.at?stamp(r.at)+' · '+age(r.at,t):'Время не подтверждено'}{r.count!=null?' · Копий '+r.count:''}</small>
+  {r.gaps?.length>0&&<small>{issues(r.gaps)}</small>}
+  {r.history?.length>0&&<details><summary>Поколения</summary>{r.history.map(h=>
+    <small key={h.at}>{stamp(h.at)}{h.current?' · Текущее':''}</small>)}</details>}
+ </React.Fragment>
+ return <section className="stack recoveryList" aria-label="Каталог копий">
+  <b>Резервные копии</b>
+  <small role="status">{phase==='loading'?'Запрашиваем каталог…':
+    live?'Сведения на '+stamp(data.at):phase==='offline'?'Нет сети. Повторите после подключения.':
+    phase==='unavailable'?'Не удалось подтвердить каталог.': 'Срок проверки каталога истёк.'}</small>
+  <button type="button" className="small" disabled={!online()||phase==='loading'} onClick={load}>Обновить каталог</button>
+  {data&&<>
+    {!live&&<small>Показаны прежние данные. Текущая готовность неизвестна.</small>}
+    {data.sources.map(detail)}
+    <b>Копии CONTROL на других площадках</b>
+    {data.offsite.map(detail)}
+    <b>Что препятствует восстановлению</b>
+    {data.roles.map(r=><div key={r.key}><b>{roles[r.key]}</b>
+     <small>{issues(r.gaps)||(r.state==='blocked'?'Восстановление заблокировано':'Нет подтверждения')}</small></div>)}
+   </>}
+  <small>Чтение копии не доказывает запуск всей системы. Восстановление с этого экрана отключено.</small>
+ </section>
+}
+
 function Facts({row}) {
   const context = useContext(Summary)
   const {item,state,note,blocked,open,result,history} = row
@@ -112,10 +176,12 @@ function Facts({row}) {
     {state !== 'ok' && <p>{functions[row.key][1]}</p>}
     <dl>{[
       ['Источник',item.source],['Попытка',stamp(item.attemptAt)],['Последний успех',stamp(item.successAt)],
-      ['Давность',age(item.attemptAt,context.now)],['Интервал',frequency(item.period)],['Предел давности',frequency(item.maxAge)],
+      ['Давность',age(item.attemptAt,context.now)],[item.key==='vpn'||item.key==='shop'?'Частая проверка':'Интервал',frequency(item.period)],
+      ['Действительно до',stamp(item.attemptAt&&item.maxAge?item.attemptAt+item.maxAge:null)],
       ['Ожидалось',item.expected],['Наблюдение',item.observed],['Причина',item.reason],
       ['Подтверждение источника',confidence[item.confidence]],['Свидетельство',item.evidence]
     ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value || 'нет данных'}</dd></div>)}</dl>
+    {(item.key==='vpn'||item.key==='shop')&&<small>У каждой проверки свой график. Срок всего результата заканчивается вместе с первым из измерений. Обновление читает доступные данные.</small>}
     <details><summary>История измерений за сеанс</summary>
       {history.length ? history.map(record => <small key={record.attemptAt}>{stamp(record.attemptAt)} · {record.observed || 'нет данных'} · {confidence[record.confidence]}</small>) :
         <small>Подтверждённых измерений нет.</small>}
@@ -131,15 +197,36 @@ function Panel({section,component,facts,operation,read,label,disabled,close}) {
   const [text,change] = useState(null)
   const [preview,confirm] = useState(false)
   const dialog = useRef(null)
+  const scroller = useRef(null)
   const route = useRef(location.hash)
+  const [list,setList]=useState(false)
+  const jump=section==='home'&&destinations[component]
+  React.useLayoutEffect(()=>{
+    if(scroller.current) scroller.current.scrollTop=0
+  },[page,list])
   useEffect(()=>{
     const sheet = dialog.current
     const dismiss = () => sheet.close()
     const hide = () => {if (document.hidden) dismiss()}
+    const vp=window.visualViewport
+    const resize=()=>{
+      const height=Math.min(window.innerHeight,vp?.height||window.innerHeight)
+      const bottom=Math.max(0,window.innerHeight-height-(vp?.offsetTop||0))
+      sheet.style.setProperty('--viewport-height',height+'px')
+      sheet.style.setProperty('--bottom-gap',(bottom+10)+'px')
+    }
+    resize()
     sheet.showModal()
+    scroller.current.scrollTop=0
+    vp?.addEventListener('resize',resize)
+    vp?.addEventListener('scroll',resize)
+    window.addEventListener('resize',resize)
     window.addEventListener('hashchange',dismiss)
     document.addEventListener('visibilitychange',hide)
     return () => {
+      vp?.removeEventListener('resize',resize)
+      vp?.removeEventListener('scroll',resize)
+      window.removeEventListener('resize',resize)
       window.removeEventListener('hashchange',dismiss)
       document.removeEventListener('visibilitychange',hide)
       if (sheet.open) sheet.close()
@@ -148,7 +235,8 @@ function Panel({section,component,facts,operation,read,label,disabled,close}) {
   function openPage(index) {
     if (index===3 && text===null) change(draft(section,row,context.edition,context.now))
     show(index)
-    dialog.current.scrollTop = 0
+    setList(false)
+    scroller.current.scrollTop = 0
   }
   function perform() {
     if (location.hash!==route.current || !online() || disabled || !read) return
@@ -157,16 +245,23 @@ function Panel({section,component,facts,operation,read,label,disabled,close}) {
     read()
   }
   return <dialog ref={dialog} className="healthSheet" aria-label="Помощник" onClose={close}>
-    <div className="stack">
-      <div className="row"><h2>{sections[section][0]}</h2><button className="small" type="button" aria-label="Закрыть помощника" onClick={()=>dialog.current.close()}><X size={20}/></button></div>
+    <div className="row healthHeading"><h2>{sections[section][0]}</h2><button className="small" type="button" aria-label="Закрыть помощника" onClick={()=>dialog.current.close()}><X size={20}/></button></div>
+    <div ref={scroller} className="stack healthScroll">
       <div className="chips healthTabs">{pages.map((name,i)=><button type="button" key={name} onClick={()=>openPage(i)} aria-pressed={page===i}>{name}</button>)}</div>
       {page===0 && <>
         {facts && <div className="healthStop"><b>Выбранная запись</b><p>{facts}</p></div>}
         {operation && <small>Операция · {operation}</small>}
+        {component==='backups'&&<button type="button" className="small" onClick={()=>{show(2);setList(true)}}>Проверить копии</button>}
         <Facts row={row}/>
       </>}
       {page===1 && <Guide section={section} component={component} edition={context.edition}/>}
       {page===2 && <>
+        {component==='backups'&&(list?<Catalog/>:<button type="button" className="small" onClick={()=>setList(true)}>Проверить копии</button>)}
+        {jump&&<button type="button" className="small" onClick={()=>{
+          if(location.hash!==route.current)return
+          dialog.current.close()
+          location.hash=jump[1]
+        }}>{jump[0]}</button>}
         <p>{operation || 'Изменения выполняются только в исходной карточке.'}</p>
         <small>{!online() ? 'Нет сети. Действие не будет отложено.' :
           !read ? 'Вернитесь в форму и проверьте выбранную запись. Автоматическое выполнение недоступно.' :
@@ -200,7 +295,7 @@ export function HealthSummary() {
   const {rows,now,status,read,at,saved} = context
   const [expanded,toggle] = useState(false)
   const [selected,select] = useState(null)
-  const top = rows[0], allPassed = top.state==='ok'
+  const top = rows[0], allPassed = rows.length===Object.keys(functions).length && rows.every(r=>r.state==='ok'&&!r.open)
   const title = !at ? 'Состояние сервисов' : allPassed ? 'Все проверки пройдены' :
     functions[top.key][0]+' · '+states[top.state]
   const busy = status==='loading' || context.refreshing

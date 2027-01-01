@@ -16,7 +16,30 @@
 .healthCard .healthRow{border-top:1px solid var(--line);font-size:13px}
 .healthRow b{margin-left:auto;text-align:right;font-size:12px}
 .healthRead{margin:6px 0}
-.healthSheet{overflow:auto;overscroll-behavior:contain}
+dialog.healthSheet[open]{
+  position:fixed;inset:auto 0 var(--bottom-gap,10px);margin:0 auto;box-sizing:border-box;
+  max-height:calc(var(--viewport-height,100vh) - 20px);
+  display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:contain;
+}
+dialog.healthSheet .healthHeading{flex:none;padding:12px 15px 3px;min-width:0}
+dialog.healthSheet .healthHeading h2{margin:0;line-height:1.28;white-space:normal;overflow-wrap:anywhere;min-width:0}
+dialog.healthSheet .healthHeading button{flex:none;min-height:42px}
+dialog.healthSheet>.healthScroll{max-height:calc(var(--viewport-height,100vh)*.80 - 56px);
+ min-height:0;display:block;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scroll-padding-block:12px}
+dialog.healthSheet>.healthScroll>*+*{margin-top:11px}
+dialog.healthSheet .healthTabs.chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+dialog.healthSheet .healthTabs.chips button{white-space:normal;line-height:1.25;min-width:0;overflow-wrap:anywhere}
+dialog.healthSheet .recoveryList .row{border-top:1px solid var(--line);padding-top:10px}
+dialog.healthSheet .recoveryList .row span{max-width:45%;text-align:right;color:var(--quiet)}
+.recoveryList small{display:block;line-height:1.45}
+.recoveryList summary{padding:9px 0;color:var(--accent)}
+.serverPassport{grid-column:1/-1;font-size:13px;border-top:1px solid var(--line);margin-top:4px}
+.serverPassport>summary{color:var(--accent);padding-block:11px;min-height:42px}
+.serverPassport>div{padding-bottom:8px;overflow-wrap:anywhere}
+.serverPassport .row{align-items:flex-start;flex-wrap:wrap}
+.serverPassport .row b{min-width:0}
+.serverPassport .small{min-height:44px}
+
 .healthSheet>.stack{padding:15px;overflow-wrap:anywhere;font-size:14px}
 .healthTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .healthTabs button{min-height:44px;font-size:13px}

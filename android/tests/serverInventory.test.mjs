@@ -115,12 +115,14 @@ test('fresh complete root inventory required in addition to exact V4 archive pro
 })
 
 const eligibleId='2'.repeat(64),registeredReady={...registered,id:eligibleId,alias:'uprav-owned-old-literal',address:'192.0.2.3',managementAdmission:'not_admitted',canDetach:true}
-const capRoster={...rootRoster,registrationAuthority:'isolated',items:[registered,proxy,registeredReady],canRegister:true,canDetach:true,
- capabilityProofRevision:'3'.repeat(64),capabilityGeneratedAt:now-5,capabilityExpiresAt:now+60,registerableWorkflowIds:[id]}
+const ambiguous={...rootRoster,registrationAuthority:'isolated',items:[registered,proxy,registeredReady],canRegister:true,canDetach:true,
+ capabilityProofRevision:'7'.repeat(64),capabilityGeneratedAt:now-5,capabilityExpiresAt:now+60,registerableWorkflowIds:[id]}
+const capRoster={...ambiguous,items:[registered,proxy],canDetach:false}
+const detachRoster={...ambiguous,canRegister:false,registerableWorkflowIds:[]}
 const registerItem={...ready,ip:'192.0.2.1',port:6187}
 const registerSnap={...snap,items:[registerItem]}
 const targetAdd=()=>controlRegisterTarget(registerSnap,registerItem,true,now,capRoster)
-const targetDetach=()=>controlDetachTarget(capRoster,eligibleId,now)
+const targetDetach=()=>controlDetachTarget(detachRoster,eligibleId,now)
 function publicPlan(target,alias=target.alias){
  return {status:'PREPARED',plan:{schema:1,operation:target.operation,confirmAction:target.operation==='add'?'REGISTER_CONTROL_SERVER':'DETACH_CONTROL_REGISTRATION_ONLY',
  alias,address:target.address,port:target.port,rosterRevision:target.rosterRevision,dependencyRevision:'4'.repeat(64),
@@ -129,15 +131,25 @@ function publicPlan(target,alias=target.alias){
 }
 test('root overlay must match exact fresh narrow eligibility; failures are read-only, not fake unavailable roster',()=>{
  const overlay=normalizeControlRoster(capRoster,now)
- assert.equal(overlay.canRegister,true);assert.equal(overlay.canDetach,true)
- assert.deepEqual(overlay.registerableWorkflowIds,[id]);assert.equal(overlay.items.filter(x=>x.canDetach).length,1)
- assert.equal(controlDetachTarget(capRoster,registered.id,now),null)
- assert.equal(controlDetachTarget(capRoster,proxy.id,now),null)
+ assert.equal(overlay.canRegister,true);assert.equal(overlay.canDetach,false)
+ assert.deepEqual(overlay.registerableWorkflowIds,[id]);assert.equal(overlay.items.filter(x=>x.canDetach).length,0)
+ const remove=normalizeControlRoster(detachRoster,now)
+ assert.equal(remove.canDetach,true)
+ assert.equal(remove.items.filter(x=>x.canDetach).length,1)
+ const mixed=normalizeControlRoster(ambiguous,now)
+ assert.equal(mixed.canRegister,false)
+ assert.equal(mixed.canDetach,false)
+ for(const alias of ['pl-alterra','manual-legacy']){
+  const invalid=normalizeControlRoster({...detachRoster,items:[registered,proxy,{...registeredReady,alias}]},now)
+  assert.equal(invalid.canDetach,false)
+ }
+ assert.equal(controlDetachTarget(detachRoster,registered.id,now),null)
+ assert.equal(controlDetachTarget(detachRoster,proxy.id,now),null)
  const readonly=normalizeControlRoster(rootRoster,now)
  assert.equal(readonly.canRegister,false);assert.equal(readonly.canDetach,false)
  for(const bad of [{capabilityProofRevision:'bad'},{capabilityGeneratedAt:now+1},{capabilityGeneratedAt:now-101},
   {capabilityExpiresAt:now},{capabilityExpiresAt:now+121},{registerableWorkflowIds:[id,id]},
-  {registerableWorkflowIds:['bad']},{registerableWorkflowIds:[]},{canRegister:false},{canDetach:false},
+  {registerableWorkflowIds:['bad']},{registerableWorkflowIds:[]},{canRegister:false},{canDetach:true},
   {items:[{...registered,canDetach:true},proxy,registeredReady]},
   {items:[registered,{...proxy,canDetach:true},registeredReady]},
   {items:[registered,proxy,{...registeredReady,alias:'pl-alterra'}]},
@@ -146,7 +158,7 @@ test('root overlay must match exact fresh narrow eligibility; failures are read-
   assert.ok(rejected);assert.equal(rejected.canRegister,false);assert.equal(rejected.canDetach,false)
   assert.equal(rejected.items.some(x=>x.canDetach),false)
  }
- assert.equal(normalizeControlRoster(capRoster,now+61).canDetach,false)
+ assert.equal(normalizeControlRoster(detachRoster,now+61).canDetach,false)
 })
 test('exact selected enrollment and detach identity produce only approved native plan request',()=>{
  const add=targetAdd(),detach=targetDetach()
@@ -158,9 +170,9 @@ test('exact selected enrollment and detach identity produce only approved native
  assert.deepEqual(controlPlanRequest(add,'uprav-owned-new-literal',capRoster,now),{op:'controlServerPlanAdd',body:{enrollmentId:id,alias:'uprav-owned-new-literal',expectedRosterRevision:rootRevision}})
  for(const alias of ['CONTROL','control','pl-alterra','Express','old-literal','uprav-owned-old-literal','uprav-owned-bad-','uprav-owned-'+ 'a'.repeat(32),'bad alias','a'.repeat(64)])
   assert.equal(controlPlanRequest(add,alias,capRoster,now),null)
- assert.deepEqual(controlPlanRequest(detach,detach.alias,capRoster,now),{op:'controlServerPlanDetach',body:{serverId:eligibleId,expectedRosterRevision:rootRevision}})
+ assert.deepEqual(controlPlanRequest(detach,detach.alias,detachRoster,now),{op:'controlServerPlanDetach',body:{serverId:eligibleId,expectedRosterRevision:rootRevision}})
  assert.equal(controlPlanRequest(detach,detach.alias,rootRoster,now),null)
- assert.equal(controlPlanRequest({...detach,address:'192.0.2.55'},detach.alias,capRoster,now),null)
+ assert.equal(controlPlanRequest({...detach,address:'192.0.2.55'},detach.alias,detachRoster,now),null)
 })
 test('strict public plan, explicit confirmation request, durable nonce and no blind repeat',()=>{
  const target=targetAdd(),reply=publicPlan(target,'uprav-owned-new-literal'),p=normalizeControlPlan(reply,target,'uprav-owned-new-literal',now)
@@ -178,6 +190,7 @@ test('strict public plan, explicit confirmation request, durable nonce and no bl
  assert.equal(normalizeControlPending({...req.pending,nonce:'bad'}),null)
  assert.equal(normalizeControlPending({...req.pending,signedPacket:'never stored'}),null)
  assert.equal(controlCommitRequest(p,target,rootRoster,now,nonce),null)
+ assert.equal(controlCommitRequest(p,target,{...capRoster,capabilityProofRevision:'3'.repeat(64)},now,nonce),null)
  assert.equal(controlCommitRequest(p,target,capRoster,now+61,nonce),null)
  assert.equal(controlCommitRequest(p,target,capRoster,now,'bad'),null)
  assert.deepEqual(controlStatusRequest(req.pending),{planHash:p.planHash,nonce})
@@ -194,7 +207,8 @@ test('strict public plan, explicit confirmation request, durable nonce and no bl
  assert.equal(controlRosterReadback(committed,{...after,sourceRevision:rootRevision},now),false)
  assert.equal(controlRosterReadback(committed,{...after,complete:false},now),false)
  assert.equal(controlRosterReadback(committed,rootRoster,now),false)
- const det=targetDetach(),dp=normalizeControlPlan(publicPlan(det),det,det.alias,now),dreq=controlCommitRequest(dp,det,capRoster,now,'9'.repeat(32))
+ const det=targetDetach(),dp=normalizeControlPlan(publicPlan(det),det,det.alias,now),dreq=controlCommitRequest(dp,det,detachRoster,now,'9'.repeat(32))
+ assert.equal(controlCommitRequest(dp,det,{...detachRoster,capabilityProofRevision:'3'.repeat(64)},now,'9'.repeat(32)),null)
  const dcommit={...dreq.pending,outcome:'COMMITTED'}
  assert.equal(controlRosterReadback(dcommit,{...rootRoster,sourceRevision:'a'.repeat(64)},now),true)
  assert.equal(controlRosterReadback(dcommit,{...rootRoster,sourceRevision:'a'.repeat(64),items:[...rootRoster.items,{...registeredReady,canDetach:false}]},now),false)
@@ -341,4 +355,15 @@ test('CONTROL literal aliases preserve lowercase and reject every C0/DEL control
  for(const alias of [' cloud-nl','cloud-nl ','CONTROL','github-kb']){
   assert.equal(normalizeControlRoster({...rootRoster,items:[{...registered,alias}]},now),null)
  }
+})
+
+test('passport requires the same entry in a verified current roster',async()=>{
+ const {inspectRegistration}=await import('../src/serverInventory.mjs')
+ assert.equal(inspectRegistration(registered,rootRoster,rootRoster,now).revision,rootRoster.sourceRevision)
+ for(const changed of [{id:'f'.repeat(64)},{address:'192.0.2.177'},{port:9999},{alias:'changed'}]){
+  const fresh={...rootRoster,items:[{...registered,...changed}]}
+  assert.equal(inspectRegistration(registered,rootRoster,fresh,now).mismatch,true)
+ }
+ assert.equal(inspectRegistration(registered,rootRoster,rootRoster,rootRoster.expiresAt).revision,undefined)
+ assert.equal(inspectRegistration(registered,rootRoster,{...rootRoster,complete:false},now).revision,undefined)
 })

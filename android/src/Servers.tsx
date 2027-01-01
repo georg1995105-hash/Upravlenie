@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
 import {SectionHelp} from './Health'
+import {inspectRegistration} from './serverInventory.mjs'
 import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOwnedAliasSuffix,controlOwnedAlias,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
@@ -483,8 +484,8 @@ function ServerDetail({item, disabled, busy, reload, act, archiveAllowed, archiv
   </button>}
    {archiveAllowed&&<section className="serverRecordActions" aria-label="Действия с записью подготовки">
     {confirmArchive?<><small>Запись исчезнет из списка подготовки. Сам VPS у хостинга, нода в панели и DNS не изменяются.</small>
-     <div className="row"><button type="button" className="small" disabled={disabled||busy} onClick={archive}>Удалить запись</button><button type="button" className="small" disabled={busy} onClick={()=>setConfirmArchive(false)}>Отмена</button></div></>:
-     <button type="button" className="small" disabled={disabled||busy} onClick={()=>setConfirmArchive(true)}>Удалить запись</button>}
+     <div className="row"><button type="button" className="small" disabled={disabled||busy} onClick={archive}>Архивировать подготовку</button><button type="button" className="small" disabled={busy} onClick={()=>setConfirmArchive(false)}>Отмена</button></div></>:
+     <button type="button" className="small" disabled={disabled||busy} onClick={()=>setConfirmArchive(true)}>Архивировать подготовку</button>}
    </section>}
   <a href="#servers" className="action">К серверам</a>
  </div>
@@ -603,6 +604,53 @@ function automaticCountryLabel(row){
  return auto.code?'Автоматически · '+controlCountryName(auto.code):'Автоматически · не определена'
 }
 
+function Passport({row,control,country,admission,available,eligible}){
+ const roster=control.raw
+ const [check,setCheck]=useState(null)
+ const active=useRef(null)
+ useEffect(()=>{
+  const reset=()=>{active.current=null;setCheck(null)}
+  document.addEventListener('visibilitychange',reset)
+  window.addEventListener('offline',reset)
+  return ()=>{active.current=null;document.removeEventListener('visibilitychange',reset);window.removeEventListener('offline',reset)}
+ },[])
+ const obstacle=row.routeKind!=='direct'?'Прокси-маршрут. Нужна прямая регистрация.':
+   row.managementAdmission==='allowed'?'Есть допуск к управлению. Сначала требуется отдельный отзыв и сверка зависимостей.':
+   row.managementAdmission!=='not_admitted'?'Допуск не подтверждён.':
+   !eligible?'Нет проверенного разрешения на отвязку этой записи.':
+   !available?'Дождитесь завершения текущего действия.':'Доступна проверка условий отвязки. Для записи требуется свежий план.'
+ async function verify(){
+  if(!roster||active.current||control.loading||document.hidden||navigator.onLine===false)return
+  const ticket={}
+  active.current=ticket
+  setCheck({text:'Проверяем запись…'})
+  try{
+   const value=await readFresh('controlServerRoster',null,35000)
+   if(active.current!==ticket||document.hidden||navigator.onLine===false)return
+   const now=Math.floor(Date.now()/1000)
+   const result=inspectRegistration(row,roster,value,now)
+   if(active.current!==ticket)return
+   setCheck({text:result.text,at:result.at,revision:result.revision})
+   if(result.mismatch)control.refresh()
+  }catch{if(active.current===ticket)setCheck({text:'Связь с реестром не подтверждена.'})}
+  finally{if(active.current===ticket){active.current=null;setCheck(x=>x?{...x}:null)}}
+ }
+ return <details className="serverPassport" onToggle={e=>{if(!e.currentTarget.open){active.current=null;setCheck(null)}}}>
+  <summary>Паспорт сервера</summary>
+  <div className="stack">
+   <div className="row"><small>Запись CONTROL</small><b>{row.alias}</b></div>
+   <div className="row"><small>Идентификатор записи</small><b>{row.id.slice(0,12)}</b></div>
+   <div className="row"><small>Подключение</small><b>{row.routeKind==='direct'?'Напрямую':'Через прокси'} · {row.port}</b></div>
+   <div className="row"><small>Управление</small><b>{admission}</b></div>
+   <div className="row"><small>Страна</small><b>{country.code?controlCountryName(country.code)+' · '+countrySourceLabel(country):'Не подтверждена'}</b></div>
+   <small>Реестр от {timestamp(roster.generatedAt)} · {observationText(row)}</small>
+   <small>Сверяется регистрация. Состояние службы и срок аренды требуют собственных источников.</small>
+   <small>{obstacle}</small>
+   <button type="button" className="small" disabled={control.loading||!!active.current||navigator.onLine===false} onClick={verify}>Сверить с CONTROL</button>
+   {check&&<small role="status">{check.revision&&roster.sourceRevision!==check.revision?'Реестр изменился. Повторите сверку.':check.text}{check.at?' · '+timestamp(check.at):''}</small>}
+  </div>
+ </details>
+}
 function ControlInventory({needle,control,detachEnabled,onDetach}: {needle:string,control:ControlRead,detachEnabled:boolean,onDetach:(id:string)=>void}){
  const roster=control.raw
  const [countryPrefs,setCountryPrefs]=useState<ControlCountryPrefs|null>(readControlCountryPrefs)
@@ -663,10 +711,11 @@ function ControlInventory({needle,control,detachEnabled,onDetach}: {needle:strin
        {!!others.length&&<optgroup label="Другие страны">{others.map(c=><option key={c} value={c}>{controlCountryFlag(c)} {controlCountryName(c)}</option>)}</optgroup>}
       </select></label><button type="button" className="small" onClick={()=>setCountryTarget(null)}>Закрыть</button>
      </div>}
-     {allowed&&<button type="button" className="small controlDetach" onClick={()=>onDetach(row.id)}>Удалить из CONTROL</button>}
+     <Passport key={row.id+roster.sourceRevision} row={row} control={control} country={country} admission={admission} available={allowed} eligible={!!target}/>
+     {allowed&&<button type="button" className="small controlDetach" onClick={()=>onDetach(row.id)}>Отвязать от CONTROL</button>}
     </div>
    })}</div>:<small>{roster.items.length?'Серверы по этому запросу не найдены.':'В реестре CONTROL нет зарегистрированных VPS.'}</small>}
-  {shown?.some(row=>row.managementAdmission==='allowed')&&<small className="controlRosterNote">Перед удалением регистрации допущенного VPS нужно снять допуск.</small>}
+  {shown?.some(row=>row.managementAdmission==='allowed')&&<small className="controlRosterNote">Отвязка доступна только для разрешённых записей без допуска и активных зависимостей. Аренда VPS сохраняется.</small>}
  </section>
 }
 
@@ -720,7 +769,7 @@ function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPl
   return ()=>clearInterval(timer)
  },[plan])
  const name=kind==='add'?(controlOwnedAlias(aliasSuffix)||''):target?.alias||''
- const checked=target&&!target.preflightOnly&&plan&&controlPlanRequest(target,name,control.raw,clock)?normalizeControlPlan({status:'PREPARED',plan},target,name,clock):null
+ const checked=target&&!target.preflightOnly&&plan&&plan.planHash===control.raw?.capabilityProofRevision&&controlPlanRequest(target,name,control.raw,clock)?normalizeControlPlan({status:'PREPARED',plan},target,name,clock):null
  async function prepare(){
   if(!target||busy)return
   const request=controlPlanRequest(target,name,control.raw,Math.floor(Date.now()/1000))||controlOnDemandPlanRequest(target,name,control.raw,Math.floor(Date.now()/1000))
@@ -733,8 +782,8 @@ function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPl
    setClock(Math.floor(Date.now()/1000));setPlan(next)
   }catch{setError('Не удалось получить подтверждённый план. Автоматический повтор не выполнялся.')}
  }
- return <section className="card stack serverForm controlRegistrationPanel" aria-label={kind==='add'?'Регистрация в CONTROL':'Удаление регистрации CONTROL'}>
-  <h2>{kind==='add'?'Регистрация в CONTROL':'Удаление регистрации в CONTROL'}</h2>
+ return <section className="card stack serverForm controlRegistrationPanel" aria-label={kind==='add'?'Регистрация в CONTROL':'Отвязка от CONTROL'}>
+  <h2>{kind==='add'?'Регистрация в CONTROL':'Отвязка от CONTROL'}</h2>
   {!target?<small role="status">Разрешение CONTROL устарело или больше недоступно. Обновите реестр.</small>:<>
    <small>{endpointText(target.address,target.port)}</small>
    {kind==='add'&&!plan&&<label className="field">Имя SSH-регистрации<input autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={31} placeholder="vps-001" value={aliasSuffix} disabled={busy} onChange={e=>{setAliasSuffix(e.target.value);setError('')}} onPaste={e=>{
@@ -749,7 +798,7 @@ function ControlRegistrationPanel({kind,target,suggestedAlias,control,busy,runPl
   </>}
   {error&&<p className="error" role="alert">{error}</p>}
   <div className="row">
-   {checked?<button type="button" className="action main" disabled={busy||!target} onClick={()=>{if(target)void commit(checked,target)}}>{kind==='add'?'Подтвердить регистрацию':'Подтвердить удаление регистрации'}</button>:
+   {checked?<button type="button" className="action main" disabled={busy||!target} onClick={()=>{if(target)void commit(checked,target)}}>{kind==='add'?'Подтвердить регистрацию':'Подтвердить отвязку'}</button>:
     target&&<button type="button" className="small" disabled={busy||(kind==='add'&&!name)} onClick={()=>void prepare()}>{busy?'Проверка…':target.preflightOnly?'Проверить и получить план':'Получить план'}</button>}
    <button type="button" className="small" disabled={busy} onClick={cancel}>Отмена</button>
   </div>
@@ -762,7 +811,7 @@ function PendingControlPanel({pending,invalid,busy,check}: {pending:ControlPendi
   pending.outcome==='ROLLED_BACK'?'CONTROL отменил изменения.':
   pending.outcome==='HOLD'?'CONTROL остановил операцию: требуется подтверждение состояния.':'Результат операции пока неизвестен.'
  return <section className="card stack controlRegistrationPanel" aria-label="Незавершённая проверка операции CONTROL">
-  <h2>{pending.operation==='add'?'Регистрация CONTROL':'Удаление регистрации в CONTROL'}</h2>
+  <h2>{pending.operation==='add'?'Регистрация CONTROL':'Отвязка от CONTROL'}</h2>
   <b>{pending.alias} · {endpointText(pending.address,pending.port)}</b>
   <small role="status">{state} Запись операции сохранена. Повтор записи не выполняется.</small>
   <button type="button" className="small" disabled={busy} onClick={check}>{pending.outcome==='COMMITTED'?'Проверить реестр':pending.outcome==='ROLLED_BACK'?'Завершить проверку':'Проверить состояние'}</button>
@@ -833,11 +882,11 @@ function PreparedInventory({rows,enabled,canEnroll,needle,nowSec,busy,archiveReq
        {!!others.length&&<optgroup label="Другие страны">{others.map(c=><option key={c} value={c}>{controlCountryFlag(c)} {controlCountryName(c)}</option>)}</optgroup>}
       </select></label><button type="button" className="small" onClick={()=>setCountryTarget(null)}>Закрыть</button>
      </div>}
-     {request&&(confirming?<div className="preparedArchiveConfirm" role="group" aria-label={'Подтвердить удаление записи '+name}>
-      <small>Удалить «{name}» из списка подготовки? Сам VPS у хостинга, нода в панели и DNS не изменяются.</small>
-      <div className="row"><button type="button" className="small" disabled={busy} onClick={()=>{setConfirm(null);void archive(row)}}>Подтвердить удаление</button>
+     {request&&(confirming?<div className="preparedArchiveConfirm" role="group" aria-label={'Архивировать запись '+name}>
+      <small>Архивировать «{name}» в списке подготовки? Сам VPS у хостинга, нода в панели и DNS не изменяются.</small>
+      <div className="row"><button type="button" className="small" disabled={busy} onClick={()=>{setConfirm(null);void archive(row)}}>Подтвердить архивирование</button>
        <button type="button" className="small" disabled={busy} onClick={()=>setConfirm(null)}>Отмена</button></div>
-     </div>:<button type="button" className="small controlDetach" onClick={()=>setConfirm({id:row.id,key})}>Удалить запись</button>)}
+     </div>:<button type="button" className="small controlDetach" onClick={()=>setConfirm({id:row.id,key})}>Архивировать подготовку</button>)}
     </article>
     })}</div>:<small>{rows.length?'Записи по этому запросу не найдены.':'Записей подготовки пока нет.'}</small>}
  </section>
@@ -1023,7 +1072,7 @@ export function Servers({route}: {route?: string}) {
  async function archiveEnrollment(row:Vps,fromList=false){
   if(mutation.current||archivePendingRef.current.has(row.id)||(fromList?!!latestRoute.current:latestRoute.current!==row.id)||navigator.onLine===false||document.hidden||pendingControl.current?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return
   const intended=archiveConflictClear(row)?controlArchiveRequest(currentSnapshot,row,ready,Math.floor(Date.now()/1000),control.raw):null
-  if(!intended){setError('CONTROL не подтвердил удаление этой записи. Обновите состояние.');return}
+  if(!intended){setError('CONTROL не подтвердил архивирование этой записи. Обновите состояние.');return}
   mutation.current=true
   interruptedMutation.current=false
   invalidate()
@@ -1126,7 +1175,7 @@ export function Servers({route}: {route?: string}) {
    const actual=target.operation==='add'?(item&&controlRegisterTarget(currentSnapshot,item,ready,now,root)):controlDetachTarget(root,target.serverId,now)
    if(!actual||actual.rosterRevision!==target.rosterRevision||actual.address!==target.address||actual.port!==target.port||
       actual.enrollmentId!==target.enrollmentId||actual.serverId!==target.serverId||actual.alias!==target.alias||!controlPlanRequest(actual,alias,root,now)||
-      !normalizeControlPlan(result,actual,alias,now))
+      !normalizeControlPlan(result,actual,alias,now)||result.plan.planHash!==root?.capabilityProofRevision)
     throw new Error('registration_proof_refresh_unconfirmed')
    return result
   }finally{mutation.current=false;interruptedMutation.current=false;if(mounted.current)setBusy(false)}
@@ -1248,7 +1297,7 @@ export function Servers({route}: {route?: string}) {
  const archiveAllowed=!!item&&!!archiveRequestFor(item)
  const registerAllowed=!!item&&!archivePending.has(item.id)&&nativeReady&&!nativeChoice&&!!(controlRegisterTarget(currentSnapshot,item,ready,nowSec,control.raw)||controlPreflightRegisterTarget(currentSnapshot,item,ready,nowSec,control.raw))
  const registerState=controlRegisterAvailability(currentSnapshot,item,ready,nowSec,control.raw)
- const registerReason=registerAllowed?'':item&&archivePending.has(item.id)?'Сначала дождитесь подтверждения удаления записи.':offline?'Нет связи с CONTROL.':
+ const registerReason=registerAllowed?'':item&&archivePending.has(item.id)?'Сначала дождитесь подтверждения архивирования.':offline?'Нет связи с CONTROL.':
    pendingState.invalid?'Не подтверждён статус предыдущей операции. Проверьте незавершённое действие.':
    !pendingState.available?'Проверка сохранённой операции недоступна на устройстве.':
    pendingValue||nativeChoice?'Сначала завершите текущее действие с регистрацией.':
@@ -1257,12 +1306,12 @@ export function Servers({route}: {route?: string}) {
    registerState==='mismatch'?'CONTROL не подтвердил точное соответствие записи и сервера.':
    registrationHoldText(control.raw?.registrationAvailability?.reason)||'CONTROL не выдал разрешение на регистрацию этой записи. Нажмите «Обновить» сверху.'
  const archiveReasonFor=(row:Vps)=>{
-  if(archivePending.has(row.id))return 'Удаление записи не подтверждено. Показана исходная запись. Обновите список.'
+  if(archivePending.has(row.id))return 'Архивирование не подтверждено. Показана исходная запись. Обновите список.'
   if(row.mode!=='safe'||row.state!=='ready'||row.archived===true)return ''
   if(controlRegisterAvailability(currentSnapshot,row,ready,nowSec,control.raw)==='registered')return 'IP уже используется в реестре CONTROL. Требуется проверка соответствия записи.'
-  if(!ready||!control.raw)return 'Обновите данные для удаления записи.'
+  if(!ready||!control.raw)return 'Обновите данные для архивирования.'
   if(pendingValue?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return 'Завершите действие с этой записью.'
-  return 'CONTROL пока не подтвердил удаление этой записи.'
+  return 'CONTROL пока не подтвердил архивирование этой записи.'
  }
  const refreshAll=()=>{control.refresh();void refresh(true)}
  return <section className="stack serverScreen" aria-label={heading}>
@@ -1278,7 +1327,7 @@ export function Servers({route}: {route?: string}) {
       (recordPresentation(item,nowSec).at?' · '+age(item.updatedAt):' · время неизвестно')) :
       route==='new'?'Форма подготовки сервера.':route?'Выбранная запись недоступна.':'Реестр и история подготовки проверяются отдельно.'}
     operation={pendingState.invalid?'Нет подтверждения предыдущего действия.':pendingValue?'Сверьте незавершённое действие с регистрацией.':
-      busy?'Выполняется действие.':item&&archivePending.has(item.id)?'Удаление пока не подтверждено.':
+      busy?'Выполняется действие.':item&&archivePending.has(item.id)?'Архивирование пока не подтверждено.':
       nativeChoice?'Открыта проверка регистрации.':stale||offline?'Свежий статус не получен.':loading?'Обновление статуса.':'Последний ответ получен.'}
     read={refreshAll} label="Обновить статус" disabled={busy||loading||control.loading||offline}/>
   <ControlSummary control={control} disabled={busy||loading||control.loading||offline} refresh={refreshAll}/>
@@ -1292,7 +1341,7 @@ export function Servers({route}: {route?: string}) {
   {route==='new'&&currentSnapshot?.enabled&&currentSnapshot.canEnroll===true&&
    <VpsEditor enabled={canAdd} busy={busy} save={form=>act('vpsStartWorkflow',{...form,mode:'safe'})}/>}
   {route==='new'&&ready&&currentSnapshot.canEnroll!==true&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}
-  {item&&archivePending.has(item.id)&&<p role="status">Удаление записи не подтверждено. Показана исходная запись; действия с ней заблокированы до проверки CONTROL.</p>}
+  {item&&archivePending.has(item.id)&&<p role="status">Архивирование не подтверждено. Показана исходная запись; действия с ней заблокированы до проверки CONTROL.</p>}
   {item&&<ServerDetail key={item.id} item={item} disabled={!ready||busy||archivePending.has(item.id)} busy={busy} act={act} reload={refresh}
    archiveAllowed={archiveAllowed} archive={()=>archiveEnrollment(item)} registerAllowed={registerAllowed} register={()=>openRegister(item)} registerState={registerState} registerReason={registerReason}/>}
   {route&&route!=='new'&&!item&&ready&&<p>Запись подготовки отсутствует в текущем списке CONTROL.</p>}

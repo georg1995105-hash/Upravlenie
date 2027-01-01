@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="pro.veor.upravlenie" android:versionCode="28" android:versionName="1.1.24">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="pro.veor.upravlenie" android:versionCode="29" android:versionName="1.1.25">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
  <uses-permission android:name="android.permission.INTERNET"/>

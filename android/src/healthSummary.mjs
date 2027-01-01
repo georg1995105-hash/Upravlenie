@@ -92,9 +92,10 @@ export function present(snapshot, now, saved) {
     const current = snapshot?.rows.get(key)
     const item = current?.item || {key,state:'unknown',confidence:'none'}
     const [result,gap] = classify(item,now)
-    const state = saved && result !== 'stale' ? 'unknown' : result
+    let state = saved && result !== 'stale' ? 'unknown' : result
     const open = current?.incident
     const pending = open && (saved || !failure(result))
+    if (pending && state==='ok') state='partial'
     const blocked = saved ? 'Нет текущего подтверждения.' : gap
     const note = pending ? 'Прежний сбой пока не снят.' : blocked
     const priority = pending ? 0 : Object.keys(states).indexOf(state)

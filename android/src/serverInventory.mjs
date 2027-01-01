@@ -170,7 +170,7 @@ export function normalizeControlRoster(raw,nowSec){
   raw.capabilityGeneratedAt<=nowSec&&nowSec<raw.capabilityExpiresAt&&
   raw.capabilityExpiresAt<=raw.capabilityGeneratedAt+120&&raw.capabilityExpiresAt<=raw.expiresAt&&
   Array.isArray(registerIds)&&registerIds.every(workflowId)&&new Set(registerIds).size===registerIds.length&&
-  registerIds.length+detach.length<=4&&(registerIds.length+detach.length)>0&&
+  registerIds.length+detach.length===1&&
   raw.canRegister===(registerIds.length>0)&&raw.canDetach===(detach.length>0)&&
   detach.every(row=>row.routeKind==='direct'&&row.managementAdmission==='not_admitted'&&validOwnedAlias(row.alias)&&!protectedAliases.has(row.alias.toLowerCase()))
  const availability=isolated&&!capable&&raw.canRegister===false&&raw.canDetach===false&&!detach.length&&
@@ -335,7 +335,7 @@ export function makeControlPending(plan,target,nonce){
   rosterRevision:plan.rosterRevision,enrollmentId:target.enrollmentId,serverId:target.serverId,outcome:'UNKNOWN'})
 }
 export function controlCommitRequest(plan,target,roster,nowSec,nonce){
- if(!controlPlanRequest(target,plan?.alias,roster,nowSec)||!normalizeControlPlan({status:'PREPARED',plan},target,plan?.alias,nowSec))return null
+ if(!plan||plan.planHash!==roster?.capabilityProofRevision||!controlPlanRequest(target,plan?.alias,roster,nowSec)||!normalizeControlPlan({status:'PREPARED',plan},target,plan?.alias,nowSec))return null
  const pending=makeControlPending(plan,target,nonce)
  return pending?{body:{planHash:pending.planHash,nonce:pending.nonce,confirmAction:pending.confirmAction},pending}:null
 }
@@ -404,4 +404,17 @@ export function controlCountryTagChange(value,id,code){
 export function controlCountryFlag(code){
  return typeof code==='string'&&/^[A-Z]{2}$/.test(code)?
   String.fromCodePoint(...[...code].map(c=>0x1f1e6+c.charCodeAt(0)-65)):''
+}
+
+
+// Read evidence only. A matching address alone never identifies the machine.
+export function inspectRegistration(row,previous,answer,now){
+ const prior=normalizeControlRoster(previous,now),fresh=normalizeControlRoster(answer,now)
+ const known=prior?.items.find(x=>x.id===row?.id)
+ if(!known||!fresh||fresh.generatedAt<prior.generatedAt)return {text:'Свежий реестр не подтверждён.'}
+ const actual=fresh.items.find(x=>x.id===known.id)
+ const same=actual&&['alias','address','port','routeKind','managementAdmission'].every(k=>actual[k]===known[k])
+ if(!same||fresh.sourceRevision!==prior.sourceRevision)
+   return {text:'Регистрация изменилась. Обновляем список.',mismatch:true}
+ return {text:'Регистрация совпадает с реестром CONTROL.',at:fresh.generatedAt,revision:fresh.sourceRevision}
 }

@@ -16,7 +16,7 @@ BRIDGE = r"""
   window.calls = []
   window.reply = {schema:1,at:now,items:[bot]}
   window.Device = {
-    theme:()=> 'tide', locked:()=>true, version:()=>JSON.stringify({name:'1.1.24',code:28}),
+    theme:()=> 'tide', locked:()=>true, version:()=>JSON.stringify({name:'1.1.25',code:29}),
     request(id, raw) {
       const {op,method,body} = JSON.parse(raw)
       window.calls.push({op,method,body})
@@ -24,6 +24,20 @@ BRIDGE = r"""
       if (op==='login') value={authorized:true}
       if (op==='nodes') value={nodes,demo:true}
       if (op==='healthSummary') value=window.reply
+      if (op==='controlServerRoster') {
+        const sample={registered:true,reachability:'unknown',observedStatus:'unknown',observedAt:null}
+        value={schema:1,source:'control-ssh-registry-v1',sourceRevision:'c'.repeat(64),generatedAt:now,expiresAt:now+1200,
+          complete:true,canRegister:false,canDetach:false,control:{...sample,id:'CONTROL',alias:'CONTROL',managementAdmission:'self'},
+          items:[{...sample,id:'b'.repeat(64),address:'192.0.2.33',alias:'sample-test',port:22,
+          managementAdmission:'not_admitted',routeKind:'direct',canDetach:false}]}
+      }
+      if(op==='recoveryCatalog') value={
+        schema:1,at:now,independent:false,restoreAllowed:false,
+        sources:['control','db','standby','nodes','restored','panel-restored','heartbeat'].map(key=>
+          ({key,at:now-50,maxAge:3600,freshness:'fresh',stage:'verified',history:[],count:null,gaps:[]})),
+        offsite:['nl','pl'].map(key=>({key,at:now-50,maxAge:86400,state:'verified',count:1})),
+        roles:['control','monitor','panel','shop','vpn','shadow','owner'].map(key=>({key,state:'blocked',gaps:['full_trial']}))
+      }
       if (op==='teams') value={internal:[],external:[]}
       if (op==='subscriptions'||op==='history') value=[]
       if (op==='vpsWorkflowStatus') value={enabled:true,canEnroll:true,items:[
@@ -70,7 +84,7 @@ def exercise(browser, width):
         expect(sheet).to_contain_text('Контейнер и обработчик')
         button(sheet,'Поручить Codex').click()
         draft=sheet.get_by_label('Текст черновика')
-        assert 'Монитор бота' not in draft.input_value() and '1.1.24' in draft.input_value()
+        assert 'Монитор бота' not in draft.input_value() and '1.1.25' in draft.input_value()
         draft.fill('Сверить результат')
         button(sheet,'Предпросмотр').click()
         expect(sheet).to_contain_text('Сверить результат')
@@ -78,6 +92,33 @@ def exercise(browser, width):
         button(sheet,'Изменить черновик').click()
         expect(draft).to_have_value('Сверить результат')
         close()
+        # A compact visible viewport and large text previously allowed the whole
+        # modal, including the heading, to scroll out of reach.
+        page.set_viewport_size({'width':width,'height':405})
+        page.add_style_tag(content='dialog.healthSheet h2{font-size:25px} dialog.healthSheet .healthScroll{font-size:19px}')
+        summary.locator('.healthRow').filter(has_text='Резервные копии').click()
+        expect(sheet).to_be_visible()
+        def visible_header():
+            assert sheet.evaluate('''d=>{
+              const a=d.querySelector("h2").getBoundingClientRect()
+              const b=d.querySelector("button").getBoundingClientRect()
+              const y=window.visualViewport.offsetTop
+              return Math.min(a.top,b.top)>=y&&Math.max(a.bottom,b.bottom)<=y+window.visualViewport.height &&
+                d.scrollWidth<=d.clientWidth+1
+            }''')
+        visible_header()
+        button(sheet,'Проверить копии').click()
+        expect(sheet).to_contain_text('NL-CDN')
+        expect(sheet).to_contain_text('Нет полного испытания')
+        assert page.evaluate("calls.filter(x=>x.op==='recoveryCatalog').length") == 1
+        sheet.locator('.healthScroll').evaluate('el=>el.scrollTop=el.scrollHeight')
+        visible_header()
+        page.screenshot(path=evidence/f'web-catalog-compact-{width}.png')
+        button(sheet,'Обновить каталог').click()
+        page.wait_for_function("calls.filter(x=>x.op==='recoveryCatalog').length===2")
+        visible_header()
+        close()
+        page.set_viewport_size({'width':width,'height':850})
         page.context.set_offline(True)
         expect(summary).to_contain_text('Сохранено')
         help_panel()
@@ -126,6 +167,14 @@ def exercise(browser, width):
             navigate(route)
             print('Checking',route,heading,guide_title,flush=True)
             expect(page.locator('h1.page-title')).to_have_text(heading)
+            if route=='servers':
+                passport=page.locator('.serverPassport')
+                passport.locator('summary').click()
+                expect(passport).to_contain_text('Нет проверенного разрешения')
+                button(passport,'Сверить с CONTROL').click()
+                expect(passport).to_contain_text('Регистрация совпадает')
+                expect(page.get_by_text('Отвязать от CONTROL',exact=True)).to_have_count(0)
+                page.screenshot(path=evidence/f'web-passport-{width}.png')
             if route=='servers/sample':
                 expect(page.locator('.preparedDetailIdentity')).to_be_visible()
             elif route=='create':
@@ -147,7 +196,7 @@ def exercise(browser, width):
                 page.screenshot(path=evidence/f'web-server-{width}.png')
             button(sheet,'Что делать?').click()
             expect(sheet).to_contain_text('Локальная справка')
-            expect(sheet).to_contain_text('приложение 1.1.24')
+            expect(sheet).to_contain_text('приложение 1.1.25')
             expect(sheet).to_contain_text('Когда остановиться')
             assert sheet.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
             close()

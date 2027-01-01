@@ -100,3 +100,11 @@ test('unexpected diagnostics are discarded and never enter a local draft',()=>{
     assert.ok(title && functions[key] && step && stop,name)
   }
 })
+
+test('fast and slow observations have distinct cadence, expiry is never extended',()=>{
+ const measurement={...sample('vpn','ok'),period:120,maxAge:1}
+ const snap=mergeSummary(null,data([measurement]),now)
+ assert.equal(find(snap).state,'ok')
+ assert.equal(find(snap,'vpn',now+2).state,'stale')
+ assert.equal(find(mergeSummary(null,data([{...measurement,confidence:'partial'}]),now)).state,'partial')
+})
