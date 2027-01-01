@@ -1,3 +1,4 @@
+import {rentForecast} from './rentForecast.mjs'
 import {SectionHelp} from './Health'
 import {OperationHistory} from './Operations'
 import {dayCaption} from './shopPeriods.mjs'
@@ -312,6 +313,29 @@ function FinanceSummary({shop,budget,readAt,shopError,expenseError}){
   <small>Расходы — текущий план, а не история списаний.</small>
  </section>
 }
+function RentForecast({budget,readAt,stale,disabled,onSelect}){
+ const now=Date.now(),f=rentForecast(budget,now)
+ if(!f)return <small role="status">Не удалось сверить прогноз на 30 дней. Обновите расходы.</small>
+ const sums=Object.entries(f.amounts).map(([code,n])=>expenseAmount(n,costSymbols[code]))
+ return <section className="card stack" aria-label="Прогноз на 30 дней" style={{overflowWrap:'anywhere'}}>
+  <b>Прогноз на 30 дней</b>
+  <small>{dayCaption(f.from)} – {dayCaption(f.end)} · МСК</small>
+  {(stale||!Number.isFinite(readAt)||Math.abs(now-readAt)>120000)&&<small role="status">Последние полученные данные. Обновите расходы.</small>}
+  <strong>{sums.length?sums.join(' + '):f.inRange?'Цены не указаны':'В этом периоде нет известных дат'}</strong>
+  <small>Ближайшие платежи · {f.inRange}{f.unpriced?' · Без цены · '+f.unpriced:''}</small>
+  <small>Оценка по одной дате на каждую запись. Нужна сверка у поставщика.</small>
+  {!!(f.undated||f.past||f.skipped)&&<small>Вне суммы · Без даты {f.undated} · Дата прошла {f.past} · Исключено из продления или на проверке {f.skipped}</small>}
+  {!!f.entries.length&&<details>
+   <summary style={{padding:'12px 0'}}>Показать сроки</summary>
+   <div className="stack">{f.entries.map(row=>
+    <button className="plain" style={{width:'100%',textAlign:'left',whiteSpace:'normal',overflowWrap:'anywhere',minHeight:48}} type="button" disabled={disabled} key={row.key} onClick={()=>onSelect(row.key)}>
+      <b>{row.name}</b><br/>
+      <small>{row.day!==null?(row.day<f.from?'Дата прошла · ':'')+dayCaption(row.day)+' · ':''}{row.label} · {row.price?expenseAmount(row.price.minor,costSymbols[row.price.currency]):'Без цены'}</small>
+    </button>
+   )}</div>
+  </details>}
+ </section>
+}
 export function Expenses(){
  const [s,e,run,,expenseReadAt,acceptExpense]=useLoad('expenses',60000),[shop,err]=useShopFeed()
  const [edit,select]=useState(location.hash.split('/')[1]||''),[form,fill]=useState({price:'',symbol:'₽',name:'',alias:'',due:'',dueTouched:false,url:''})
@@ -397,6 +421,10 @@ export function Expenses(){
  <div className="figures"><div><small>На 7 дней</small><b>{exclusions.length&&!nextSeven.priced?'Нет подтверждённых сумм':costText(nextSeven)}</b>{!!nextSeven.unpriced&&<small>Не все цены указаны</small>}</div><div><small>Ближайшая оплата{exclusions.length?' из известных':''}</small><b>{earliest?.name||'—'}</b><small>{dateLabel(earliest?.due)}{earliest?.estimated?' · из названия':''}</small></div></div></section>
  <FinanceSummary shop={shop} budget={budget} readAt={expenseReadAt} shopError={err} expenseError={e}/>
  <small>{fxState==='fresh'&&fxDate?'Курс ЦБ на '+dateLabel(fxDate):'Актуальный курс валют недоступен'}</small>
+ <RentForecast budget={budget} readAt={expenseReadAt} stale={!!e||refreshNeeded} disabled={busy||refreshNeeded} onSelect={key=>{
+  if(edit!==key)open(key)
+  else document.getElementById('p'+key)?.scrollIntoView({block:'center'})
+ }}/>
  <PaymentSwitch disabled={busy||refreshNeeded} revision={budget}/>
  {budget.nodes.map(n=>expenseRow(n,'node'))}
  <small>Инфраструктура</small>
