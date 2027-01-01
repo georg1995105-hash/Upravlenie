@@ -24,6 +24,16 @@ STUB = r"""
         switch (op) {
             case "login": return new JSONObject().put("authorized",true);
             case "nodes": return new JSONObject().put("nodes",new JSONArray());
+            case "serverPassports": {
+                if(!"GET".equals(request.getString("method")) || request.length()!=3 ||
+                        request.opt("body")!=JSONObject.NULL)throw new JSONException("invalid passport request");
+                long at=System.currentTimeMillis()/1000;
+                JSONObject result=new JSONObject("{\"schema\":1,\"view\":\"serverPassports\",\"status\":\"partial\",\"reason\":\"incomplete\",\"checkedAt\":1800000000,\"expiresAt\":1800000120,\"sourceRevision\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"items\":[{\"rowId\":\"CONTROL\",\"surveyedAt\":1800000000,\"os\":\"debian\",\"version\":\"12\",\"cpu\":\"aarch64\",\"cores\":4,\"ramBytes\":4294967296,\"diskBytes\":10737418240,\"diskFreeBytes\":7516192768,\"services\":[],\"containers\":[\"agent\"],\"roles\":[{\"purpose\":\"control\",\"activeVpn\":null}]},{\"rowId\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"surveyedAt\":1800000000,\"os\":\"ubuntu\",\"version\":\"24.04\",\"cpu\":\"x86_64\",\"cores\":4,\"ramBytes\":4294967296,\"diskBytes\":10737418240,\"diskFreeBytes\":7516192768,\"services\":[\"dns\",\"web\"],\"containers\":[],\"roles\":[{\"purpose\":\"vpn\",\"activeVpn\":null}]}]}");
+                result.put("checkedAt",at).put("expiresAt",at+120);
+                JSONArray rows=result.getJSONArray("items");
+                for(int i=0;i<rows.length();++i)rows.getJSONObject(i).put("surveyedAt",at);
+                return result;
+            }
             case "controlServerRoster":
             case "recoveryCatalog": {
                 if (!"GET".equals(request.getString("method")) || request.length()!=3 ||

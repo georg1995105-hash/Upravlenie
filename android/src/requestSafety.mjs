@@ -20,7 +20,7 @@ export function createBroker(io){
   if(read&&reads.has(key))return reads.get(key).promise
   if(!read&&writes.has(key))return Promise.reject(makeError(NOT_SENT,'Эта операция уже выполняется. Дождитесь результата.'))
   if(waiting.size>=10)return Promise.reject(makeError(NOT_SENT,'Очередь занята. Запрос не отправлен.'))
-  const entry={id:++serial,key,read}
+  const entry={id:++serial,key,read,passport:op==='serverPassports'}
   entry.promise=new Promise((ok,no)=>{entry.ok=ok;entry.no=no})
   waiting.set(entry.id,entry);(read?reads:writes).set(key,entry)
   entry.timer=io.timer(()=>{
@@ -34,7 +34,12 @@ export function createBroker(io){
   const entry=waiting.get(id)
   if(!entry||!remove(entry))return false
   try{
+   if(entry.passport&&(typeof text!=='string'||text.length>131072))throw Error('Invalid passport')
    const reply=JSON.parse(text)
+   // v1 words and IDs are plain ASCII without spaces. A round trip catches
+   // duplicate keys, rounded numbers and nested JSON strings at the boundary.
+   if(entry.passport&&(!reply||typeof reply!=='object'||Array.isArray(reply)||
+      JSON.stringify(reply)!==text.replace(/[ \n\t\r]/g,'')))throw Error('Invalid passport')
    if(reply===null)throw Error('Empty response')
    if(reply?.error){
     if(reply.code===NOT_SENT)entry.no(makeError(NOT_SENT,String(reply.error)))

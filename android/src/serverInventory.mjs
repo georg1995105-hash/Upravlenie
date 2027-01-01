@@ -418,3 +418,68 @@ export function inspectRegistration(row,previous,answer,now){
    return {text:'Регистрация изменилась. Обновляем список.',mismatch:true}
  return {text:'Регистрация совпадает с реестром CONTROL.',at:fresh.generatedAt,revision:fresh.sourceRevision}
 }
+
+// Read-only facts. The roster remains the sole source of registration and permissions.
+const passportRoles=['auxiliary','backup','control','gateway','monitor','panel','shop','vpn']
+const passportServices=[...passportRoles,'agent','bot','database','dns','proxy','web']
+const passportTime=n=>validEpoch(n)&&n<=253402300799
+const measured=n=>Number.isSafeInteger(n)&&n>0
+function passportShape(obj,keys){
+ const fields=keys.split(' ')
+ return obj!==null&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===fields.length&&
+  fields.every(key=>Object.prototype.hasOwnProperty.call(obj,key))
+}
+function passportList(items,roles=false){
+ if(!Array.isArray(items)||items.length>(roles?passportRoles:passportServices).length)return false
+ let previous=''
+ for(const entry of items){
+  if(roles&&!passportShape(entry,'purpose activeVpn'))return false
+  const code=roles?entry.purpose:entry
+  if(!(roles?passportRoles:passportServices).includes(code)||code<=previous)return false
+  if(roles&&entry.activeVpn!==null&&(code!=='vpn'||typeof entry.activeVpn!=='boolean'))return false
+  previous=code
+ }
+ return true
+}
+function passportCompleteness(row,checked,expires){
+ if(!passportShape(row,'rowId surveyedAt os version cpu cores ramBytes diskBytes diskFreeBytes services containers roles')||
+    !passportList(row.roles,true))return null
+ const {surveyedAt,os,version,cpu,cores,ramBytes,diskBytes,diskFreeBytes,services,containers}=row
+ const facts=[os,version,cpu,cores,ramBytes,diskBytes,diskFreeBytes,services,containers]
+ if(surveyedAt===null)return facts.every(x=>x===null)?false:null
+ if(!row.roles.length||!passportTime(surveyedAt)||surveyedAt>checked||expires>surveyedAt+120||
+    facts.every(x=>x===null))return null
+ if(os!==null&&!['linux','debian','ubuntu','alpine','freebsd','windows','other'].includes(os))return null
+ if(version!==null&&(os===null||typeof version!=='string'||!/^[0-9]{1,5}(?:\.[0-9]{1,5}){0,2}$/.test(version)))return null
+ if(cpu!==null&&!['x86_64','aarch64','arm','other'].includes(cpu))return null
+ if(![cores,ramBytes,diskBytes].every(x=>x===null||measured(x)))return null
+ if(diskFreeBytes!==null&&(diskBytes===null||!Number.isSafeInteger(diskFreeBytes)||
+    diskFreeBytes<0||diskFreeBytes>diskBytes))return null
+ if(![services,containers].every(items=>items===null||passportList(items)))return null
+ return facts.every(x=>x!==null)&&row.roles.every(r=>r.purpose!=='vpn'||r.activeVpn!==null)
+}
+export function inspectServerPassport(value,raw,rowId,now){
+ const roster=normalizeControlRoster(raw,now)
+ if(!roster||!passportTime(now)||!passportShape(value,'schema view status reason checkedAt expiresAt sourceRevision items')||
+    value.schema!==1||value.view!=='serverPassports'||!Array.isArray(value.items))return null
+ const {status,reason,checkedAt,expiresAt,sourceRevision,items}=value
+ if(status==='unavailable'){
+  if(!['unavailable','stale','conflict','invalid_data'].includes(reason)||items.length||
+     checkedAt!==null||expiresAt!==null||sourceRevision!==null)return null
+  return {status,reason,item:null}
+ }
+ if(!passportTime(checkedAt)||!passportTime(expiresAt)||checkedAt>now||now>=expiresAt||
+    expiresAt>checkedAt+120||sourceRevision!==roster.sourceRevision||
+    items.length>129||items.length!==roster.items.length+1)return null
+ const ids=new Set([roster.control.id,...roster.items.map(x=>x.id)])
+ if(!ids.has(rowId))return null
+ let complete=true,item=null
+ for(const row of items){
+  const known=passportCompleteness(row,checkedAt,expiresAt)
+  if(known===null||!ids.delete(row.rowId))return null
+  if(!known)complete=false
+  if(row.rowId===rowId)item=row
+ }
+ if(ids.size||!item||status!==(complete?'ok':'partial')||reason!==(complete?'ok':'incomplete'))return null
+ return {status,reason,checkedAt,expiresAt:Math.min(expiresAt,roster.expiresAt),sourceRevision,item}
+}

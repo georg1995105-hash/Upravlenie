@@ -437,7 +437,8 @@ public final class MainActivity extends Activity {
         byte[] body=packet.toString().getBytes(StandardCharsets.UTF_8);
         HttpsURLConnection c=(HttpsURLConnection)new URL(ENDPOINT).openConnection();
         c.setRequestMethod("POST");c.setDoOutput(true);c.setInstanceFollowRedirects(false);
-        boolean summary="healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op"));
+        boolean passport="serverPassports".equals(msg.optString("op"));
+        boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op"));
         c.setConnectTimeout(summary?3500:8000);c.setReadTimeout(summary?6000:20000);
         c.setRequestProperty("Content-Type","application/json");
         c.setFixedLengthStreamingMode(body.length);
@@ -452,8 +453,12 @@ public final class MainActivity extends Activity {
             int code=c.getResponseCode();
             try(InputStream in=code>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;
-                while((n=in.read(buf))!=-1){data.write(buf,0,n);if(data.size()>(summary?65536:2000000))throw new IOException();}
+                int limit=passport?131072:summary?65536:2000000;
+                while((n=in.read(buf))!=-1){if(n>limit-data.size())throw new IOException();data.write(buf,0,n);}
                 if(summary && (code!=200||!bridgeAllowed(executionTicket.get().epoch)))throw new IOException();
+                // Preserve the complete document for the strict parser in the broker.
+                if(passport)return StandardCharsets.UTF_8.newDecoder()
+                    .decode(java.nio.ByteBuffer.wrap(data.toByteArray())).toString();
                 return new JSONTokener(data.toString("UTF-8")).nextValue();
             }
         }finally{c.disconnect();}
@@ -815,7 +820,7 @@ public final class MainActivity extends Activity {
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             final ArchiveFence.Grant archiveGrant;
             final String raw;
-            final boolean summary;
+            final boolean summary,passport;
             final RequestQueuePolicy.Ticket ticket;
             try{
                 if(value==null||value.length()>30000)throw new NotSent();
@@ -825,8 +830,9 @@ public final class MainActivity extends Activity {
                 String method=msg.optString("method","GET");
                 if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
                 String operation=msg.optString("op");
-                summary="healthSummary".equals(operation) || "recoveryCatalog".equals(operation);
-                if((operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog")) && (!summary || !"GET".equals(msg.opt("method"))
+                passport="serverPassports".equals(operation);
+                summary=passport || "healthSummary".equals(operation) || "recoveryCatalog".equals(operation);
+                if((operation.startsWith("serverPassports") || operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog")) && (!summary || !"GET".equals(msg.opt("method"))
                         || msg.length()!=3 || msg.opt("body")!=JSONObject.NULL))throw new NotSent();
                 if("vpsArchiveEnrollment".equals(operation)){
                     if(!"POST".equals(method) || msg.length()!=3)throw new NotSent();
@@ -856,7 +862,11 @@ public final class MainActivity extends Activity {
                         reply=ticket.read?localError("READ_FAILED","Нет ответа от сервера."):
                               localError("WRITE_UNKNOWN","Результат записи не подтверждён.");
                     }finally{archiveDispatch.remove();executionTicket.remove();}
-                    answer(id,reply);
+                    if(passport){
+                        final String result=reply;
+                        runOnUiThread(()->answer(id,bridgeAllowedOnMain(epoch)?result:
+                                localError("READ_FAILED","Проверьте паспорт после входа.")));
+                    }else answer(id,reply);
                 });
             }catch(RejectedExecutionException e){answer(id,localError("NOT_SENT","Очередь занята. Запрос не отправлен."));}
         }

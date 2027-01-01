@@ -31,6 +31,21 @@ BRIDGE = r"""
           items:[{...sample,id:'b'.repeat(64),address:'192.0.2.33',alias:'sample-test',port:22,
           managementAdmission:'not_admitted',routeKind:'direct',canDetach:false}]}
       }
+      if(op==='serverPassports'){
+        const at=Math.floor(Date.now()/1000)
+        value={"schema":1,"view":"serverPassports","status":"partial","reason":"incomplete","checkedAt":1800000000,"expiresAt":1800000120,"sourceRevision":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","items":[{"rowId":"CONTROL","surveyedAt":1800000000,"os":"debian","version":"12","cpu":"aarch64","cores":4,"ramBytes":4294967296,"diskBytes":10737418240,"diskFreeBytes":7516192768,"services":[],"containers":["agent"],"roles":[{"purpose":"control","activeVpn":null}]},{"rowId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","surveyedAt":1800000000,"os":"ubuntu","version":"24.04","cpu":"x86_64","cores":4,"ramBytes":4294967296,"diskBytes":10737418240,"diskFreeBytes":7516192768,"services":["dns","web"],"containers":[],"roles":[{"purpose":"vpn","activeVpn":null}]}]}
+        value.checkedAt=at
+        value.expiresAt=at+(window.passportCase==='short'?2:120)
+        value.items.forEach(row=>row.surveyedAt=at)
+        if(window.passportCase==='foreign')value.sourceRevision='a'.repeat(64)
+        if(window.passportCase==='wrongRow')value.items[1].rowId='e'.repeat(64)
+        if(window.passportCase==='extra')value.items[0].note='NEVER_RENDER'
+        if(window.passportCase==='old')value={error:'UNKNOWN_OPERATION'}
+        if(window.passportCase==='delay'){
+          window.finishSurvey=()=>window.answer(id,JSON.stringify(value))
+          return
+        }
+      }
       if(op==='recoveryCatalog') value={
         schema:1,at:now,independent:false,restoreAllowed:false,
         sources:['control','db','standby','nodes','restored','panel-restored','heartbeat'].map(key=>
@@ -176,13 +191,56 @@ def exercise(browser, width):
             print('Checking',route,heading,guide_title,flush=True)
             expect(page.locator('h1.page-title')).to_have_text(heading)
             if route=='servers':
-                passport=page.locator('.serverPassport')
+                passport=page.locator('.controlRosterRow .serverPassport')
                 passport.locator('summary').click()
                 expect(passport).to_contain_text('Нет проверенного разрешения')
                 button(passport,'Сверить с CONTROL').click()
                 expect(passport).to_contain_text('Регистрация совпадает')
                 expect(page.get_by_text('Отвязать от CONTROL',exact=True)).to_have_count(0)
                 page.screenshot(path=evidence/f'web-passport-{width}.png')
+                assert not page.evaluate("calls.some(x=>x.op==='serverPassports')")
+                read=button(passport,'Сверить характеристики')
+                read.click()
+                expect(passport).to_contain_text('Ubuntu 24.04')
+                expect(passport).to_contain_text('Активность VPN · неизвестна')
+                expect(passport).to_contain_text('Контейнеры · Не обнаружены')
+                expect(passport).not_to_contain_text('Debian 12')
+                expect(passport).to_contain_text('Сведения неполные.')
+                passport.scroll_into_view_if_needed()
+                assert passport.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                page.screenshot(path=evidence/f'web-survey-{width}.png')
+                for case in ('foreign','wrongRow','extra','old'):
+                    page.evaluate('mode=>window.passportCase=mode',case)
+                    read.click()
+                    expected='Характеристики пока недоступны.' if case=='old' else 'Сведения о сервере не подтверждены.'
+                    expect(passport).to_contain_text(expected)
+                    expect(passport).not_to_contain_text('Ubuntu')
+                    expect(passport).not_to_contain_text('NEVER_RENDER')
+                    expect(passport).to_contain_text('Регистрация совпадает')
+                page.evaluate("window.passportCase='short'")
+                read.click()
+                expect(passport).to_contain_text('Ubuntu 24.04')
+                expect(passport).to_contain_text('Срок проверки истёк.')
+                expect(passport).not_to_contain_text('Ubuntu')
+                page.evaluate("window.passportCase='delay'")
+                read.click()
+                page.wait_for_function("typeof window.finishSurvey==='function'")
+                page.evaluate("window.dispatchEvent(new Event('entryLockChanged'));window.finishSurvey();window.passportCase=''")
+                expect(read).to_be_enabled()
+                expect(passport).not_to_contain_text('Ubuntu')
+                read.click()
+                expect(passport).to_contain_text('Ubuntu 24.04')
+                passport.locator('summary').click()
+                expect(passport).not_to_contain_text('Ubuntu')
+                central=page.locator('.serverControl .serverPassport')
+                central.locator('summary').click()
+                button(central,'Сверить характеристики').click()
+                expect(central).to_contain_text('Debian 12')
+                expect(central).not_to_contain_text('Ubuntu')
+                assert central.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                assert page.evaluate("calls.filter(x=>x.op==='serverPassports').every(x=>x.method==='GET'&&x.body===null)")
+                assert page.evaluate("calls.filter(x=>x.op==='serverPassports').length") == 9
+                central.locator('summary').click()
             if route=='servers/sample':
                 expect(page.locator('.preparedDetailIdentity')).to_be_visible()
             elif route=='create':

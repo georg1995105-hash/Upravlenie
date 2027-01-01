@@ -3,7 +3,7 @@ import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, P
 import {api,readFresh} from './request'
 import {SectionHelp} from './Health'
 import {armArchive,loadArchive,resolveArchive} from './archivePending.mjs'
-import {inspectRegistration} from './serverInventory.mjs'
+import {inspectRegistration,inspectServerPassport} from './serverInventory.mjs'
 import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOwnedAliasSuffix,controlOwnedAlias,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
 
 type Step = {id: string, label: string, state: string, detail?: string}
@@ -570,7 +570,89 @@ function automaticCountryLabel(row){
  return auto.code?'Автоматически · '+controlCountryName(auto.code):'Автоматически · не определена'
 }
 
-function Passport({row,control,country,admission,available,eligible}){
+const passportOS={linux:'Linux',debian:'Debian',ubuntu:'Ubuntu',alpine:'Alpine Linux',freebsd:'FreeBSD',windows:'Windows',other:'Другая ОС'}
+const passportNames={control:'Управление',monitor:'Мониторинг',panel:'Панель',shop:'Магазин',vpn:'VPN',auxiliary:'Вспомогательная',
+ gateway:'Шлюз',backup:'Резервные копии',dns:'DNS',proxy:'Прокси',database:'База данных',web:'Веб-сервер',bot:'Бот',agent:'Агент'}
+const passportErrors={unavailable:'Характеристики пока недоступны.',conflict:'Реестр изменился. Обновите список.',
+ stale:'Срок проверки истёк. Повторите сверку.',invalid_data:'Сведения о сервере не подтверждены.'}
+function passportSize(bytes){
+ if(bytes===null)return 'Нет данных'
+ const n=bytes>=2**40?4:bytes>=2**30?3:bytes>=2**20?2:bytes>=1024?1:0
+ return (bytes/1024**n).toLocaleString('ru-RU',{maximumFractionDigits:2})+' '+['Б','КиБ','МиБ','ГиБ','ТиБ'][n]
+}
+function SurveyFacts({item:r}){
+ const names=list=>list===null?'Не проверены':list.length?list.map(k=>passportNames[k]).join(', '):'Не обнаружены'
+ const vpn=r.roles.find(role=>role.purpose==='vpn')
+ return <>
+  <div className="row"><small>Назначение</small><b>{r.roles.map(v=>passportNames[v.purpose]).join(', ')||'Не подтверждено'}</b></div>
+  {vpn&&<small>{'Активность VPN · '+(vpn.activeVpn===null?'неизвестна':vpn.activeVpn?'подтверждена':'VPN неактивна')}</small>}
+  {r.surveyedAt===null?<small>Сервер пока не обследован.</small>:<>
+   <small>Обследование · {timestamp(r.surveyedAt)}</small>
+   <div className="row"><small>Система</small><b>{r.os?passportOS[r.os]+(r.version?' '+r.version:' · версия неизвестна'):'Нет данных'}</b></div>
+   <div className="row"><small>Процессор</small><b>{r.cpu==='other'?'Другая архитектура':r.cpu||'Нет данных'} · ядер {r.cores??'неизвестно'}</b></div>
+   <div className="row"><small>Оперативная память</small><b>{passportSize(r.ramBytes)}</b></div>
+   <div className="row"><small>Диск</small><b>{passportSize(r.diskBytes)}</b></div>
+   <div className="row"><small>Свободно</small><b>{passportSize(r.diskFreeBytes)}</b></div>
+   <small>Службы · {names(r.services)}</small>
+   <small>Контейнеры · {names(r.containers)}</small>
+   <small>Наличие службы не подтверждает её исправность.</small>
+  </>}
+ </>
+}
+function ServerSurvey({rowId,roster,disabled}){
+ const [view,setView]=useState(null)
+ const active=useRef(null)
+ const timer=useRef(null)
+ const clear=()=>{active.current=null;clearTimeout(timer.current)}
+ useEffect(()=>{
+  const reset=()=>{clear();setView(null)}
+  document.addEventListener('visibilitychange',reset)
+  for(const name of ['pagehide','offline','entryLockChanged'])window.addEventListener(name,reset)
+  return ()=>{
+   clear()
+   document.removeEventListener('visibilitychange',reset)
+   for(const name of ['pagehide','offline','entryLockChanged'])window.removeEventListener(name,reset)
+  }
+ },[])
+ async function read(){
+  if(disabled||active.current||document.hidden||navigator.onLine===false)return
+  clear()
+  const token={},start=Date.now(),tick=performance.now()
+  active.current=token
+  setView({status:'reading'})
+  const consistent=()=>{
+   const elapsed=performance.now()-tick,delta=Date.now()-start
+   return elapsed>=0&&delta>=0&&Math.abs(delta-elapsed)<=2000
+  }
+  try{
+   const reply=await readFresh('serverPassports',null,16000)
+   if(active.current!==token)return
+   if(document.hidden||navigator.onLine===false){setView(null);return}
+   const value=inspectServerPassport(reply,roster,rowId,Math.floor(Date.now()/1000))
+   if(!value||!consistent()||performance.now()-tick>=16000){setView({reason:'invalid_data'});return}
+   if(!value.item){setView(value);return}
+   const check=()=>{
+    const left=value.expiresAt*1000-Math.max(Date.now(),start+(performance.now()-tick))
+    if(left<=0||!consistent()){setView({reason:'stale'});return}
+    timer.current=setTimeout(check,Math.min(1000,Math.ceil(left)))
+   }
+   setView(value)
+   check()
+  }catch{if(active.current===token)setView({reason:'unavailable'})}
+  finally{if(active.current===token)active.current=null}
+ }
+ const busy=view?.status==='reading'
+ const message=busy?'Сверяем характеристики…':!view?'':!view.item?passportErrors[view.reason]:
+  (view.status==='partial'?'Сведения неполные. ':'')+'Сводка от '+timestamp(view.checkedAt)
+ return <div className="stack" aria-label="Характеристики сервера" role="group">
+  <button type="button" className="small" disabled={disabled||busy||navigator.onLine===false} onClick={read}>Сверить характеристики</button>
+  {message&&<small role="status">{message}</small>}
+  {view?.item&&<SurveyFacts item={view.item}/>}
+ </div>
+}
+
+function Passport({row,control,country=null,admission='',available=false,eligible=false,central=false}){
+ const [expanded,expand]=useState(false)
  const roster=control.raw
  const [check,setCheck]=useState(null)
  const active=useRef(null)
@@ -596,14 +678,18 @@ function Passport({row,control,country,admission,available,eligible}){
    const now=Math.floor(Date.now()/1000)
    const result=inspectRegistration(row,roster,value,now)
    if(active.current!==ticket)return
-   setCheck({text:result.text,at:result.at,revision:result.revision})
+   setCheck({text:result.text,at:result.at,revision:result.revision,mismatch:result.mismatch})
    if(result.mismatch)control.refresh()
   }catch{if(active.current===ticket)setCheck({text:'Связь с реестром не подтверждена.'})}
   finally{if(active.current===ticket){active.current=null;setCheck(x=>x?{...x}:null)}}
  }
- return <details className="serverPassport" onToggle={e=>{if(!e.currentTarget.open){active.current=null;setCheck(null)}}}>
-  <summary>Паспорт сервера</summary>
+ return <details className="serverPassport" onToggle={e=>{
+  expand(e.currentTarget.open)
+  if(!e.currentTarget.open){active.current=null;setCheck(null)}
+ }}>
+  <summary>{central?'Паспорт CONTROL':'Паспорт сервера'}</summary>
   <div className="stack">
+   {!central&&<>
    <div className="row"><small>Запись CONTROL</small><b>{row.alias}</b></div>
    <div className="row"><small>Идентификатор записи</small><b>{row.id.slice(0,12)}</b></div>
    <div className="row"><small>Подключение</small><b>{row.routeKind==='direct'?'Напрямую':'Через прокси'} · {row.port}</b></div>
@@ -614,6 +700,9 @@ function Passport({row,control,country,admission,available,eligible}){
    <small>{obstacle}</small>
    <button type="button" className="small" disabled={control.loading||!!active.current||navigator.onLine===false} onClick={verify}>Сверить с CONTROL</button>
    {check&&<small role="status">{check.revision&&roster.sourceRevision!==check.revision?'Реестр изменился. Повторите сверку.':check.text}{check.at?' · '+timestamp(check.at):''}</small>}
+   </>}
+   {expanded&&!check?.mismatch&&<ServerSurvey key={roster.items.map(x=>x.id).join('')} rowId={row.id}
+    roster={roster} disabled={control.loading||!!active.current}/>}
   </div>
  </details>
 }
@@ -685,7 +774,7 @@ function ControlInventory({needle,control,detachEnabled,onDetach}: {needle:strin
  </section>
 }
 
-function ControlSummary({control,disabled,refresh}: {control:ControlRead,disabled:boolean,refresh:()=>void}){
+function ControlSummary({control,disabled,refresh,showPassport}: {control:ControlRead,disabled:boolean,refresh:()=>void,showPassport:boolean}){
  const roster=control.raw
  return <section className="card serverControl" aria-label="CONTROL, центральный сервер">
   <Server size={23} aria-hidden="true"/>
@@ -694,6 +783,7 @@ function ControlSummary({control,disabled,refresh}: {control:ControlRead,disable
    {roster&&<small>Доступность не проверена · {observationText(roster.control)}</small>}
   </div>
   <button type="button" className="small serverRefresh" aria-label="Обновить реестр и подготовку VPS" disabled={disabled} onClick={refresh}><RefreshCw size={17} aria-hidden="true"/><span>{control.loading?'…':'Обновить'}</span></button>
+  {showPassport&&roster&&<Passport key={roster.sourceRevision} central row={roster.control} control={control}/>}
  </section>
 }
 
@@ -1323,7 +1413,7 @@ export function Servers({route}: {route?: string}) {
       busy?'Выполняется действие.':item&&archivePending.has(item.id)?'Архивирование пока не подтверждено.':
       nativeChoice?'Открыта проверка регистрации.':stale||offline?'Свежий статус не получен.':loading?'Обновление статуса.':'Последний ответ получен.'}
     read={refreshAll} label="Обновить статус" disabled={busy||loading||control.loading||offline}/>
-  <ControlSummary control={control} disabled={busy||loading||control.loading||offline} refresh={refreshAll}/>
+  <ControlSummary control={control} disabled={busy||loading||control.loading||offline} refresh={refreshAll} showPassport={!route}/>
   {unavailable&&<p className="error" role="alert">Подготовка VPS: {unavailable} {currentSnapshot&&'Показаны сохранённые записи подготовки.'}</p>}
   {currentSnapshot?.enabled===false&&!stale&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}
   {error&&<p className="error" role="alert">{error}</p>}

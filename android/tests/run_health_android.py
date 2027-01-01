@@ -307,6 +307,13 @@ try:
         find(final)
         capture('archive-cold',[final])
         print('ARCHIVE_COLD_READ_PASS durable=1 posts=1 reply_lost=1 marker=1 retained=1',flush=True)
+        reach('Паспорт сервера',prefix=True)
+        reach('Сверить характеристики')
+        reach('Сведения неполные.',False,prefix=True)
+        reach('Активность VPN · неизвестна',False)
+        reach('Ubuntu 24.04',False)
+        capture('server-survey',['Ubuntu 24.04','Активность VPN · неизвестна'])
+        print('SERVER_PASSPORT_PASS after_archive_cold=1 unknown_vpn=1',flush=True)
     del pin
     print('Synthetic Android summary, local help, draft and read-only refresh passed')
 except CaptureFailure:

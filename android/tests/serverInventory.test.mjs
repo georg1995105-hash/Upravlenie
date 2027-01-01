@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {inspectServerPassport} from '../src/serverInventory.mjs'
+import {createBroker} from '../src/requestSafety.mjs'
 import {normalizePanelInventory,rosterPresentation,recordPresentation,matchesSearch,archiveRequest,archiveReceipt,archivedRows,archiveReadback,normalizeControlRoster,controlRosterProblem,controlEndpoint,controlServerPresentation,controlArchiveRequest,controlRegisterTarget,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOnDemandPlanRequest,controlOwnedAliasSuffix,controlOwnedAlias,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag} from '../src/serverInventory.mjs'
 const now=1800000000
 const id='a'.repeat(32),pre='b'.repeat(64),proof='c'.repeat(64),post='d'.repeat(64)
@@ -366,4 +368,89 @@ test('passport requires the same entry in a verified current roster',async()=>{
  }
  assert.equal(inspectRegistration(registered,rootRoster,rootRoster,rootRoster.expiresAt).revision,undefined)
  assert.equal(inspectRegistration(registered,rootRoster,{...rootRoster,complete:false},now).revision,undefined)
+})
+
+function examplePassports(){
+ const record=(rowId,purpose)=>({rowId,surveyedAt:now,os:'ubuntu',version:'24.04',cpu:'x86_64',
+  cores:4,ramBytes:4294967296,diskBytes:10737418240,diskFreeBytes:0,services:['dns','web'],containers:[],
+  roles:[{purpose,activeVpn:purpose==='vpn'?false:null}]})
+ return {schema:1,view:'serverPassports',status:'ok',reason:'ok',checkedAt:now,expiresAt:now+120,
+  sourceRevision:rootRevision,items:[record(proxy.id,'monitor'),record('CONTROL','control'),record(rosterId,'vpn')]}
+}
+const inspectPass=(p,at=now)=>inspectServerPassport(p,rootRoster,rosterId,at)
+test('passports bind the full roster and the selected ID regardless of order',()=>{
+ const p=examplePassports()
+ assert.equal(inspectPass(p).item.rowId,rosterId)
+ assert.equal(inspectPass(p).item.roles[0].activeVpn,false)
+ assert.equal(inspectPass(p).item.diskFreeBytes,0)
+ assert.equal(inspectServerPassport(p,rootRoster,'CONTROL',now).item.rowId,'CONTROL')
+ assert.equal(inspectServerPassport(p,rootRoster,registered.alias,now),null)
+ assert.equal(inspectServerPassport(p,{...rootRoster,sourceRevision:pre},rosterId,now),null)
+ assert.equal(inspectPass(p,now-1),null)
+ assert.equal(inspectPass(p,now+120),null)
+ assert.equal(inspectPass(p,now+119).item.rowId,rosterId)
+ const until=now+10
+ assert.equal(inspectServerPassport(p,{...rootRoster,generatedAt:until-1200,expiresAt:until},rosterId,now).expiresAt,until)
+ for(const items of [p.items.slice(1),[p.items[2],p.items[1],p.items[2]],
+    [{...p.items[0],rowId:pre},...p.items.slice(1)],[p.items[0],p.items[2],p.items[0]]]){
+  assert.equal(inspectPass({...p,items}),null)
+ }
+})
+test('unverified rows/roles remain partial, never healthy or promoted to permissions',()=>{
+ const p=examplePassports()
+ p.items[2].roles[0].activeVpn=null
+ assert.equal(inspectPass(p),null)
+ p.status='partial';p.reason='incomplete'
+ assert.equal(inspectPass(p).item.roles[0].activeVpn,null)
+ const blank={rowId:rosterId,surveyedAt:null,os:null,version:null,cpu:null,cores:null,ramBytes:null,
+  diskBytes:null,diskFreeBytes:null,services:null,containers:null,roles:[]}
+ p.items[2]=blank
+ assert.deepEqual(inspectPass(p).item,blank)
+ p.items[2]={...blank,roles:[{purpose:'shop',activeVpn:null}]}
+ assert.equal(inspectPass(p).item.surveyedAt,null)
+ p.items[2].surveyedAt=now
+ assert.equal(inspectPass(p),null)
+ p.items[2].services=[]
+ assert.deepEqual(inspectPass(p).item.services,[])
+ p.items[2].roles=[]
+ assert.equal(inspectPass(p),null)
+ const unavailable={schema:1,view:p.view,status:'unavailable',reason:'stale',checkedAt:null,expiresAt:null,sourceRevision:null,items:[]}
+ for(const reason of ['unavailable','invalid_data','conflict','stale']){
+  assert.deepEqual(inspectPass({...unavailable,reason}),{status:'unavailable',reason,item:null})
+ }
+ for(const change of [{reason:'bad'},{sourceRevision:p.sourceRevision},{items:p.items},{checkedAt:now}])
+  assert.equal(inspectPass({...unavailable,...change}),null)
+})
+test('reject invalid or extended observations even on nonselected rows',()=>{
+ const p=examplePassports()
+ for(const bad of [{schema:true},{view:'other'},{reason:'incomplete',status:'partial'},{sourceRevision:'bad'},
+  {expiresAt:now+121},{checkedAt:now+1},{details:'unexpected'},{items:null}])
+  assert.equal(inspectPass({...p,...bad}),null)
+ for(const bad of [{surveyedAt:now-1},{surveyedAt:now+1},{surveyedAt:null},{os:null},{os:'<html>'},{version:'1.2.3.4'},
+  {version:'24.04\n'},{version:'host'},{cpu:'custom'},{cores:0},{cores:true},{ramBytes:2**53},
+  {diskBytes:null},{diskFreeBytes:10737418241},{diskFreeBytes:-1},{services:['web','dns']},
+  {containers:['bot','bot']},{services:['other']},{containers:[{}]},{roles:[]},{password:'unexpected'},
+  {roles:[{purpose:'vpn',activeVpn:1}]},{roles:[{purpose:'shop',activeVpn:true}]},
+  {roles:[{purpose:'control',activeVpn:null,extra:1}]},{roles:[{purpose:'web',activeVpn:null}]},
+  {roles:[{purpose:'shop',activeVpn:null},{purpose:'control',activeVpn:null}]}]){
+  const value=examplePassports()
+  Object.assign(value.items[0],bad)
+  assert.equal(inspectPass(value),null,JSON.stringify(bad))
+ }
+})
+test('passport broker accepts one strict JSON document and never sends an identifier',async()=>{
+ let seq,request
+ const broker=createBroker({now:()=>0,timer:()=>0,clear:()=>{},send:(id,text)=>{seq=id;request=JSON.parse(text)}})
+ const value=examplePassports(),raw=JSON.stringify(value)
+ for(const invalid of [raw+'x',raw+raw,JSON.stringify(raw),'{"schema":1,'+raw.slice(1),
+   raw.replace('"cores":4','"cores":4,"cores":4'),raw.replace('"cores":4','"cores":4.0'),
+   ' '.repeat(131072)+raw]){
+  const result=broker.freshRead('serverPassports',null,16000)
+  broker.answer(seq,invalid)
+  await assert.rejects(result)
+ }
+ const result=broker.freshRead('serverPassports',null,16000)
+ assert.deepEqual(request,{op:'serverPassports',method:'GET',body:null,_queueTimeoutMs:16000})
+ broker.answer(seq,JSON.stringify(value,null,2))
+ assert.deepEqual(await result,value)
 })
