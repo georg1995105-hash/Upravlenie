@@ -12,13 +12,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Verify the exact reviewed candidate and bundle public UI
         shell: bash
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(git rev-parse HEAD^)" = 'eee6de68417c588d2306ce2874464ab6c6d21927'
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/reconnect-ui.yml'
+          test "$(git rev-parse HEAD^^)" = 'eee6de68417c588d2306ce2874464ab6c6d21927'
+          test "$(git diff --name-only HEAD^^ HEAD)" = '.github/workflows/reconnect-ui.yml'
           npm --prefix management ci --ignore-scripts --no-audit --no-fund
           bash android/build.sh --bundle-only
       - name: Read-only receipt through a completely synthetic bridge
