@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
     // volatile capture cannot see a future epoch during a closed→open transition.
     private volatile long publishedBridgeEpoch=EntryVisibilityPolicy.CLOSED_BRIDGE_EPOCH;
     private void closeBridgeGate(){
-        repair.clearEvidence();
+        repair.clearEvidence();roles.clearShowing();
         if(EntryVisibilityPolicy.bridgePublished(publishedBridgeEpoch)){
             publishedBridgeEpoch=EntryVisibilityPolicy.CLOSED_BRIDGE_EPOCH;requestEpoch++;
             final HttpsURLConnection pending=passportConnection;
@@ -74,6 +74,8 @@ public final class MainActivity extends Activity {
                 if(!plan.fresh()||!repair.registryClear()||!new ServiceRepair.Link(plan).matches(ServiceRepair.Link.load(prefs())))throw new NotSent();
             }catch(Exception e){throw new NotSent();}
         }
+        RoleApproval.Call role=roleDispatch.get();
+        if(role!=null){try{role.guard(prefs(),roles.mutationsClear());}catch(Exception e){throw new NotSent();}}
         RequestQueuePolicy.Ticket ticket=executionTicket.get();
         if(ticket==null||!ticket.canStart(SystemClock.elapsedRealtime(),requestEpoch,bridgeAllowed(ticket.epoch)))
             throw new NotSent();
@@ -201,14 +203,14 @@ public final class MainActivity extends Activity {
         web.setVisibility(View.VISIBLE);web.setAlpha(1f);curtain.setVisibility(View.GONE);
         getWindow().setStatusBarColor(normalTop);getWindow().setNavigationBarColor(normalBottom);
         openBridgeGate();
-        if(repair.showing!=null)web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        repair.resumedOwner();
+        if(repair.showing!=null||roles.showing!=null)web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        repair.resumedOwner();roles.resumedOwner();
         if(web.getUrl()!=null)notifyEntryLockChanged();
         if(web.getUrl()==null)web.loadUrl(HOME+pending);
         else if(!pending.isEmpty())web.evaluateJavascript("location.hash="+JSONObject.quote(pending),null);
         pending="";
     }
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);repair.abandon();readLink(i);if(unlocked)updatePresentation();}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);repair.abandon();roles.abandon();readLink(i);if(unlocked)updatePresentation();}
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private void makeCurtain(FrameLayout root){
         // All translucent decoration sits ABOVE the opaque theme-owned cover,
@@ -435,7 +437,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int r,int result,Intent i){
         super.onActivityResult(r,result,i);
-        if(repair.result(r,result))return;
+        if(repair.result(r,result)||roles.result(r,result))return;
         if(EntryVisibilityPolicy.legacyResultMatches(verifying,credentialInFlight,
                 r,legacyRequestCode,legacyRequestGeneration,generation)){
             long id=legacyRequestGeneration;clearLegacyRequest();
@@ -454,25 +456,28 @@ public final class MainActivity extends Activity {
                 EntryVisibilityPolicy.lossTime(softFocusLostAt,SystemClock.elapsedRealtime()));
         clearSoftFocusLoss();unlocked=false;requestEpoch++;maskContent();
     }
-    @Override public void onBackPressed(){if(repair.showing!=null){repair.dismiss("Запуск отменён.");return;}if(!unlocked){finish();return;}web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
-    @Override protected void onDestroy(){repair.abandon();closeBridgeGate();clearSoftFocusLoss();clearChallenge();requestEpoch++;queue.shutdownNow();summaryReader.shutdownNow();passportWatch.shutdown();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
+    @Override public void onBackPressed(){if(roles.showing!=null){roles.dismiss("Допуск роли отменён.");return;}if(repair.showing!=null){repair.dismiss("Запуск отменён.");return;}if(!unlocked){finish();return;}web.evaluateJavascript("window.goBack && window.goBack()",v->{if(!"true".equals(v))finish();});}
+    @Override protected void onDestroy(){repair.abandon();roles.abandon();closeBridgeGate();clearSoftFocusLoss();clearChallenge();requestEpoch++;queue.shutdownNow();summaryReader.shutdownNow();passportWatch.shutdown();web.removeJavascriptInterface("Device");web.destroy();super.onDestroy();}
     private static String base(byte[] data){return Base64.encodeToString(data,Base64.NO_WRAP);}
     private Object execute(String request) throws Exception{
         guardBeforeSend();
         if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);
+        JSONObject msg=new JSONObject(request);
+        boolean nativeRole=RoleApproval.reserved(msg.optString("op"));
+        if(nativeRole&&(roleDispatch.get()==null||!roleDispatch.get().matches(msg)))throw new NotSent();
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         if(!ks.containsAlias(ALIAS)){
+            if(nativeRole)throw new NotSent();
             KeyPairGenerator gen=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
             gen.initialize(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_SIGN).setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256).build());
             gen.generateKeyPair();
         }
-        JSONObject msg=new JSONObject(request);
         byte[] body=signedPacket(ks,msg);
         HttpsURLConnection c=(HttpsURLConnection)new URL(ENDPOINT).openConnection();
         c.setRequestMethod("POST");c.setDoOutput(true);c.setInstanceFollowRedirects(false);
         boolean passport="serverPassports".equals(msg.optString("op")) || "serviceRepairAvailability".equals(msg.optString("op"));
         boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op")) || "paymentReview".equals(msg.optString("op"));
-        boolean nativeRepair=ServiceRepair.reserved(msg.optString("op"));
+        boolean nativeRepair=ServiceRepair.reserved(msg.optString("op"))||nativeRole;
         if(ServiceRepair.EXECUTE.equals(msg.optString("op"))&&repairDispatch.get()==null)throw new NotSent();
         c.setConnectTimeout(summary?3500:8000);c.setReadTimeout(summary?6000:20000);
         c.setRequestProperty("Content-Type","application/json");
@@ -645,6 +650,7 @@ public final class MainActivity extends Activity {
     }
     private ArchiveFence archives(){return new ArchiveFence(getNoBackupFilesDir());}
     private final RepairFlow repair=new RepairFlow();
+    private final RoleFlow roles=new RoleFlow();
     private interface RepairResponse { void accept(String text); }
 
     /**
@@ -693,7 +699,7 @@ public final class MainActivity extends Activity {
             }catch(Exception e){return "!";}
         }
         private boolean registryClear(){
-            return prefs().getString(OperationHistory.REGISTRY,"").isEmpty();
+            return prefs().getString(OperationHistory.REGISTRY,"").isEmpty()&&!roles.blocksOtherMutations();
         }
         private void prepare(String row,String revision,long passport){
             if(busy||showing!=null||challengePlan!=null||approved!=null||!onServers())return;
@@ -863,6 +869,212 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private final class RoleFlow {
+        private volatile RoleApproval.Card showing,challengeCard,approved;
+        private volatile RoleApproval.Status last;
+        private int credentialCode=-1;
+        private long approvalTime;
+        private ScrollView sheet;
+        private volatile boolean busy;
+        private volatile String notice="";
+        private final Runnable expire=()->{
+            if(showing!=null){
+                if(showing.fresh())tick();
+                else dismiss("Срок допуска роли истёк. Действия не отправлены.");
+            }
+        };
+        private void tick(){entryHandler.postDelayed(expire,500);}
+        private boolean onTarget(String prep){
+            return RoleApproval.preparation(prep)&&!"new".equals(prep)&&(HOME+"#servers/"+prep).equals(web.getUrl());
+        }
+        private boolean onServersPage(){
+            String url=web.getUrl(),prefix=HOME+"#servers/";
+            return (HOME+"#servers").equals(url)||url!=null&&url.startsWith(prefix)&&RoleApproval.preparation(url.substring(prefix.length()));
+        }
+        private boolean blocksOtherMutations(){
+            return busy||showing!=null||challengeCard!=null||approved!=null||prefs().contains(RoleApproval.PENDING);
+        }
+        private boolean mutationsClear(){
+            try{
+                return prefs().getString(OperationHistory.REGISTRY,"").isEmpty()&&!repair.busy
+                    &&repair.showing==null&&repair.challengePlan==null&&repair.approved==null
+                    &&ServiceRepair.Link.load(prefs())==null;
+            }catch(Exception e){return false;}
+        }
+        private void changed(){
+            if(bridgeAllowedOnMain(publishedBridgeEpoch))
+                web.evaluateJavascript("window.dispatchEvent(new Event('roleApprovalChanged'))",null);
+        }
+        private void finished(String text){busy=false;notice=text;changed();}
+        private void clearShowing(){
+            if(showing!=null)dismiss("Подтверждение роли закрыто. Действие не отправлено.");
+        }
+        private void abandon(){clearShowing();challengeCard=null;approved=null;credentialCode=-1;}
+        private String visibleState(){
+            try{
+                RoleApproval.Link saved=RoleApproval.Link.load(prefs());
+                JSONObject view=new JSONObject().put("busy",busy).put("notice",notice).put("pending",saved!=null);
+                if(saved!=null){
+                    view.put("ref",saved.id.substring(0,12));
+                    RoleApproval.Status result=last;
+                    if(result!=null&&saved.matches(result.link))
+                        view.put("approvalStatus",result.approval).put("operationStatus",result.operation)
+                            .put("verified",result.verified());
+                    else view.put("operationStatus","UNRESOLVED").put("verified",false);
+                }
+                return view.toString();
+            }catch(Exception e){return "!";}
+        }
+        private void inspect(String prep){
+            if(busy||showing!=null||challengeCard!=null||approved!=null||!onTarget(prep))return;
+            try{
+                if(!hasCredential()||!mutationsClear()||RoleApproval.Link.load(prefs())!=null){
+                    finished("Сначала сверьте незавершённое действие и системную защиту.");return;
+                }
+                busy=true;last=null;notice="Запрашиваем отдельный допуск роли…";changed();
+                post(RoleApproval.Call.offer(prep),raw->{
+                    try{
+                        RoleApproval.Card card=new RoleApproval.Card(raw,prep);
+                        if(!onTarget(prep)||!mutationsClear()||RoleApproval.Link.load(prefs())!=null)throw new IOException();
+                        if(card.offered())present(card);
+                        else{
+                            RoleApproval.Link link=new RoleApproval.Link(card);
+                            if(!link.saveNew(prefs()))throw new IOException();
+                            // Already accepted consent is not a new confirmation.
+                            query(link);
+                        }
+                    }catch(Exception ignored){finished("Допуск роли недоступен. Подготовка VPS не изменена.");}
+                });
+            }catch(Exception ignored){finished("Не удалось получить отдельный допуск роли.");}
+        }
+        private void present(RoleApproval.Card card){
+            showing=card;busy=false;notice="";
+            FrameLayout root=(FrameLayout)web.getParent();
+            sheet=new ScrollView(MainActivity.this);
+            sheet.setFillViewport(true);sheet.setBackgroundColor(protectedTop);
+            sheet.setClickable(true);sheet.setFilterTouchesWhenObscured(true);
+            LinearLayout content=new LinearLayout(MainActivity.this);
+            content.setOrientation(LinearLayout.VERTICAL);content.setGravity(Gravity.CENTER_VERTICAL);
+            content.setPadding(dp(24),dp(28),dp(24),dp(28));
+            boolean install="install".equals(card.intent);
+            repair.line(content,install?"Допуск установки роли":"Допуск отвязки роли",23);
+            repair.line(content,"Пассивный MONITOR · "+card.host,17);
+            repair.line(content,"Отпечаток хоста\n"+card.fingerprint,13).setTypeface(android.graphics.Typeface.MONOSPACE);
+            repair.line(content,"Ревизия источника\n"+card.revision,13).setTypeface(android.graphics.Typeface.MONOSPACE);
+            repair.line(content,"SHA-256 источника\n"+card.source,13).setTypeface(android.graphics.Typeface.MONOSPACE);
+            repair.line(content,install?"Установка, регистрация и проверка этой роли. Это отдельное согласие, не подготовка VPS.":"Отзыв допуска, остановка и отвязка только этой роли. VPS у хостера не удаляется.",16);
+            repair.line(content,"Согласие не подтверждает результат операции. Повтор записи автоматически не выполняется.",15);
+            String until=android.text.format.DateFormat.format("HH:mm:ss",card.expires*1000).toString();
+            repair.line(content,"План "+card.hash+"\nДо "+until,13);
+            repair.action(content,"Подтвердить в Android").setOnClickListener(v->authenticate(card));
+            repair.action(content,"Отмена").setOnClickListener(v->dismiss("Допуск роли отменён."));
+            sheet.addView(content,new ScrollView.LayoutParams(-1,-2));
+            web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            root.addView(sheet,root.indexOfChild(curtain),new FrameLayout.LayoutParams(-1,-1));
+            sheet.requestFocus();tick();
+        }
+        private void dismiss(String text){
+            showing=null;entryHandler.removeCallbacks(expire);
+            if(sheet!=null&&sheet.getParent()!=null)((ViewGroup)sheet.getParent()).removeView(sheet);
+            sheet=null;
+            if(bridgeAllowedOnMain(publishedBridgeEpoch)&&repair.showing==null)
+                web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            finished(text);
+        }
+        private void authenticate(RoleApproval.Card card){
+            if(showing!=card||!card.fresh()||!bridgeAllowedOnMain(publishedBridgeEpoch)||!onTarget(card.prep)){
+                dismiss("План роли больше не действует.");return;
+            }
+            try{
+                if(!hasCredential()||!mutationsClear()||RoleApproval.Link.load(prefs())!=null)throw new IOException();
+                Intent auth=getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent(
+                    "Подтвердите допуск роли",card.host+" · план "+card.hash.substring(0,12));
+                if(auth==null)throw new IOException();
+                int code=reserveLegacyRequest();if(code<0)throw new IOException();
+                dismiss("");credentialCode=code;challengeCard=card;
+                maskContent();startActivityForResult(auth,code);
+            }catch(Exception e){
+                challengeCard=null;credentialCode=-1;dismiss("Системное подтверждение недоступно.");updatePresentation();
+            }
+        }
+        private boolean result(int code,int outcome){
+            if(challengeCard==null||credentialCode!=code)return false;
+            RoleApproval.Card card=challengeCard;challengeCard=null;credentialCode=-1;
+            if(outcome==RESULT_OK&&card.fresh()&&hasCredential()&&onTarget(card.prep)&&!isFinishing()&&!isDestroyed()){
+                approved=card;approvalTime=SystemClock.elapsedRealtime();grantOnResume=true;grantAt=approvalTime;
+            }else notice="Допуск роли не подтверждён. Повтор не выполнялся.";
+            updatePresentation();return true;
+        }
+        private void resumedOwner(){
+            RoleApproval.Card card=approved;if(card==null)return;approved=null;
+            try{
+                if(busy||!onTarget(card.prep)||!pending.isEmpty()||!hasCredential()||!mutationsClear()||
+                   !EntryVisibilityPolicy.freshGrant(true,approvalTime,SystemClock.elapsedRealtime())||!card.fresh())
+                    throw new IOException();
+                RoleApproval.Link link=new RoleApproval.Link(card);
+                RoleApproval.Call call=RoleApproval.Call.approve(card,link);
+                if(!link.saveNew(prefs()))throw new IOException();
+                busy=true;notice="Согласие отправляется. Результат ещё не подтверждён…";changed();
+                post(call,raw->{
+                    // Even an accepted consent response isn't role completion.
+                    try{
+                        if(card.approvedReply(new RoleApproval.Card(raw,card.prep)))
+                            notice="Согласие принято. Сверяем историческую квитанцию…";
+                    }catch(Exception ignored){}
+                    try{query(link);}catch(Exception e){finished("Сверьте тот же план. Повторной отправки не будет.");}
+                });
+            }catch(Exception e){finished("Допуск роли не отправлен. Сверьте сохранённое состояние.");}
+        }
+        private void refresh(){
+            if(busy||showing!=null||challengeCard!=null||approved!=null||!onServersPage())return;
+            try{
+                RoleApproval.Link link=RoleApproval.Link.load(prefs());
+                if(link==null){changed();return;}
+                query(link);
+            }catch(Exception e){finished("Сохранённая ссылка роли не подтверждена. Новые действия заблокированы.");}
+        }
+        private void query(RoleApproval.Link link)throws Exception{
+            busy=true;notice="Сверяем состояние по прежнему плану…";changed();
+            post(RoleApproval.Call.status(link),raw->{
+                try{
+                    RoleApproval.Status status=new RoleApproval.Status(raw,link);
+                    if(!link.matches(RoleApproval.Link.load(prefs())))throw new IOException();
+                    last=status;
+                    finished(status.verified()?"Историческая квитанция CONTROL подтверждена. Это не проверка текущего здоровья.":
+                        "HOLD".equals(status.operation)?"Операция удержана. Повтор записи заблокирован.":
+                        "APPROVED".equals(status.approval)?"Согласие принято. Результат роли ещё не подтверждён.":
+                        "Итог роли недоступен. Новый запуск не выполняется.");
+                }catch(Exception e){finished("Статус роли недоступен. Сохранён прежний идентификатор; повтора не будет.");}
+            });
+        }
+        private void closeVerified(){
+            if(busy||!onServersPage())return;
+            try{
+                RoleApproval.Link link=RoleApproval.Link.load(prefs());
+                if(link==null||!link.clearVerified(prefs(),last))throw new IOException();
+                last=null;finished("Проверка подтверждённой операции завершена.");
+            }catch(Exception e){finished("Нет точной подтверждённой квитанции. Сохранённая ссылка остаётся.");}
+        }
+        private void post(RoleApproval.Call call,RepairResponse callback)throws Exception{
+            final long epoch=publishedBridgeEpoch;
+            if(!bridgeAllowedOnMain(epoch))throw new IOException();
+            final RequestQueuePolicy.Ticket ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),
+                    RequestQueuePolicy.DEFAULT_MS,epoch,false);
+            queue.execute(()->{
+                String data=null;executionTicket.set(ticket);roleDispatch.set(call);
+                try{guardBeforeSend();data=execute(call.payload).toString();}
+                catch(Exception ignored){}finally{roleDispatch.remove();executionTicket.remove();}
+                final String reply=data;
+                runOnUiThread(()->{
+                    if(!bridgeAllowedOnMain(epoch))finished("Сверьте состояние после входа. Повторной отправки не будет.");
+                    else callback.accept(reply);
+                });
+            });
+        }
+    }
+
+    private final ThreadLocal<RoleApproval.Call> roleDispatch=new ThreadLocal<>();
+
     private final ThreadLocal<ServiceRepair.Plan> repairDispatch=new ThreadLocal<>();
 
     void closeEvents(long stale){
@@ -934,11 +1146,32 @@ public final class MainActivity extends Activity {
                 if(bridgeAllowedOnMain(epoch))repair.refresh();
             });
         }
+        @JavascriptInterface public String roleApprovalView(){
+            return bridgeAllowed(publishedBridgeEpoch)?roles.visibleState():"!";
+        }
+        @JavascriptInterface public void inspectRole(String preparationId){
+            final long epoch=publishedBridgeEpoch;
+            if(bridgeAllowed(epoch))runOnUiThread(()->{
+                if(bridgeAllowedOnMain(epoch))roles.inspect(preparationId);
+            });
+        }
+        @JavascriptInterface public void reconcileRole(){
+            final long epoch=publishedBridgeEpoch;
+            if(bridgeAllowed(epoch))runOnUiThread(()->{
+                if(bridgeAllowedOnMain(epoch))roles.refresh();
+            });
+        }
+        @JavascriptInterface public void closeVerifiedRole(){
+            final long epoch=publishedBridgeEpoch;
+            if(bridgeAllowed(epoch))runOnUiThread(()->{
+                if(bridgeAllowedOnMain(epoch))roles.closeVerified();
+            });
+        }
         @JavascriptInterface public String archivePending(){
             return unlocked?archives().pending():"!";
         }
         @JavascriptInterface public String armArchive(String id,String revision,String proof,String identity,long expiry){
-            if(!bridgeAllowed(publishedBridgeEpoch))return "!";
+            if(!bridgeAllowed(publishedBridgeEpoch)||roles.blocksOtherMutations())return "!";
             return archives().arm(id,revision,proof,identity,expiry);
         }
         @JavascriptInterface public boolean matchesArchive(String tag,String identity){
@@ -1075,7 +1308,7 @@ public final class MainActivity extends Activity {
                     String before=prior.getString("outcome"),after=next.getString("outcome");
                     if(("COMMITTED".equals(before)||"ROLLED_BACK".equals(before))&&!before.equals(after))return false;
                     if("HOLD".equals(before)&&"UNKNOWN".equals(after))return false;
-                }else if(!"UNKNOWN".equals(next.getString("outcome"))||next.getInt("schema")!=2)return false;
+                }else if(roles.blocksOtherMutations()||!"UNKNOWN".equals(next.getString("outcome"))||next.getInt("schema")!=2)return false;
                 return prefs().edit().putString("control.registry.pending.v1",next.toString()).commit();
             }catch(JSONException | RuntimeException failure){return false;}
         }
@@ -1202,7 +1435,7 @@ public final class MainActivity extends Activity {
                 String method=msg.optString("method","GET");
                 if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
                 String operation=msg.optString("op");
-                if(!(msg.opt("op") instanceof String)||ServiceRepair.reserved(operation)||
+                if(!(msg.opt("op") instanceof String)||ServiceRepair.reserved(operation)||RoleApproval.reserved(operation)||
                         operation.toLowerCase(java.util.Locale.ROOT).contains("healthevents"))throw new NotSent();
                 availability=ServiceRepair.AVAILABILITY.equals(operation);
                 passport="serverPassports".equals(operation) || "serviceRepairAvailability".equals(operation);

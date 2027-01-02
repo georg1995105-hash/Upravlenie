@@ -984,6 +984,54 @@ function PreparedInventory({rows,enabled,canEnroll,needle,nowSec,busy,archiveReq
  </section>
 }
 
+type NativeRoleBridge = {
+ roleApprovalView:()=>string
+ inspectRole:(preparationId:string)=>void
+ reconcileRole:()=>void
+ closeVerifiedRole:()=>void
+}
+type NativeRoleState = {pending:boolean,busy:boolean,notice:string,invalid?:boolean,ref?:string,
+ approvalStatus?:string,operationStatus?:string,verified?:boolean}
+function nativeRoleBridge():NativeRoleBridge|null{
+ const d=window.Device as unknown as Partial<NativeRoleBridge>|undefined
+ return d&&typeof d.roleApprovalView==='function'&&typeof d.inspectRole==='function'&&
+  typeof d.reconcileRole==='function'&&typeof d.closeVerifiedRole==='function'?d as NativeRoleBridge:null
+}
+function readNativeRole():NativeRoleState{
+ const d=nativeRoleBridge()
+ if(!d)return {pending:false,busy:false,notice:''}
+ try{
+  const v=JSON.parse(d.roleApprovalView())
+  if(typeof v.pending!=='boolean'||typeof v.busy!=='boolean'||typeof v.notice!=='string')throw new Error()
+  return v
+ }catch{return {pending:true,busy:false,invalid:true,notice:'Сохранённое состояние роли не подтверждено.'}}
+}
+function RoleApprovalPanel({item,disabled,statusDisabled}:{item:Vps|null,disabled:boolean,statusDisabled:boolean}){
+ const [state,setState]=useState<NativeRoleState>(readNativeRole)
+ useEffect(()=>{
+  const update=()=>setState(readNativeRole())
+  const events=['roleApprovalChanged','entryLockChanged','hashchange']
+  events.forEach(e=>window.addEventListener(e,update))
+  update()
+  return()=>events.forEach(e=>window.removeEventListener(e,update))
+ },[])
+ const d=nativeRoleBridge()
+ const eligible=!!item&&item.mode==='safe'&&item.state==='ready'&&item.archived!==true&&idPattern.test(item.id)
+ if(!d||(!eligible&&!state.pending))return null
+ return <div className="card stack">
+  <b>Допуск роли MONITOR</b>
+  {state.notice&&<small role="status">{state.notice}</small>}
+  {state.pending?<>
+   <small>{state.invalid?'Новые действия заблокированы до проверки сохранённой ссылки.':
+    state.verified?'Историческая квитанция подтверждена. Текущее здоровье роли проверяется отдельно.':
+    state.approvalStatus==='APPROVED'?'Согласие принято, итог операции ещё не подтверждён.':
+     'Сверяем прежний план без повторной отправки.'}</small>
+   {!state.invalid&&<button type="button" className="small" disabled={state.busy||statusDisabled} onClick={()=>d.reconcileRole()}>Сверить состояние роли</button>}
+   {state.verified&&<button type="button" className="small" disabled={state.busy} onClick={()=>d.closeVerifiedRole()}>Закрыть проверку</button>}
+  </>:eligible&&<button type="button" className="small" disabled={disabled||state.busy} onClick={()=>d.inspectRole(item!.id)}>Проверить допуск роли</button>}
+ </div>
+}
+
 export function Servers({route}: {route?: string}) {
  const [snapshot, setSnapshot] = useState<Status | null>(null)
  const [loadedScope, setLoadedScope] = useState<string | null>(null)
@@ -1485,6 +1533,8 @@ export function Servers({route}: {route?: string}) {
   {item&&archivePending.has(item.id)&&<p role="status">Архивирование не подтверждено. Действия с записью заблокированы до проверки CONTROL.</p>}
   {item&&<ServerDetail key={item.id} item={item} disabled={!ready||busy||archivePending.has(item.id)} busy={busy} act={act} reload={refresh}
    archiveAllowed={archiveAllowed} archive={()=>archiveEnrollment(item)} registerAllowed={registerAllowed} register={()=>openRegister(item)} registerState={registerState} registerReason={registerReason}/>}
+  {(!route||item)&&<RoleApprovalPanel item={item||null} disabled={!ready||busy||archivePending.size>0||!!pendingValue||!!nativeChoice||offline}
+      statusDisabled={busy||offline}/>}
   {route&&route!=='new'&&!item&&ready&&!archivePending.has(route)&&<p>Запись подготовки отсутствует в текущем списке CONTROL.</p>}
   {!route&&<>
    <label className="field serverSearch"><Search size={17} aria-hidden="true"/><input type="search" aria-label="Поиск серверов" placeholder="Поиск по названию или IP" value={search} onChange={e=>setSearch(e.target.value)}/></label>
