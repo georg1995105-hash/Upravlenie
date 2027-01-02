@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Disposable Android 17: native typed-role consent; never connect a real endpoint."""
 import hashlib
+import itertools
 import os
 import re
 import secrets
@@ -19,10 +20,18 @@ activity='pro.veor.upravlenie.MainActivity'
 def adb(*args,timeout=20):
     return sp.check_output(['adb',*map(str,args)],timeout=timeout)
 def shell(*args):return adb('shell',*args).decode().strip()
+serial=itertools.count()
 def nodes():
-    name='/data/local/tmp/role-ui.xml'
-    adb('shell','uiautomator','dump',name,timeout=25)
-    return list(ET.fromstring(adb('exec-out','cat',name)).iter('node'))
+    # A failed uiautomator dump must not reuse a previous credential/app tree.
+    name='/data/local/tmp/role-ui-'+str(next(serial))+'.xml'
+    try:
+        result=adb('shell','uiautomator','dump',name,timeout=18).decode(errors='replace')
+        if 'dumped to:' not in result or name not in result or 'ERROR' in result:
+            raise OSError('no current UI hierarchy')
+        return list(ET.fromstring(adb('exec-out','cat',name)).iter('node'))
+    finally:
+        try:adb('shell','rm','-f',name)
+        except sp.SubprocessError:pass
 def labels(n):return (n.get('text',''),n.get('content-desc',''))
 def locate(text,*,prefix=False):
     for n in nodes():
@@ -34,7 +43,7 @@ def await_label(text,*,prefix=False,seconds=50):
         try:
             n=locate(text,prefix=prefix)
             if n is not None:return n
-        except (sp.SubprocessError,ET.ParseError):pass
+        except (sp.SubprocessError,ET.ParseError,OSError):pass
         time.sleep(.35)
     print_safe_labels();raise AssertionError('missing label '+text)
 def point(n,*,native=False):
@@ -50,18 +59,21 @@ def reach(text,*,prefix=False,native=False):
         try:
             n=locate(text,prefix=prefix)
             if n is not None and point(n,native=native):return
-        except (sp.SubprocessError,ET.ParseError):pass
+        except (sp.SubprocessError,ET.ParseError,OSError):pass
         shell('input','swipe',210,705,210,345,380)
         time.sleep(.35)
     print_safe_labels();raise AssertionError('cannot tap '+text)
 def present(text):
-    return locate(text) is not None
+    for _ in range(3):
+        try:return locate(text) is not None
+        except (sp.SubprocessError,ET.ParseError,OSError):time.sleep(.35)
+    raise AssertionError('current UI hierarchy unavailable')
 def print_safe_labels():
     # Only disposable app text; never print system credential screen.
     try:
         visible=[v[:150] for n in nodes() if n.get('package')==package for v in labels(n) if v]
         print('ROLE_FIXTURE_APP_LABELS',visible[:40],flush=True)
-    except (sp.SubprocessError,ET.ParseError):pass
+    except (sp.SubprocessError,ET.ParseError,OSError):pass
 
 assert adb('emu','avd','name').decode().splitlines()[0]=='HealthPhone'
 assert '1' in [shell('getprop',k) for k in ('ro.kernel.qemu','ro.boot.qemu')]
@@ -80,24 +92,58 @@ def silent(args,timeout):
     try:return sp.run(args,stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=timeout).returncode
     except sp.TimeoutExpired:raise AssertionError('credential timeout') from None
 assert silent(['adb','shell','locksettings','set-pin',pin],20)==0
-def credential():
-    limit=time.monotonic()+50
+def focus_component():
+    # Log only the focused package/class, never system credential hierarchy.
+    raw=shell('dumpsys','window')
+    for line in raw.splitlines():
+        if 'mCurrentFocus=' not in line:continue
+        matched=re.search(r'\bu\d+\s+([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+)',line)
+        if matched:return matched.group(1)
+    return ''
+def known_pin_component(component):
+    if '/' not in component:return False
+    pkg,cls=component.split('/',1)
+    if cls.startswith('.'):cls=pkg+cls
+    return pkg=='com.android.settings' and cls in {
+        'com.android.settings.password.ConfirmLockPassword',
+        'com.android.settings.password.ConfirmLockPassword$InternalActivity'}
+def process_ids():
+    result=sp.run(['adb','shell','pidof',package],stdout=sp.PIPE,stderr=sp.DEVNULL,text=True,timeout=15)
+    return result.stdout.strip().split() if result.returncode==0 else []
+def credential(cold=False):
+    limit=time.monotonic()+70
     while time.monotonic()<limit:
         try:
+            focused=focus_component()
+            try:current=nodes()
+            except (sp.SubprocessError,ET.ParseError,OSError):current=[]
             found=any(n.get('package') in {'com.android.systemui','com.android.settings'} and
                 (n.get('password')=='true' or n.get('class')=='android.widget.EditText' or
                  n.get('resource-id','').endswith('/pinEntry') or
-                 any(v.startswith('Подтвердите') for v in labels(n))) for n in nodes())
-            if found:
+                 any(v.startswith('Подтвердите') for v in labels(n))) for n in current)
+            # Never mistake an already visible protected app for a cold PIN
+            # challenge. A new process must prove actual owner authentication.
+            if cold and focused.startswith(package+'/') and any(
+                n.get('package')==package and 'Управление серверами' in labels(n) for n in current):
+                raise AssertionError('protected home visible before cold owner credential')
+            if found or known_pin_component(focused):
+                actual=focus_component()
+                if actual and not actual.startswith(('com.android.settings/','com.android.systemui/')):continue
+                if not found and not known_pin_component(actual):continue
+                print('ROLE_FIXTURE_CREDENTIAL_FOCUS',actual or 'fresh system credential nodes',flush=True)
                 assert silent(['adb','shell','input','keyevent',*['KEYCODE_'+d for d in pin],'KEYCODE_ENTER'],15)==0
                 time.sleep(1)
                 return
-        except (sp.SubprocessError,ET.ParseError):pass
-        time.sleep(.5)
+        except (sp.SubprocessError,ET.ParseError,OSError):pass
+        time.sleep(.35)
+    try:print('ROLE_FIXTURE_CREDENTIAL_TIMEOUT_FOCUS',focus_component(),'pid_count',len(process_ids()),flush=True)
+    except (sp.SubprocessError,OSError):pass
+    print_safe_labels()
     raise AssertionError('native credential prompt missing')
 def open_app():
-    adb('shell','am','start','-W','-n',package+'/'+activity,timeout=30)
-    credential()
+    output=adb('shell','am','start','-W','-n',package+'/'+activity,timeout=30).decode(errors='replace')
+    print('ROLE_FIXTURE_LAUNCH',[x.strip() for x in output.splitlines() if x.startswith(('Status:','Activity:','WaitTime:'))],flush=True)
+    credential(cold=True)
     await_label('Управление серверами')
 def servers():
     reach('Управление серверами')
@@ -125,6 +171,10 @@ await_label('Сверить состояние роли')
 assert not present('Закрыть проверку')
 print('ROLE_FIXTURE_LOST_ACK_UNRESOLVED',flush=True)
 shell('am','force-stop',package)
+until=time.monotonic()+12
+while process_ids() and time.monotonic()<until:time.sleep(.25)
+assert not process_ids(),'disposable owner process did not stop'
+print('ROLE_FIXTURE_COLD_PROCESS_STOPPED',flush=True)
 open_app()
 servers()
 reach('Сверить состояние роли')
