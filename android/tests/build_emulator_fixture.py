@@ -260,6 +260,20 @@ if __name__ == "__main__":
         handlers=handlers.replace('FORECAST_DATA',json.dumps(sample,ensure_ascii=False))
         STUB='    private boolean expenseRetry;\n'+(ROOT/'android/tests/synthetic_repair.java.txt').read_text()+STUB.replace('            case "login":',handlers+'            case "login":')
     if role_test:
+        # A detail route requests GET {workflowId}; the ordinary archive fixture
+        # only answers GET null. Preserve exact scope, not an unscoped fallback.
+        marker='            case "vpsWorkflowStatus": {'
+        assert STUB.count(marker)==1
+        scoped=marker+'''
+                if(fixtureVps==null && "GET".equals(request.optString("method")) && body!=null){
+                    if(body.length()!=1||!QA_ARCHIVE.equals(body.optString("workflowId")))
+                        throw new JSONException("unexpected scoped role fixture");
+                    if(!prefs().edit().putBoolean("fixture.roleScoped",true).commit())
+                        throw new JSONException("cannot persist scoped read");
+                    return archiveFixture();
+                }
+'''
+        STUB=STUB.replace(marker,scoped,1)
         role_handlers='            case "roleOffer":\n            case "roleApprove":\n            case "roleStatus": return roleFixture(op,request,body);\n'
         assert STUB.count('            case "login":')==1
         STUB=(ROOT/'android/tests/synthetic_role.java.txt').read_text()+STUB.replace('            case "login":',role_handlers+'            case "login":')

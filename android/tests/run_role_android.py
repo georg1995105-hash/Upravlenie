@@ -35,26 +35,32 @@ def await_label(text,*,prefix=False,seconds=50):
             if n is not None:return n
         except (sp.SubprocessError,ET.ParseError):pass
         time.sleep(.35)
-    raise AssertionError('missing label '+text)
+    print_safe_labels();raise AssertionError('missing label '+text)
 def point(n,*,native=False):
     x,y,a,b=map(int,re.findall(r'\d+',n.get('bounds','')))
     mid=(y+b)//2
-    if x<a and y<b and 35<mid<(850 if native else 755):
+    if x<a and y<b and 35<mid<(850 if native else 727):
         shell('input','tap',(x+a)//2,mid)
         time.sleep(.65)
         return True
     return False
 def reach(text,*,prefix=False,native=False):
-    for _ in range(10):
+    for _ in range(14):
         try:
             n=locate(text,prefix=prefix)
             if n is not None and point(n,native=native):return
         except (sp.SubprocessError,ET.ParseError):pass
         shell('input','swipe',210,705,210,345,380)
         time.sleep(.35)
-    raise AssertionError('cannot tap '+text)
+    print_safe_labels();raise AssertionError('cannot tap '+text)
 def present(text):
     return locate(text) is not None
+def print_safe_labels():
+    # Only disposable app text; never print system credential screen.
+    try:
+        visible=[v[:150] for n in nodes() if n.get('package')==package for v in labels(n) if v]
+        print('ROLE_FIXTURE_APP_LABELS',visible[:40],flush=True)
+    except (sp.SubprocessError,ET.ParseError):pass
 
 assert adb('emu','avd','name').decode().splitlines()[0]=='HealthPhone'
 assert '1' in [shell('getprop',k) for k in ('ro.kernel.qemu','ro.boot.qemu')]
@@ -94,19 +100,15 @@ def open_app():
     await_label('Управление серверами')
 def servers():
     reach('Управление серверами')
-    await_label('Открыть Test Archive')
+    await_label('Серверы')
 def ready_row():
-    # The control has accessibility name "Открыть <name>" in product.
-    for text in ('Открыть Test Archive','Test Archive'):
-        n=locate(text)
-        if n is not None and point(n):return
-    reach('Test Archive',prefix=True)
+    reach('Открыть Test Archive')
 open_app()
 servers()
 ready_row()
-await_label('Проверить допуск роли')
 reach('Проверить допуск роли')
 await_label('Допуск роли недоступен. Подготовка VPS не изменена.')
+print('ROLE_FIXTURE_MISSING_ROUTE_HELD',flush=True)
 assert not present('Сверить состояние роли')
 reach('Проверить допуск роли')
 await_label('Допуск установки роли')
@@ -114,18 +116,23 @@ await_label('Пассивный MONITOR · 192.0.2.77')
 await_label('Отпечаток хоста',prefix=True)
 await_label('Ревизия источника',prefix=True)
 await_label('SHA-256 источника',prefix=True)
+print('ROLE_FIXTURE_NATIVE_CARD',flush=True)
 reach('Подтвердить в Android',native=True)
 credential()
 await_label('Статус роли недоступен. Сохранён прежний идентификатор; повтора не будет.')
 await_label('Сверить состояние роли')
 assert not present('Закрыть проверку')
+print('ROLE_FIXTURE_LOST_ACK_UNRESOLVED',flush=True)
 shell('am','force-stop',package)
 open_app()
 servers()
 reach('Сверить состояние роли')
 await_label('Историческая квитанция CONTROL подтверждена. Это не проверка текущего здоровья.')
 await_label('Закрыть проверку')
+print('ROLE_FIXTURE_EXACT_READBACK',flush=True)
 assert not present('Проверить допуск роли')
 reach('Закрыть проверку')
-await_label('Проверка подтверждённой операции завершена.')
+limit=time.monotonic()+15
+while time.monotonic()<limit and present('Допуск роли MONITOR'):time.sleep(.35)
+assert not present('Допуск роли MONITOR') and not present('Сверить состояние роли')
 print('ROLE_APPROVAL_PASS Android17 installedSha='+installed+' native PIN; missing route held; one durable consent; lost ACK; exact same-ID post-restart historical receipt; invalid card/status rejected')

@@ -10,7 +10,7 @@
             throw new JSONException("native role dispatch");
         if(RoleApproval.OFFER.equals(op)){
             if(body.length()!=1||!QA_ARCHIVE.equals(body.getString("preparationId"))||
-               RoleApproval.Link.load(prefs())!=null)throw new JSONException("offer shape");
+               RoleApproval.Link.load(prefs())!=null||!prefs().getBoolean("fixture.roleScoped",false))throw new JSONException("offer shape");
             int n=prefs().getInt("fixture.roleOffers",0)+1;
             if(!prefs().edit().putInt("fixture.roleOffers",n).commit()||n>2)throw new JSONException("offer count");
             if(n==1)throw new IOException("typed route unavailable");
@@ -40,6 +40,9 @@
            !ROLE_HASH.equals(body.getString("planHash"))||!ROLE_REF.equals(body.getString("roleRef")))
             throw new JSONException("durable exact link");
         if(RoleApproval.APPROVE.equals(op)){
+            int attempts=prefs().getInt("fixture.roleApproveAttempts",0)+1;
+            if(!prefs().edit().putInt("fixture.roleApproveAttempts",attempts).commit()||attempts!=1)
+                throw new JSONException("approval attempt replay");
             if(body.length()!=4||!"install_passive_monitor_role".equals(body.getString("confirmAction"))||
                call.card==null||!call.card.offered()||!call.card.fresh()||prefs().getInt("fixture.rolePosts",0)!=0)
                 throw new JSONException("single approved plan");
@@ -47,7 +50,8 @@
             fixtureRoleLostReply=true;
             throw new IOException("intentionally lost approval reply");
         }
-        if(!RoleApproval.STATUS.equals(op)||body.length()!=3||prefs().getInt("fixture.rolePosts",0)!=1)
+        if(!RoleApproval.STATUS.equals(op)||body.length()!=3||prefs().getInt("fixture.rolePosts",0)!=1||
+           prefs().getInt("fixture.roleApproveAttempts",0)!=1)
             throw new JSONException("readback only");
         int n=prefs().getInt("fixture.roleQueries",0)+1;
         if(!prefs().edit().putInt("fixture.roleQueries",n).commit())throw new JSONException("status receipt");
