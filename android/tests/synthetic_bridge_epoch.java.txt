@@ -16,33 +16,73 @@
             default:return -1;
         }
     }
+    private boolean fixtureEpochTriggerPending;
+    private void fixtureEpochTriggerFailed(String mode,String reason){
+        fixtureEpochTriggerPending=false;
+        android.util.Log.e(FIXTURE_EPOCH_TAG,"TRIGGER_FAILED "+mode+" "+reason);
+    }
     private boolean consumeBridgeEpochFixture(Intent intent){
         String mode=intent.getStringExtra("bridge_epoch_fixture");
         if(mode==null)return false;
-        if(!bridgeAllowedOnMain(publishedBridgeEpoch))throw new AssertionError("fixture owner not visible");
+        // singleTask onNewIntent can precede onResume/top-resumed/focus.
+        // Never force or bypass the actual owner gate for a fixture trigger.
+        android.util.Log.i(FIXTURE_EPOCH_TAG,"INTENT_RECEIVED "+("release".equals(mode)?"release-"+fixtureEpochCase:mode)+" pid="+android.os.Process.myPid()+
+                " epoch="+publishedBridgeEpoch+" visible="+bridgeAllowedOnMain(publishedBridgeEpoch));
+        if((!"release".equals(mode)&&fixtureEpochId(mode)<0)||fixtureEpochTriggerPending){
+            fixtureEpochTriggerFailed(mode,"invalid or overlapping trigger");return true;
+        }
+        fixtureEpochTriggerPending=true;
+        final long limit=SystemClock.elapsedRealtime()+12000;
+        entryHandler.post(()->fixtureEpochWhenVisible(mode,limit,-1L,0L));
+        return true;
+    }
+    private void fixtureEpochWhenVisible(String mode,long limit,long seenEpoch,long readyAt){
+        if(!fixtureEpochTriggerPending)return;
+        long now=SystemClock.elapsedRealtime(),epoch=publishedBridgeEpoch;
+        if(now>=limit||isFinishing()||isDestroyed()){
+            fixtureEpochTriggerFailed(mode,"owner presentation or WebView timeout");return;
+        }
+        if(!bridgeAllowedOnMain(epoch)||web==null||!(HOME+"#servers").equals(web.getUrl())){
+            entryHandler.postDelayed(()->fixtureEpochWhenVisible(mode,limit,-1L,0L),75);return;
+        }
+        if(seenEpoch!=epoch||now-readyAt<150){
+            long first=seenEpoch==epoch?readyAt:now;
+            entryHandler.postDelayed(()->fixtureEpochWhenVisible(mode,limit,epoch,first),75);return;
+        }
+        android.util.Log.i(FIXTURE_EPOCH_TAG,"GATE_READY "+("release".equals(mode)?"release-"+fixtureEpochCase:mode)+" epoch="+epoch);
         if("release".equals(mode)){
             java.util.concurrent.CountDownLatch latch=fixtureEpochRelease;
-            if(latch==null||fixtureEpochCaptured<0||publishedBridgeEpoch==fixtureEpochCaptured||
-                    !bridgeAllowedOnMain(publishedBridgeEpoch))throw new AssertionError("no changed owner epoch");
+            if(latch==null||fixtureEpochCaptured<0||epoch==fixtureEpochCaptured||!bridgeAllowedOnMain(epoch)){
+                fixtureEpochTriggerFailed(mode,"no changed owner epoch");return;
+            }
+            fixtureEpochTriggerPending=false;
             android.util.Log.i(FIXTURE_EPOCH_TAG,"REOPENED "+fixtureEpochCase);
-            latch.countDown();return true;
+            latch.countDown();return;
         }
         int id=fixtureEpochId(mode);
-        if(id<0||fixtureEpochRelease!=null)throw new AssertionError("fixture overlapping request");
+        if(id<0||fixtureEpochRelease!=null){fixtureEpochTriggerFailed(mode,"fixture overlapping request");return;}
         fixtureEpochCase=mode;
         try{
             boolean write="write".equals(mode)||"notSent".equals(mode);
             JSONObject request=new JSONObject().put("op",write?"fixtureEpochWrite":"fixtureEpochRead")
                 .put("method",write?"POST":"GET").put("body",new JSONObject().put("mode",mode));
-            // Exercise the real JavaScript interface and the delivered
-            // window.answer call, not a parallel native-only test path.
-            String js="(function(){if(!window.__epochFixtureWrapped){var prior=window.answer;"
+            // "not-ready" is returned before invocation only. A null/error/
+            // ambiguous JS result must not lead to another Device.request.
+            String js="(function(){if(typeof window.answer!=='function'||!window.Device||"
+                +"typeof window.Device.request!=='function'||typeof window.Device.fixtureEpochDelivered!=='function')return 'not-ready';"
+                +"if(!window.__epochFixtureWrapped){var prior=window.answer;"
                 +"window.answer=function(id,text){if(id>=790000001&&id<=790000005)"
                 +"{window.Device.fixtureEpochDelivered(id,text);return;}return prior(id,text);};"
-                +"window.__epochFixtureWrapped=true;}window.Device.request("+id+","+JSONObject.quote(request.toString())+");})()";
-            web.evaluateJavascript(js,null);
-        }catch(Exception e){throw new AssertionError("fixture request",e);}
-        return true;
+                +"window.__epochFixtureWrapped=true;}window.Device.request("+id+","+JSONObject.quote(request.toString())+");return 'invoked';})()";
+            web.evaluateJavascript(js,result->{
+                if("\"not-ready\"".equals(result)){
+                    entryHandler.postDelayed(()->fixtureEpochWhenVisible(mode,limit,-1L,0L),75);
+                }else if("\"invoked\"".equals(result)){
+                    fixtureEpochTriggerPending=false;
+                    android.util.Log.i(FIXTURE_EPOCH_TAG,"JS_REQUEST "+mode);
+                }else fixtureEpochTriggerFailed(mode,"JS result absent or ambiguous; no replay");
+            });
+        }catch(Exception e){fixtureEpochTriggerFailed(mode,"fixture JS dispatch failed");}
     }
     private JSONObject fixtureEpochResponse(String op,JSONObject request,JSONObject body)throws Exception{
         RequestQueuePolicy.Ticket ticket=executionTicket.get();
