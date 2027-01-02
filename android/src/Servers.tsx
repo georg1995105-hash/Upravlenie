@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react'
 import {Activity, Check, ChevronLeft, ChevronRight, Circle, Copy, Globe, Play, Plus, RefreshCw, Search, Server, TriangleAlert} from 'lucide-react'
 import {api,readFresh} from './request'
 import {SectionHelp} from './Health'
-import {RepairAction,RepairSummary} from './Operations'
+import {RepairAction,RepairSummary,CollectorPilotPanel} from './Operations'
 import {armArchive,loadArchive,resolveArchive} from './archivePending.mjs'
 import {inspectRegistration,inspectServerPassport,inspectServiceStop,passportElapsed,passportRemaining} from './serverInventory.mjs'
 import {normalizeControlRoster,controlRosterProblem,controlObservation,controlServerPresentation,controlArchiveRequest,recordPresentation,matchesSearch,archiveReceipt,archiveRequest,archivedRows,archiveReadback,controlRegisterTarget,controlRegisterAvailability,controlDetachTarget,controlPreflightRegisterTarget,controlPreflightDetachTarget,controlOwnedAliasSuffix,controlOwnedAlias,controlOnDemandPlanRequest,controlPlanRequest,normalizeControlPlan,controlCommitRequest,normalizeControlPending,normalizeControlOutcome,controlStatusRequest,controlRosterReadback,safePreflightPendingDisposition,clearScopedSafePendingBanner,normalizeControlCountryPrefs,controlCountryTagChange,controlCountryFlag,controlCountryPresentation,preparedCountryTagId} from './serverInventory.mjs'
@@ -1491,7 +1491,7 @@ export function Servers({route}: {route?: string}) {
   if(pendingValue?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return 'Завершите действие с этой записью.'
   return 'CONTROL пока не подтвердил архивирование этой записи.'
  }
- const refreshAll=()=>{control.refresh();void refresh(true)}
+ const refreshAll=()=>{control.refresh();void refresh(true);if(!route&&!document.hidden)window.Device.discoverCollector?.()}
  const helperPending=pendingValue&&(!route||
    (pendingValue.operation==='add'&&pendingValue.enrollmentId===route))?pendingValue:null
  return <section className="stack serverScreen" aria-label={heading}>
@@ -1512,7 +1512,7 @@ export function Servers({route}: {route?: string}) {
       nativeChoice?'Открыта проверка регистрации.':stale||offline?'Свежий статус не получен.':loading?'Обновление статуса.':'Последний ответ получен.'}
     read={helperPending?()=>void checkNativePending(helperPending):refreshAll}
     label={helperPending?'Сверить сохранённую операцию':'Обновить статус'} disabled={busy||loading||control.loading||offline}/>
-  {!route&&<RepairSummary/>}
+  {!route&&<><RepairSummary/><CollectorPilotPanel/></>}
   <ControlSummary control={control} disabled={busy||loading||control.loading||offline} refresh={refreshAll} showPassport={!route}/>
   {unavailable&&<p className="error" role="alert">Подготовка VPS: {unavailable} {currentSnapshot&&'Показаны сохранённые записи подготовки.'}</p>}
   {currentSnapshot?.enabled===false&&!stale&&<p>Подготовка VPS пока недоступна на CONTROL.</p>}

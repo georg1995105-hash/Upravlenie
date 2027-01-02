@@ -108,3 +108,56 @@ export function OperationHistory(){
    </section>}
  </>
 }
+
+// Only the native broker may discover a fixed, already admitted pilot.
+// There is no visible control when that exact server offer is absent.
+const collectorStates={UNRESOLVED:'Результат не получен',OFFERED:'Согласие не подтверждено',
+ APPROVED:'Согласие принято',STARTED:'Начало зафиксировано',HOLD:'Ожидает сверки',
+ PILOT_VERIFIED:'Пилот проверен исторически',ROLLED_BACK:'Откат подтверждён',NOT_SWITCHED:'Переключение не выполнено'}
+function collectorNative(){
+ const d=window.Device
+ return typeof d.collectorPilotView==='function'&&typeof d.discoverCollector==='function'&&
+  typeof d.inspectCollector==='function'&&typeof d.reconcileCollector==='function'&&
+  typeof d.closeCollector==='function'?d:null
+}
+function collectorView(){
+ const d=collectorNative()
+ if(!d)return {pending:false,available:false,busy:false,notice:''}
+ try{
+  const v=JSON.parse(d.collectorPilotView())
+  if(typeof v.pending!=='boolean'||typeof v.available!=='boolean'||typeof v.busy!=='boolean'||typeof v.notice!=='string'||
+    (v.pending&&(!reference(v.ref)||!Object.hasOwn(collectorStates,v.state)||typeof v.terminal!=='boolean')))throw Error()
+  return v
+ }catch{return {pending:true,available:false,busy:false,invalid:true,notice:'Сохранённая ссылка не подтверждена. Повтор заблокирован.'}}
+}
+export function CollectorPilotPanel(){
+ const [view,setView]=useState(collectorView)
+ useEffect(()=>{
+  const update=()=>setView(collectorView())
+  const events=['collectorPilotChanged','entryLockChanged','online','offline']
+  for(const name of events)window.addEventListener(name,update)
+  update()
+  // Initial read-only discovery on entering Servers. No timer, polling,
+  // re-offer or retry after loss of acknowledgement.
+  if(location.hash==='#servers'&&!document.hidden&&navigator.onLine!==false)
+   collectorNative()?.discoverCollector()
+  return()=>{for(const name of events)window.removeEventListener(name,update)}
+ },[])
+ const d=collectorNative()
+ if(!d||(!view.pending&&!view.available))return null
+ return <div className="card stack">
+  <b>Пилотное обновление CONTROL</b>
+  {view.pending?<>
+   {!view.invalid&&<><small>Операция {view.ref}</small><span>{collectorStates[view.state]}</span></>}
+   {view.notice&&<small role="status">{view.notice}</small>}
+   {!view.invalid&&<button type="button" className="small" disabled={view.busy||navigator.onLine===false}
+    onClick={()=>d.reconcileCollector()}>Сверить результат обновления</button>}
+   {view.terminal&&<button type="button" className="small" disabled={view.busy}
+    onClick={()=>d.closeCollector()}>Закрыть проверку обновления</button>}
+  </>:<>
+   <small>CONTROL допущен к одному проверенному обновлению пассивного сборщика.</small>
+   <button type="button" className="small" disabled={view.busy||navigator.onLine===false}
+    onClick={()=>d.inspectCollector()}>Проверить допуск обновления</button>
+  </>}
+ </div>
+}
