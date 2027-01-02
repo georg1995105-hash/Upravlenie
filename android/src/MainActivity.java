@@ -465,7 +465,9 @@ public final class MainActivity extends Activity {
         JSONObject msg=new JSONObject(request);
         boolean nativeRole=RoleApproval.reserved(msg.optString("op"));
         if(nativeRole&&(roleDispatch.get()==null||!roleDispatch.get().matches(msg)))throw new NotSent();
+        boolean nativeObserver=IndependentEnrollment.reserved(msg.optString("op"));
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        if(nativeObserver&&(!IndependentEnrollment.exact(msg.optString("op"))||!Boolean.TRUE.equals(observerEnrollmentDispatch.get())||!ks.isKeyEntry(ALIAS)))throw new NotSent();
         if(!ks.containsAlias(ALIAS)){
             if(nativeRole)throw new NotSent();
             KeyPairGenerator gen=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
@@ -479,7 +481,7 @@ public final class MainActivity extends Activity {
         boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op")) || "paymentReview".equals(msg.optString("op"));
         boolean nativeRepair=ServiceRepair.reserved(msg.optString("op"))||nativeRole;
         if(ServiceRepair.EXECUTE.equals(msg.optString("op"))&&repairDispatch.get()==null)throw new NotSent();
-        c.setConnectTimeout(summary?3500:8000);c.setReadTimeout(summary?6000:20000);
+        c.setConnectTimeout(summary?3500:nativeObserver?5000:8000);c.setReadTimeout(summary?6000:nativeObserver?10000:20000);
         c.setRequestProperty("Content-Type","application/json");
         c.setFixedLengthStreamingMode(body.length);
         ScheduledFuture<?> deadline=null;
@@ -501,7 +503,7 @@ public final class MainActivity extends Activity {
             if(passport)guardPassportRead();
             try(InputStream in=code>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;
-                int limit=nativeRepair?4096:passport?131072:summary?65536:2000000;
+                int limit=nativeObserver?16384:nativeRepair?4096:passport?131072:summary?65536:2000000;
                 for(;;){
                     if(passport)guardPassportRead();
                     n=in.read(buf);
@@ -510,7 +512,7 @@ public final class MainActivity extends Activity {
                     if(n>limit-data.size())throw new IOException();
                     data.write(buf,0,n);
                 }
-                if((summary||nativeRepair) && (code!=200||!bridgeAllowed(executionTicket.get().epoch)))throw new IOException();
+                if((summary||nativeRepair||nativeObserver) && (code!=200||!bridgeAllowed(executionTicket.get().epoch)))throw new IOException();
                 // Preserve the complete document for the strict parser in the broker.
                 if(passport||nativeRepair)return StandardCharsets.UTF_8.newDecoder()
                     .decode(java.nio.ByteBuffer.wrap(data.toByteArray())).toString();
@@ -1098,6 +1100,54 @@ public final class MainActivity extends Activity {
                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));
         }catch(ActivityNotFoundException ignored){}
     }
+    private final java.util.concurrent.atomic.AtomicBoolean observerEnrollmentBusy=new java.util.concurrent.atomic.AtomicBoolean();
+    private final ThreadLocal<Boolean> observerEnrollmentDispatch=new ThreadLocal<>();
+    private void startObserverEnrollment(long token){
+        final long epoch=publishedBridgeEpoch;
+        if(token!=eventAccess||!HealthJob.allowed(token)||!bridgeAllowedOnMain(epoch)||!IndependentEnrollment.available(this))return;
+        if(!observerEnrollmentBusy.compareAndSet(false,true))return;
+        RequestQueuePolicy.Ticket ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),120000,epoch,false);
+        try{
+            queue.execute(()->{
+                String status;
+                executionTicket.set(ticket);observerEnrollmentDispatch.set(Boolean.TRUE);
+                try{
+                    IndependentEnrollment.Gate gate=()->{
+                        if(token!=eventAccess||!HealthJob.allowed(token))throw new NotSent();
+                        guardBeforeSend();
+                    };
+                    IndependentEnrollment.Result result=IndependentEnrollment.enroll(MainActivity.this,(op,body)->{
+                        gate.check();
+                        Object reply=execute(new JSONObject().put("op",op).put("method","POST").put("body",body).toString());
+                        if(!(reply instanceof JSONObject))throw new IOException();
+                        return (JSONObject)reply;
+                    },gate);
+                    status=result.retired?"Независимый канал подключён.":"Новый канал подключён; отзыв прежнего сертификата не подтверждён.";
+                }catch(Exception failure){
+                    // The previous working identity is not replaced until authenticated confirmation.
+                    status="Подключение не подтверждено. Текущий ключ сохранён.";
+                }finally{
+                    observerEnrollmentDispatch.remove();executionTicket.remove();observerEnrollmentBusy.set(false);
+                }
+                final String message=status;
+                runOnUiThread(()->{
+                    if(!isDestroyed()&&token==eventAccess&&HealthJob.allowed(token)&&bridgeAllowedOnMain(publishedBridgeEpoch)){
+                        android.widget.Toast.makeText(MainActivity.this,message,android.widget.Toast.LENGTH_LONG).show();
+                        HealthJob.refresh(MainActivity.this,token);
+                    }
+                });
+            });
+        }catch(RejectedExecutionException busy){observerEnrollmentBusy.set(false);}
+    }
+    private void confirmObserverEnrollment(long epoch,long token){
+        if(!bridgeAllowedOnMain(epoch)||token!=eventAccess||!HealthJob.allowed(token)||!IndependentEnrollment.available(this)||observerEnrollmentBusy.get())return;
+        new AlertDialog.Builder(this).setTitle("Независимые уведомления")
+            .setMessage("Создать отдельный ключ только для чтения сигнала SHOP? Текущий рабочий ключ сохранится до проверки нового.")
+            .setNegativeButton("Отмена",null).setPositiveButton("Подключить",(dialog,which)->{
+                dialog.dismiss();
+                if(web!=null)web.postDelayed(()->{if(!isDestroyed())startObserverEnrollment(token);},250);
+            }).show();
+    }
     public final class Bridge{
         @JavascriptInterface public String serviceEventState(){
             final long epoch=publishedBridgeEpoch;
@@ -1127,6 +1177,11 @@ public final class MainActivity extends Activity {
             if(HealthJob.allowed(token)&&bridgeAllowed(epoch))runOnUiThread(()->{
                 if(HealthJob.allowed(token)&&bridgeAllowedOnMain(epoch))eventSettings();
             });
+        }
+        @JavascriptInterface public void configureObserver(){
+            final long epoch=publishedBridgeEpoch,token=eventAccess;
+            if(HealthJob.allowed(token)&&bridgeAllowed(epoch)&&IndependentEnrollment.available(MainActivity.this))
+                runOnUiThread(()->confirmObserverEnrollment(epoch,token));
         }
         @JavascriptInterface public String localOperationHistory(){
             return bridgeAllowed(publishedBridgeEpoch)?OperationHistory.read(prefs()):"!";
@@ -1435,7 +1490,7 @@ public final class MainActivity extends Activity {
                 String method=msg.optString("method","GET");
                 if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
                 String operation=msg.optString("op");
-                if(!(msg.opt("op") instanceof String)||ServiceRepair.reserved(operation)||RoleApproval.reserved(operation)||
+                if(!(msg.opt("op") instanceof String)||ServiceRepair.reserved(operation)||RoleApproval.reserved(operation)||IndependentEnrollment.reserved(operation)||
                         operation.toLowerCase(java.util.Locale.ROOT).contains("healthevents"))throw new NotSent();
                 availability=ServiceRepair.AVAILABILITY.equals(operation);
                 passport="serverPassports".equals(operation) || "serviceRepairAvailability".equals(operation);

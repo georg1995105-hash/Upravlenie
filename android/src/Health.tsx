@@ -466,6 +466,7 @@ function ServiceEvents({expanded,now}) {
         ' · записи '+data.gapFrom+'–'+data.gapTo:''} · {stamp(data.gapAt)}. Пропуск не подтверждает восстановление.</small>}
       <div className="eventActions">
         {muted && <button className="small" type="button" onClick={()=>window.Device.serviceEventSettings?.()}>Настроить уведомления</button>}
+        {data.observerEnrollment && <button className="small" type="button" onClick={()=>window.Device.configureObserver?.()}>Подключить независимый канал</button>}
         <button className="small" type="button" disabled={!online()||data.busy}
           onClick={()=>{window.Device.refreshServiceEvents?.();update()}}>Обновить события</button>
       </div>
