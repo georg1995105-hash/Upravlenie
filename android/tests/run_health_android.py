@@ -214,10 +214,14 @@ def unlock_fixture():
     print('Opening test app and waiting for SystemUI',flush=True)
     adb('shell','am','start','-W','-n',package+'/'+activity,timeout=30)
     confirm_system()
-def confirm_system():
-    wait_for(lambda n:n.get('package') in {'com.android.systemui','com.android.settings'} and
+def confirm_system(allow_return=False):
+    node=wait_for(lambda n:(n.get('package') in {'com.android.systemui','com.android.settings'} and
              (n.get('password')=='true' or n.get('class')=='android.widget.EditText'
-              or 'Подтвердите вход' in label(n) or 'Подтвердите запуск VPN' in label(n)), 'system credential prompt')
+              or n.get('resource-id','').endswith('/pinEntry')
+              or 'Подтвердите вход' in label(n) or 'Подтвердите запуск VPN' in label(n)))
+              or (allow_return and n.get('package')==package and 'События сервисов' in label(n)),
+              'system credential prompt')
+    if allow_return and node.get('package')==package:return
     print('Credential prompt visible',flush=True)
     try:
         result=subprocess.run(['adb','shell','input','keyevent',*['KEYCODE_'+digit for digit in pin],'KEYCODE_ENTER'],
@@ -391,6 +395,13 @@ try:
         find('Стоимость в месяц')
         capture('forecast-editor',['Норд-12','Дата оплаты','Стоимость в месяц'])
         print('FORECAST_ANDROID_PASS missing_retry=1 opened_editor=1 name=Nord-12',flush=True)
+    if os.environ.get('UPRAVLENIE_QA_EVENTS_APK'):
+        import runpy
+        assert os.environ.get('UPRAVLENIE_QA_ARCHIVE')=='1'
+        package='pro.veor.upravlenie.events'
+        check=runpy.run_path(str(Path(__file__).with_name('run_events_android.py')))['verify']
+        check(Path(os.environ['UPRAVLENIE_QA_EVENTS_APK']),evidence,package,activity,adb,shell,
+              unlock_fixture,confirm_system,find,reach,visible,label,capture,wait_for)
     del pin
     print('Synthetic Android summary, local help, draft and read-only refresh passed')
 except CaptureFailure:

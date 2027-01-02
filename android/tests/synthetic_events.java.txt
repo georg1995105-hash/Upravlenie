@@ -1,0 +1,72 @@
+        // Compiled exclusively into the offline .events test APK on a disposable phone.
+        private static String sample(long seq,String kind,long t,boolean quiet){
+            return "{\"seq\":"+seq+",\"key\":\"bot\",\"kind\":\""+kind+
+                    "\",\"confirmedAt\":"+t+",\"suppressed\":"+quiet+"}";
+        }
+        private static String fixture(long t,String rows){
+            return "{\"schema\":1,\"at\":"+t+",\"events\":["+rows+"]}";
+        }
+        private static void check(boolean ok){if(!ok)throw new AssertionError();}
+        private static void verifyContract()throws Exception{
+            long t=1900000000L;
+            String open=sample(1,"open",t,false);
+            String first=fixture(t,open);
+            StringBuilder tail=new StringBuilder();
+            for(int i=1;i<=101;++i){
+                if(i>1)tail.append(',');
+                tail.append(sample(i,"open",t,false));
+            }
+            for(String raw:new String[]{first+"{}",first.replace("\"seq\":1","\"seq\":1,\"seq\":1"),
+                    first.replace("\"seq\":1","\"seq\":\"1\""),first.replace("false","0"),
+                    first.replace("\"bot\"","\"NEVER_RENDER\""),first.replace("open","unknown"),
+                    first.replace("\"schema\":1","\"schema\":1,\"debug\":\"NEVER_RENDER\""),
+                    fixture(t,open+","+open),fixture(t,open+","+sample(3,"change",t,false)),
+                    fixture(t-1,open),fixture(t+61,open),fixture(t,tail.toString())}){
+                try{HealthEvents.parse(raw,t);throw new AssertionError();}
+                catch(Exception expected){}
+            }
+            JSONObject state=new JSONObject();
+            check(HealthEvents.merge(state,HealthEvents.parse(first,t),t,true,false)==1);
+            check(HealthEvents.merge(state,HealthEvents.parse(first,t),t,true,false)==0);
+            check(HealthEvents.markRead(state,1)&&!HealthEvents.markRead(state,2));
+            try{
+                HealthEvents.merge(state,HealthEvents.parse(fixture(t,sample(1,"change",t,false)),t),t,true,false);
+                throw new AssertionError();
+            }catch(HealthEvents.Lost expected){}
+            String stale=fixture(t+1,open+","+sample(2,"change",t+1,false));
+            check(HealthEvents.merge(state,HealthEvents.parse(stale,t+902),t+902,true,false)==0);
+            check(state.getLong("pauseFrom")==t&&state.getLong("pauseTo")==t+902);
+            check("history".equals(state.getJSONArray("events").getJSONObject(1).getString("delivery")));
+            String latest=fixture(t+905,tail.substring(tail.indexOf("},")+2));
+            check(HealthEvents.parse(latest,t+905).getJSONArray("events").length()==100);
+            check(HealthEvents.merge(new JSONObject(),HealthEvents.parse(latest,t+905),t+905,true,false)==0);
+        }
+        private String fetch()throws Exception{
+            verifyContract();
+            SharedPreferences p=app.getSharedPreferences("settings",Context.MODE_PRIVATE);
+            long t=now();
+            long begin=p.getLong("fixture.eventsBegin",t);
+            if(!p.edit().putLong("fixture.eventsBegin",begin).commit())throw new IOException();
+            long locked=p.getLong("fixture.eventsLocked",0);
+            if(params!=null&&locked==0&&app.getSystemService(KeyguardManager.class).isDeviceLocked()&&
+                    app.getSystemService(PowerManager.class).isPowerSaveMode()&&"allowed".equals(permission(app))){
+                locked=t;
+                if(!p.edit().putLong("fixture.eventsLocked",locked).commit())throw new IOException();
+            }
+            switch(p.getString("fixture.case","")){
+                case "outage":throw new IOException();
+                case "unsupported":throw new Unsupported();
+                case "lost":return fixture(t,"");
+                case "invalid":return fixture(t,sample(7,"NEVER_RENDER",t,false));
+                case "restored":{
+                    long restored=p.getLong("fixture.eventsRestored",t);
+                    if(!p.edit().putLong("fixture.eventsRestored",restored).commit())throw new IOException();
+                    return fixture(t,sample(106,"resolved",restored,false));
+                }
+                default:break;
+            }
+            String rows=sample(1,"open",begin-1800,false)+","+sample(2,"open",begin,false)+
+                ","+sample(3,"change",begin,true);
+            if(locked>0)rows+=","+sample(4,"change",locked,false);
+            return fixture(t,rows);
+        }

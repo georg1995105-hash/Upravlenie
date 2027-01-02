@@ -143,6 +143,44 @@ def exercise(browser, width):
         assert page.evaluate("calls.filter(x=>x.op==='healthSummary')") == [
             {'op':'healthSummary','method':'GET','body':None}]
         page.screenshot(path=evidence/f'web-home-{width}.png')
+        page.evaluate("""() => {
+          const time = Math.floor(Date.now()/1000)
+          const state = window.eventFixture={permission:'denied',at:time,saving:true,events:[
+            {seq:10,key:'bot',kind:'open',confirmedAt:time-2000,receivedAt:time,delivery:'history'},
+            {seq:11,key:'bot',kind:'change',confirmedAt:time-15,receivedAt:time,delivery:'suppressed'},
+            {seq:12,key:'bot',kind:'resolved',confirmedAt:time-4,receivedAt:time,delivery:'posted',postedAt:time,background:true}
+          ]}
+          Device.serviceEventState=()=>JSON.stringify(state)
+          Device.readServiceEvent=seq=>{
+            if(seq!=='12')throw Error('wrong event')
+            state.events[2].read=true
+            return true
+          }
+          Device.serviceEventSettings=()=>window.promptRequested=true
+          window.dispatchEvent(new Event('entryLockChanged'))
+        }""")
+        events=summary.locator('.serviceEvents')
+        expect(events).to_contain_text('Доступно при открытии')
+        events.locator('.eventToggle').click()
+        expect(events).to_contain_text('Только история')
+        expect(events).to_contain_text('Оповещение подавлено источником')
+        expect(events).to_contain_text('Доставлено в Android · через 4 с')
+        button(events,'Настроить уведомления').click()
+        assert page.evaluate('window.promptRequested===true')
+        events.locator('.eventItem').first.get_by_role('button').click()
+        expect(events.locator('.eventItem').first).to_contain_text('Прочитано')
+        expect(events.locator('.eventToggle')).to_contain_text('События сервисов · 2')
+        page.evaluate("""() => {
+          Object.assign(eventFixture,{permission:'allowed',problem:'lost',gapAt:eventFixture.at})
+          window.dispatchEvent(new Event('entryLockChanged'))
+        }""")
+        expect(events).to_contain_text('Позиция чтения сохранена')
+        expect(events).to_contain_text('Экономия заряда')
+        expect(events).to_contain_text('Часть истории пропущена')
+        assert events.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+        events.scroll_into_view_if_needed()
+        page.screenshot(path=evidence/f'web-events-{width}.png')
+        events.locator('.eventToggle').click()
         unknown=page.locator('[data-node-id="cc"]')
         confirmed=page.locator('[data-node-id="dd"]')
         expect(unknown.locator('.signal')).to_have_text('Проверить')

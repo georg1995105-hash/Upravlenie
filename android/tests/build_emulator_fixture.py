@@ -137,7 +137,47 @@ STUB = r"""
 
 """
 
+def stage_event_fixture(staged):
+    # The normal fixture still has zero permissions. The separate synthetic
+    # package can notify, but has no network permission, endpoint or owner key.
+    src=staged/'android/src'
+    build=src/'build_profile.py'
+    profile=build.read_text()
+    for before,after in [
+        ('FIXTURE_ID=RELEASE_ID+".fixture"','FIXTURE_ID=RELEASE_ID+".events"'),
+        ('FIXTURE_SCHEME="veormanagefixture"','FIXTURE_SCHEME="veormanageevents"'),
+        ('app.findall("receiver")+app.findall("service")','app.findall("receiver")'),
+        ('        manifest=ET.tostring(tree,encoding="utf-8")',
+         '        tree.insert(1,ET.Element("uses-permission",{A+"name":"android.permission.POST_NOTIFICATIONS"}))\n'
+         '        manifest=ET.tostring(tree,encoding="utf-8")')]:
+        assert profile.count(before)==1
+        profile=profile.replace(before,after)
+    build.write_text(profile)
+    job=src/'HealthJob.java'
+    source=job.read_text()
+    guard='static boolean supported(){return BuildValues.ONLINE;}'
+    assert source.count(guard)==1
+    source=source.replace(guard,'static boolean supported(){return true;}')
+    start=source.index('        private String fetch()throws Exception {')
+    end=source.index('\n    }\n\n    private static long post(',start)
+    sample=Path(__file__).with_name('synthetic_events.java.txt').read_text()
+    source=source[:start]+sample+source[end:]
+    assert 'openConnection(' not in source and 'AndroidKeyStore' not in source
+    job.write_text(source)
+
 if __name__ == "__main__":
+    events=sys.argv[2:]==['--system-pin','--events']
+    if events:
+        if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('UPRAVLENIE_QA_ARCHIVE')!='1':
+            raise SystemExit('Only the disposable GitHub-hosted credential fixture can test notifications')
+        sys.argv.pop()
+        marker='        String stage = testIntent.getStringExtra("offline_fixture_stage");'
+        assert STUB.count(marker)==1
+        STUB=STUB.replace(marker,'''        String sample=testIntent.getStringExtra("event_fixture");
+        if(sample!=null&&sample.matches("outage|unsupported|lost|invalid|restored")){
+            prefs().edit().putString("fixture.case",sample).commit();return true;
+        }
+'''+marker)
     if os.environ.get('UPRAVLENIE_QA_ARCHIVE')=='1':
         if sys.argv[2:]!=['--system-pin']:raise SystemExit('archive fixture requires disposable PIN')
         # Only the disposable credential fixture has an admitted test placement.
@@ -224,6 +264,8 @@ if __name__ == "__main__":
         source = source.replace(marker + guard, STUB + marker +
             "        if(!BuildValues.ONLINE) return vpsFixture(new JSONObject(request));")
         java.write_text(source)
+        if events:
+            stage_event_fixture(staged)
         env = dict(os.environ, UPRAVLENIE_OUTPUT_DIR=str(output),
                    UPRAVLENIE_NODE_MODULES=str(ROOT / "management" / "node_modules"))
         subprocess.run(["bash", "android/build.sh", "--fixture"], cwd=staged, env=env, check=True)

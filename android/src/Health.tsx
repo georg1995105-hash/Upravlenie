@@ -65,6 +65,20 @@ export function HealthProvider({children}) {
     const timer = window.setTimeout(read,60000)
     return () => window.clearTimeout(timer)
   },[status,refreshing,read])
+  useEffect(() => {
+    const sync = () => { if (online()) window.Device.refreshServiceEvents?.() }
+    sync()
+    const timer = window.setInterval(sync,60000)
+    window.addEventListener('online',sync)
+    window.addEventListener('entryLockChanged',sync)
+    document.addEventListener('visibilitychange',sync)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('online',sync)
+      window.removeEventListener('entryLockChanged',sync)
+      document.removeEventListener('visibilitychange',sync)
+    }
+  },[])
   const data = snapshot.current
   const saved = Boolean(data && (status !== 'ready' || !online()))
   const rows = present(data,now,saved)
@@ -290,6 +304,107 @@ export function SectionHelp({section,component=sections[section][1],facts,operat
   </>
 }
 
+const eventKinds = {open:'Сбой',change:'Изменение',resolved:'Восстановление'}
+const deliveries = {
+  suppressed:'Оповещение подавлено источником',blocked:'Уведомления отключены',
+  history:'Только история',attempt:'Доставка не подтверждена',posted:'Доставлено в Android'
+}
+const problems = {
+  lost:'История источника изменилась. Позиция чтения сохранена.',
+  invalid:'Формат ленты не поддерживается.',unsupported:'Сервер пока не поддерживает ленту.',
+  denied:'Сервер не подтвердил доступ к ленте.',unavailable:'Нет ответа от источника.',
+  storage:'Не удалось подтвердить сохранение событий.'
+}
+function serviceEvents() {
+  try {
+    const raw=window.Device.serviceEventState?.()
+    if (!raw || raw==='!') return null
+    return JSON.parse(raw)
+  } catch { return {problem:'storage'} }
+}
+
+function ServiceEvents({expanded,now}) {
+  const [data,setData] = useState(serviceEvents)
+  const [opened,open] = useState(false)
+  const [target,select] = useState('')
+  const [error,warn] = useState(false)
+  const panel = useRef(null)
+  const update = useCallback(()=>{
+    if (document.hidden) return
+    const next=serviceEvents()
+    if (!next) return
+    setData(next)
+    const seq=window.Device.serviceEventTarget?.()
+    if (seq && /^[1-9][0-9]{0,15}$/.test(seq)) { select(seq); open(true) }
+  },[])
+  useEffect(()=>{
+    update()
+    window.addEventListener('entryLockChanged',update)
+    document.addEventListener('visibilitychange',update)
+    return ()=>{
+      window.removeEventListener('entryLockChanged',update)
+      document.removeEventListener('visibilitychange',update)
+    }
+  },[update])
+  useEffect(()=>{update()},[now,update])
+  useEffect(()=>{
+    if (!data?.busy) return
+    const timer=window.setTimeout(update,650)
+    return ()=>window.clearTimeout(timer)
+  },[data,update])
+  useEffect(()=>{
+    if (!opened || !target || !panel.current) return
+    const selected=panel.current.querySelector('[aria-current=true]')
+    const focus = selected || panel.current
+    focus.scrollIntoView({block:'center'})
+  },[opened,target])
+  if (!data) return expanded?<small>Сводка доступна при открытии приложения. Фоновые оповещения не подтверждены.</small>:null
+  const rows=(data.events || []).slice().reverse()
+  const unread=rows.filter(row=>!row.read).length
+  const muted=data.permission && data.permission!=='allowed'
+  const note=!online()?'Нет сети.':problems[data.problem] ||
+    (data.at && now-data.at>900?'Сведения устарели.':!data.at?'Нет свежих данных.':'')
+  const deliveryHint=data.permission==='channel'?'Канал уведомлений отключён.':
+    muted?'Уведомления отключены.':data.restricted?'Фоновая работа ограничена.':
+    data.saving||data.idle?'Экономия заряда может задержать доставку.':
+    !data.scheduled?'Фоновая проверка не запланирована.':''
+  function mark(row){
+    const saved=window.Device.readServiceEvent?.(String(row.seq))
+    warn(!saved)
+    update()
+  }
+  return <div className="serviceEvents" ref={panel}>
+    <button className="row eventToggle" type="button" aria-expanded={opened} onClick={()=>{select('');open(!opened)}}>
+      <b>События сервисов{unread?' · '+unread:''}</b><ChevronDown size={16}/>
+    </button>
+    <small role="status">{[note,deliveryHint,'Доступно при открытии.'].filter(Boolean).join(' ')}</small>
+    {opened && <div className="eventList">
+      <small>Фоновая доставка за 15 минут не подтверждена.</small>
+      <small>Без связи с CONTROL независимый сигнал SHOP недоступен.</small>
+      {data.at && <small>{note?'Сохранено':'Сведения на'} {stamp(data.at)}</small>}
+      {data.backgroundAt && <small>Последнее фоновое чтение · {stamp(data.backgroundAt)}</small>}
+      {data.pauseFrom && <small>Перерыв в проверках с {stamp(data.pauseFrom)} до {stamp(data.pauseTo)}</small>}
+      {data.gapAt && <small>Часть истории пропущена · {stamp(data.gapAt)}</small>}
+      <div className="eventActions">
+        {muted && <button className="small" type="button" onClick={()=>window.Device.serviceEventSettings?.()}>Настроить уведомления</button>}
+        <button className="small" type="button" disabled={!online()||data.busy}
+          onClick={()=>{window.Device.refreshServiceEvents?.();update()}}>Обновить события</button>
+      </div>
+      {error && <small role="alert">Не удалось сохранить отметку.</small>}
+      {target && !rows.some(row=>String(row.seq)===target) && <small>Событие отсутствует в последних записях.</small>}
+      {!rows.length && <small>Сохранённых событий нет.</small>}
+      {rows.map(row=><div key={row.seq} className="eventItem" aria-current={String(row.seq)===target?'true':undefined}>
+        <b>{functions[row.key][0]} · {eventKinds[row.kind]}</b>
+        <small>Подтверждено · {stamp(row.confirmedAt)}</small>
+        <small>{row.background?'В фоне':'При открытии'} · {stamp(row.receivedAt)}</small>
+        <small>{deliveries[row.delivery]}{row.postedAt && row.postedAt>=row.confirmedAt ?
+          ' · через '+(row.postedAt-row.confirmedAt)+' с':''}</small>
+        {row.read?<small>Прочитано</small>:<button type="button" className="small" onClick={()=>mark(row)}>Отметить прочитанным</button>}
+      </div>)}
+    </div>}
+  </div>
+}
+
 export function HealthSummary() {
   const context = useContext(Summary)
   const {rows,now,status,read,at,saved} = context
@@ -315,8 +430,8 @@ export function HealthSummary() {
       {rows.map(row=><button type="button" key={row.key} className="row healthRow" onClick={()=>select(row.key)}>
         <span>{functions[row.key][0]}{row.open && <small>Сбой не снят</small>}</span>
         <b data-check={row.state}>{states[row.state]}</b><ChevronRight size={16}/></button>)}
-      <small>Сводка доступна при открытии приложения. Фоновые оповещения не подтверждены.</small>
     </div>
+    <ServiceEvents expanded={expanded} now={now}/>
     {(expanded || !at || status !== 'ready') && <button type="button" className="small healthRead" disabled={busy || !online()} onClick={read}>
       {busy?'Чтение…':'Обновить сводку'}</button>}
     {selected && <Panel {...base} key={selected} component={selected} close={()=>select(null)}/>}

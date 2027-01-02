@@ -16,6 +16,15 @@
 .healthCard .healthRow{border-top:1px solid var(--line);font-size:13px}
 .healthRow b{margin-left:auto;text-align:right;font-size:12px}
 .healthRead{margin:6px 0}
+.serviceEvents{border-top:1px solid var(--line);margin-top:5px;font-size:13px}
+.serviceEvents small{display:block;line-height:1.45;margin:3px 0}
+.serviceEvents .eventToggle{display:flex;width:100%;padding:5px 0;justify-content:space-between;align-items:center;text-align:left;background:none;border:0;color:var(--accent);min-height:44px;font-size:13px}
+.eventToggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.eventActions{display:flex;flex-wrap:wrap;gap:6px}
+.serviceEvents .small{max-width:100%;min-height:44px;white-space:normal;margin-block:5px}
+.eventItem{border-top:1px solid var(--line);margin-top:7px;padding-top:9px;scroll-margin-block:90px}
+.eventItem[aria-current=true]{border-left:2px solid var(--accent);padding-left:9px}
+.eventItem b{font-size:14px}
 dialog.healthSheet[open]{
   position:fixed;inset:auto 0 var(--bottom-gap,10px);margin:0 auto;box-sizing:border-box;
   max-height:calc(var(--viewport-height,100vh) - 20px);

@@ -33,6 +33,12 @@ class BuildProfiles(unittest.TestCase):
         self.assertEqual(m.get(A+"versionCode"),"30")
         names={el.get(A+"name") for el in m.findall("uses-permission")}
         self.assertIn("android.permission.ACCESS_NETWORK_STATE",names)
+        self.assertEqual(names,{"android.permission."+n for n in ("USE_BIOMETRIC","INTERNET",
+            "ACCESS_NETWORK_STATE","REQUEST_INSTALL_PACKAGES","POST_NOTIFICATIONS","RECEIVE_BOOT_COMPLETED")})
+        job=m.find("application/service")
+        self.assertEqual(job.get(A+"name"),".HealthJob")
+        self.assertEqual(job.get(A+"permission"),"android.permission.BIND_JOB_SERVICE")
+        self.assertEqual(job.get(A+"exported"),"false")
         self.assertNotIn("android.permission.CHANGE_NETWORK_STATE",names)
         self.assertEqual(m.find("application/provider").get(A+"authorities"),build.RELEASE_ID+".update")
         self.assertEqual(m.find("application/activity/intent-filter/data").get(A+"scheme"),build.RELEASE_SCHEME)
@@ -49,6 +55,7 @@ class BuildProfiles(unittest.TestCase):
         app=m.find("application")
         self.assertEqual(app.find("activity").get(A+"name"),build.RELEASE_ID+".MainActivity")
         self.assertIsNone(app.find("receiver"))
+        self.assertIsNone(app.find("service"))
         self.assertEqual(app.find("provider").get(A+"name"),build.RELEASE_ID+".ApkProvider")
         self.assertEqual(app.find("provider").get(A+"authorities"),build.FIXTURE_ID+".update")
         self.assertEqual(app.find("activity/intent-filter/data").get(A+"scheme"),build.FIXTURE_SCHEME)

@@ -23,7 +23,10 @@ public final class MainActivity extends Activity {
     private static final String HOME="https://appassets.androidplatform.net/index.html";
     private static final String ENDPOINT=BuildValues.ENDPOINT;
     private static final String OFFLINE="Сервер не настроен: это автономная сборка.";
-    private static final String ALIAS="owner-v1";
+    static final String ALIAS="owner-v1";
+    private volatile boolean eventAccess;
+    private volatile String eventTarget="";
+    private static final int EVENT_PERMISSION=44;
     private final ExecutorService queue=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<Runnable>(RequestQueuePolicy.CAPACITY),new ThreadPoolExecutor.AbortPolicy());
     // An optional read must never hold up the owner's serial action queue.
@@ -110,6 +113,12 @@ public final class MainActivity extends Activity {
 
     private void readLink(Intent i){
         Uri u=i.getData();
+        if(u!=null&&BuildValues.LINK_SCHEME.equals(u.getScheme())&&"events".equals(u.getHost())&&
+                u.getPath()!=null&&u.getPath().matches("/[1-9][0-9]{0,15}")){
+            // Navigation only. Opening a link never marks an item as read.
+            eventTarget=u.getPath().substring(1);
+            pending="#home";return;
+        }
         if(u!=null && BuildValues.LINK_SCHEME.equals(u.getScheme()) && "node".equals(u.getHost()) &&
            u.getPath()!=null && u.getPath().matches("/[a-f0-9-]{36}")) pending="#node"+u.getPath();
         else if(u!=null && BuildValues.LINK_SCHEME.equals(u.getScheme()) && "expenses".equals(u.getHost()))pending="#expenses";
@@ -454,12 +463,7 @@ public final class MainActivity extends Activity {
             gen.generateKeyPair();
         }
         JSONObject msg=new JSONObject(request);
-        msg.put("nonce",UUID.randomUUID().toString()).put("ts",System.currentTimeMillis()/1000);
-        byte[] raw=msg.toString().getBytes(StandardCharsets.UTF_8);
-        Signature sig=Signature.getInstance("SHA256withECDSA");
-        sig.initSign((PrivateKey)ks.getKey(ALIAS,null));sig.update(raw);
-        JSONObject packet=new JSONObject().put("key",base(ks.getCertificate(ALIAS).getPublicKey().getEncoded())).put("message",base(raw)).put("signature",base(sig.sign()));
-        byte[] body=packet.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] body=signedPacket(ks,msg);
         HttpsURLConnection c=(HttpsURLConnection)new URL(ENDPOINT).openConnection();
         c.setRequestMethod("POST");c.setDoOutput(true);c.setInstanceFollowRedirects(false);
         boolean passport="serverPassports".equals(msg.optString("op")) || "serviceRepairAvailability".equals(msg.optString("op"));
@@ -510,6 +514,14 @@ public final class MainActivity extends Activity {
             }
             c.disconnect();
         }
+    }
+    static byte[] signedPacket(KeyStore ks,JSONObject msg)throws Exception{
+        msg.put("nonce",UUID.randomUUID().toString()).put("ts",System.currentTimeMillis()/1000);
+        byte[] raw=msg.toString().getBytes(StandardCharsets.UTF_8);
+        Signature sig=Signature.getInstance("SHA256withECDSA");
+        sig.initSign((PrivateKey)ks.getKey(ALIAS,null));sig.update(raw);
+        JSONObject packet=new JSONObject().put("key",base(ks.getCertificate(ALIAS).getPublicKey().getEncoded())).put("message",base(raw)).put("signature",base(sig.sign()));
+        return packet.toString().getBytes(StandardCharsets.UTF_8);
     }
     private SharedPreferences prefs(){return getSharedPreferences("settings",MODE_PRIVATE);}
     private static int blendVisualColor(int a,int b,float weight){
@@ -589,6 +601,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants) {
         super.onRequestPermissionsResult(code,permissions,grants);
+        if(code==EVENT_PERMISSION){notifyEntryLockChanged();return;}
         if(code!=NOTICE_PERMISSION || !requestingNotices)return;
         requestingNotices=false;
         if(grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)enableCalendar();
@@ -848,7 +861,45 @@ public final class MainActivity extends Activity {
 
     private final ThreadLocal<ServiceRepair.Plan> repairDispatch=new ThreadLocal<>();
 
+    private void eventSettings(){
+        if(requestingNotices)return;
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                !=android.content.pm.PackageManager.PERMISSION_GRANTED&&!prefs().getBoolean("events.prompted",false)){
+            prefs().edit().putBoolean("events.prompted",true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},EVENT_PERMISSION);
+            return;
+        }
+        try{
+            startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));
+        }catch(ActivityNotFoundException ignored){}
+    }
     public final class Bridge{
+        @JavascriptInterface public String serviceEventState(){
+            final long epoch=publishedBridgeEpoch;
+            if(!eventAccess||!bridgeAllowed(epoch))return "!";
+            String state=HealthJob.view(MainActivity.this);
+            return eventAccess&&bridgeAllowed(epoch)?state:"!";
+        }
+        @JavascriptInterface public String serviceEventTarget(){
+            if(!eventAccess||!bridgeAllowed(publishedBridgeEpoch))return "";
+            String target=eventTarget;eventTarget="";
+            return target;
+        }
+        @JavascriptInterface public void refreshServiceEvents(){
+            final long epoch=publishedBridgeEpoch;
+            if(eventAccess&&bridgeAllowed(epoch))HealthJob.refresh(MainActivity.this);
+        }
+        @JavascriptInterface public boolean readServiceEvent(String seq){
+            if(!eventAccess||!bridgeAllowed(publishedBridgeEpoch)||seq==null||!seq.matches("[1-9][0-9]{0,15}"))return false;
+            return HealthJob.read(MainActivity.this,Long.parseLong(seq));
+        }
+        @JavascriptInterface public void serviceEventSettings(){
+            final long epoch=publishedBridgeEpoch;
+            if(eventAccess&&bridgeAllowed(epoch))runOnUiThread(()->{
+                if(eventAccess&&bridgeAllowedOnMain(epoch))eventSettings();
+            });
+        }
         @JavascriptInterface public String localOperationHistory(){
             return bridgeAllowed(publishedBridgeEpoch)?OperationHistory.read(prefs()):"!";
         }
@@ -1135,7 +1186,8 @@ public final class MainActivity extends Activity {
                 String method=msg.optString("method","GET");
                 if(!method.matches("GET|POST|PUT|PATCH|DELETE"))throw new NotSent();
                 String operation=msg.optString("op");
-                if(!(msg.opt("op") instanceof String)||ServiceRepair.reserved(operation))throw new NotSent();
+                if(!(msg.opt("op") instanceof String)||ServiceRepair.reserved(operation)||
+                        operation.toLowerCase(java.util.Locale.ROOT).contains("healthevents"))throw new NotSent();
                 availability=ServiceRepair.AVAILABILITY.equals(operation);
                 passport="serverPassports".equals(operation) || "serviceRepairAvailability".equals(operation);
                 summary=passport || "healthSummary".equals(operation) || "recoveryCatalog".equals(operation);
@@ -1162,6 +1214,14 @@ public final class MainActivity extends Activity {
                             checkArchive(new JSONObject(raw));
                         }
                         Object response=execute(raw);
+                        if(HealthJob.supported()&&response instanceof JSONObject&&bridgeAllowed(epoch)){
+                            JSONObject request=new JSONObject(raw),result=(JSONObject)response;
+                            if("login".equals(request.opt("op"))&&"POST".equals(request.opt("method"))&&
+                                    result.opt("authorized") instanceof Boolean){
+                                eventAccess=Boolean.TRUE.equals(result.opt("authorized"))&&!result.has("error");
+                                if(!eventAccess)HealthJob.revoke(MainActivity.this);
+                            }
+                        }
                         reply=response.toString();
                         if(!summary)syncCalendar(raw,response);
                     }catch(NotSent e){

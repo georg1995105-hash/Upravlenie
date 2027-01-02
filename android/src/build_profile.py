@@ -75,8 +75,8 @@ def prepare(mode,source,work,config=None):
         for entry in list(tree):
             if entry.tag.rsplit("}",1)[-1].startswith("uses-permission"):
                 tree.remove(entry)
-        for receiver in app.findall("receiver"):
-            app.remove(receiver)
+        for component in app.findall("receiver")+app.findall("service"):
+            app.remove(component)
         manifest=ET.tostring(tree,encoding="utf-8")
     (work/"AndroidManifest.xml").write_bytes(manifest)
     work.joinpath("src").mkdir(exist_ok=True)
