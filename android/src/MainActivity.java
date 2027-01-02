@@ -33,8 +33,8 @@ public final class MainActivity extends Activity {
     // No pending work is kept here. A second simultaneous read is refused.
     private final ExecutorService summaryReader=new ThreadPoolExecutor(0,1,15L,TimeUnit.SECONDS,
             new SynchronousQueue<Runnable>(),new ThreadPoolExecutor.AbortPolicy());
-    // A socket timeout applies to one read only. Interrupt the specific passport
-    // connection at the absolute deadline, even when a read is still blocked.
+    // A socket timeout applies to one read only. The existing one-slot owner
+    // reader watches passport and native collector discovery/status connections.
     private final ScheduledThreadPoolExecutor passportWatch=new ScheduledThreadPoolExecutor(1);
     private volatile HttpsURLConnection passportConnection;
     private volatile long requestEpoch=0;
@@ -482,6 +482,10 @@ public final class MainActivity extends Activity {
         HttpsURLConnection c=(HttpsURLConnection)new URL(ENDPOINT).openConnection();
         c.setRequestMethod("POST");c.setDoOutput(true);c.setInstanceFollowRedirects(false);
         boolean passport="serverPassports".equals(msg.optString("op")) || "serviceRepairAvailability".equals(msg.optString("op"));
+        // Only the two authenticated, read-only collector operations share the
+        // existing absolute optional-reader budget/watch. Execute is a write.
+        boolean boundedRead=passport||nativeCollector&&(CollectorPilot.OFFER.equals(msg.optString("op"))||
+                CollectorPilot.STATUS.equals(msg.optString("op")));
         boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op")) || "paymentReview".equals(msg.optString("op"));
         boolean nativeRepair=ServiceRepair.reserved(msg.optString("op"))||nativeRole||nativeCollector;
         if(ServiceRepair.EXECUTE.equals(msg.optString("op"))&&repairDispatch.get()==null)throw new NotSent();
@@ -490,7 +494,7 @@ public final class MainActivity extends Activity {
         c.setFixedLengthStreamingMode(body.length);
         ScheduledFuture<?> deadline=null;
         try{
-            if(passport){
+            if(boundedRead){
                 passportConnection=c;
                 deadline=passportWatch.schedule(c::disconnect,guardPassportRead(),TimeUnit.MILLISECONDS);
             }
@@ -499,23 +503,24 @@ public final class MainActivity extends Activity {
             try(OutputStream out=c.getOutputStream()){
                 guardBeforeSend();
                 checkArchive(msg);
-                if(passport)guardPassportRead();
+                if(boundedRead)guardPassportRead();
                 out.write(body);
             }
-            if(passport)guardPassportRead();
+            if(boundedRead)guardPassportRead();
             int code=c.getResponseCode();
-            if(passport)guardPassportRead();
+            if(boundedRead)guardPassportRead();
             try(InputStream in=code>=400?c.getErrorStream():c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;
                 int limit=nativeObserver?16384:nativeRepair?4096:passport?131072:summary?65536:2000000;
                 for(;;){
-                    if(passport)guardPassportRead();
+                    if(boundedRead)guardPassportRead();
                     n=in.read(buf);
-                    if(passport)guardPassportRead();
+                    if(boundedRead)guardPassportRead();
                     if(n==-1)break;
                     if(n>limit-data.size())throw new IOException();
                     data.write(buf,0,n);
                 }
+                if(boundedRead)guardPassportRead();
                 if((summary||nativeRepair||nativeObserver) && (code!=200||!bridgeAllowed(executionTicket.get().epoch)))throw new IOException();
                 // Preserve the complete document for the strict parser in the broker.
                 if(passport||nativeRepair)return StandardCharsets.UTF_8.newDecoder()
@@ -523,7 +528,7 @@ public final class MainActivity extends Activity {
                 return new JSONTokener(data.toString("UTF-8")).nextValue();
             }
         }finally{
-            if(passport){
+            if(boundedRead){
                 passportConnection=null;
                 if(deadline!=null)deadline.cancel(false);
             }
@@ -807,14 +812,19 @@ public final class MainActivity extends Activity {
         private void resumedOwner(){
             ServiceRepair.Plan plan=approved;
             if(plan==null)return;
-            approved=null;
             try{
-                if(busy||!onServers()||!pending.isEmpty()||!hasCredential()||!registryClear()||
-                   !EntryVisibilityPolicy.freshGrant(true,approvalTime,SystemClock.elapsedRealtime())||!plan.fresh())
-                    throw new IOException();
-                ServiceRepair.Link link=new ServiceRepair.Link(plan);
-                JSONObject body=plan.execution();
-                if(!link.save(prefs(),true))throw new IOException();
+                final ServiceRepair.Link link;
+                final JSONObject body;
+                synchronized(OperationHistory.class){
+                    if(approved!=plan)throw new IOException();
+                    approved=null;
+                    if(busy||!onServers()||!pending.isEmpty()||!hasCredential()||!registryClear()||
+                       !EntryVisibilityPolicy.freshGrant(true,approvalTime,SystemClock.elapsedRealtime())||!plan.fresh())
+                        throw new IOException();
+                    link=new ServiceRepair.Link(plan);
+                    body=plan.execution();
+                    if(!link.save(prefs(),true))throw new IOException();
+                }
                 busy=true;notice="Запуск подтверждён. Проверяем результат…";changed();
                 post(ServiceRepair.EXECUTE,body,plan,raw->received(link,raw,ServiceRepair.EXECUTE));
             }catch(Exception e){finished("Запрос запуска не отправлен. Проверьте состояние операции.");}
@@ -946,7 +956,10 @@ public final class MainActivity extends Activity {
                         if(card.offered())present(card);
                         else{
                             RoleApproval.Link link=new RoleApproval.Link(card);
-                            if(!link.saveNew(prefs()))throw new IOException();
+                            synchronized(OperationHistory.class){
+                                if(!onTarget(prep)||!mutationsClear()||RoleApproval.Link.load(prefs())!=null||
+                                   !link.saveNew(prefs()))throw new IOException();
+                            }
                             // Already accepted consent is not a new confirmation.
                             query(link);
                         }
@@ -1013,14 +1026,20 @@ public final class MainActivity extends Activity {
             updatePresentation();return true;
         }
         private void resumedOwner(){
-            RoleApproval.Card card=approved;if(card==null)return;approved=null;
+            RoleApproval.Card card=approved;if(card==null)return;
             try{
-                if(busy||!onTarget(card.prep)||!pending.isEmpty()||!hasCredential()||!mutationsClear()||
-                   !EntryVisibilityPolicy.freshGrant(true,approvalTime,SystemClock.elapsedRealtime())||!card.fresh())
-                    throw new IOException();
-                RoleApproval.Link link=new RoleApproval.Link(card);
-                RoleApproval.Call call=RoleApproval.Call.approve(card,link);
-                if(!link.saveNew(prefs()))throw new IOException();
+                final RoleApproval.Link link;
+                final RoleApproval.Call call;
+                synchronized(OperationHistory.class){
+                    if(approved!=card)throw new IOException();
+                    approved=null;
+                    if(busy||!onTarget(card.prep)||!pending.isEmpty()||!hasCredential()||!mutationsClear()||
+                       !EntryVisibilityPolicy.freshGrant(true,approvalTime,SystemClock.elapsedRealtime())||!card.fresh())
+                        throw new IOException();
+                    link=new RoleApproval.Link(card);
+                    call=RoleApproval.Call.approve(card,link);
+                    if(!link.saveNew(prefs()))throw new IOException();
+                }
                 busy=true;notice="Согласие отправляется. Результат ещё не подтверждён…";changed();
                 post(call,raw->{
                     // Even an accepted consent response isn't role completion.
@@ -1086,6 +1105,7 @@ public final class MainActivity extends Activity {
         private int credentialCode=-1;
         private long approvalTime;
         private boolean discoveryAttempted;
+        private volatile boolean admitting;
         private ScrollView sheet;
         private volatile boolean busy;
         private volatile String notice="";
@@ -1102,7 +1122,7 @@ public final class MainActivity extends Activity {
         private void tick(){entryHandler.postDelayed(expire,500);}
         private boolean onTarget(){return (HOME+"#servers").equals(web.getUrl());}
         private boolean blocksOtherMutations(){
-            return showing!=null||challengeCard!=null||approved!=null||prefs().contains(CollectorPilot.PENDING);
+            return admitting||showing!=null||challengeCard!=null||approved!=null||prefs().contains(CollectorPilot.PENDING);
         }
         private boolean mutationsClear(){
             try{
@@ -1158,8 +1178,7 @@ public final class MainActivity extends Activity {
                         }else{
                             // A genuine existing operation is only readback. Never
                             // reinterpret APPROVED/STARTED/HOLD as an offer.
-                            CollectorPilot.Link link=new CollectorPilot.Link(card);
-                            if(!link.saveNew(prefs()))throw new IOException();
+                            admit(card,false);
                             last=card;finished(stateMessage(card));
                         }
                     }catch(Exception ignored){offer=null;finished("");}
@@ -1240,15 +1259,35 @@ public final class MainActivity extends Activity {
             }else notice="Допуск обновления не подтверждён.";
             updatePresentation();return true;
         }
+        /** One short local admission transaction, never a network lock.
+         * Lock order: OperationHistory.class then ArchiveFence.class (read/arm).
+         */
+        private CollectorPilot.Call admit(CollectorPilot.Card card,boolean consent)throws Exception{
+            synchronized(OperationHistory.class){
+                admitting=true;
+                try{
+                    if(consent){
+                        if(approved!=card)throw new IOException();
+                        approved=null;
+                        if(busy||!pending.isEmpty()||!hasCredential()||
+                           !EntryVisibilityPolicy.freshGrant(true,approvalTime,SystemClock.elapsedRealtime())||!card.fresh())
+                            throw new IOException();
+                    }else if(card.offered())throw new IOException();
+                    if(!onTarget()||!bridgeAllowedOnMain(publishedBridgeEpoch)||!mutationsClear()||
+                       CollectorPilot.Link.load(prefs())!=null||CollectorPilot.Link.closed(prefs(),card.id))
+                        throw new IOException();
+                    CollectorPilot.Link link=new CollectorPilot.Link(card);
+                    CollectorPilot.Call call=consent?CollectorPilot.Call.approve(card,link):CollectorPilot.Call.status(link);
+                    if(!link.saveNew(prefs()))throw new IOException();
+                    return call;
+                }finally{admitting=false;}
+            }
+        }
         private void resumedOwner(){
-            CollectorPilot.Card card=approved;if(card==null)return;approved=null;
+            CollectorPilot.Card card=approved;if(card==null)return;
             try{
-                if(busy||!onTarget()||!pending.isEmpty()||!hasCredential()||!mutationsClear()||
-                   !EntryVisibilityPolicy.freshGrant(true,approvalTime,SystemClock.elapsedRealtime())||!card.fresh())
-                    throw new IOException();
-                CollectorPilot.Link link=new CollectorPilot.Link(card);
-                CollectorPilot.Call call=CollectorPilot.Call.approve(card,link);
-                if(!link.saveNew(prefs()))throw new IOException();
+                CollectorPilot.Call call=admit(card,true);
+                CollectorPilot.Link link=call.link;
                 busy=true;notice="Отправляем согласие. Выполнение ещё не подтверждено.";changed();
                 post(call,raw->{
                     try{
@@ -1291,7 +1330,7 @@ public final class MainActivity extends Activity {
             if(!bridgeAllowedOnMain(epoch))throw new IOException();
             boolean read=!CollectorPilot.EXECUTE.equals(call.op);
             final RequestQueuePolicy.Ticket ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),
-                    RequestQueuePolicy.DEFAULT_MS,epoch,read);
+                    read?RequestQueuePolicy.PASSPORT_MS:RequestQueuePolicy.DEFAULT_MS,epoch,read);
             // Discovery and history are optional reads. Keep the existing serial
             // mutation queue clear; the one-slot reader may refuse them safely.
             (read?summaryReader:queue).execute(()->{
@@ -1300,7 +1339,9 @@ public final class MainActivity extends Activity {
                 catch(Exception ignored){}finally{collectorDispatch.remove();executionTicket.remove();}
                 final String reply=data;
                 runOnUiThread(()->{
-                    if(!bridgeAllowedOnMain(epoch))finished("Сверьте состояние после входа. Повторной отправки не будет.");
+                    boolean visible=bridgeAllowedOnMain(epoch);
+                    if(!visible||(read&&ticket.passportRemaining(SystemClock.elapsedRealtime(),requestEpoch,visible)<=0))
+                        finished("Сверьте состояние после входа. Повторной отправки не будет.");
                     else callback.accept(reply);
                 });
             });
@@ -1493,8 +1534,10 @@ public final class MainActivity extends Activity {
             return unlocked?archives().pending():"!";
         }
         @JavascriptInterface public String armArchive(String id,String revision,String proof,String identity,long expiry){
-            if(!bridgeAllowed(publishedBridgeEpoch)||roles.blocksOtherMutations()||collector.blocksOtherMutations())return "!";
-            return archives().arm(id,revision,proof,identity,expiry);
+            synchronized(OperationHistory.class){
+                if(!bridgeAllowed(publishedBridgeEpoch)||roles.blocksOtherMutations()||collector.blocksOtherMutations())return "!";
+                return archives().arm(id,revision,proof,identity,expiry);
+            }
         }
         @JavascriptInterface public boolean matchesArchive(String tag,String identity){
             return unlocked && archives().matches(tag,identity);
@@ -1614,25 +1657,27 @@ public final class MainActivity extends Activity {
             catch(RuntimeException failure){return "!";}
         }
         @JavascriptInterface public synchronized boolean saveControlRegistryPending(String payload){
-            if(!unlocked)return false;
-            try{
-                JSONObject next=checkedControlPending(payload);
-                if(next==null)return false;
-                String saved=prefs().getString("control.registry.pending.v1","");
-                if(!saved.isEmpty()){
-                    JSONObject prior=checkedControlPending(saved);
-                    if(prior==null)return false;
-                    java.util.Iterator<String> keys=prior.keys();
-                    while(keys.hasNext()){
-                        String key=keys.next();
-                        if(!"outcome".equals(key) && !prior.get(key).equals(next.get(key)))return false;
-                    }
-                    String before=prior.getString("outcome"),after=next.getString("outcome");
-                    if(("COMMITTED".equals(before)||"ROLLED_BACK".equals(before))&&!before.equals(after))return false;
-                    if("HOLD".equals(before)&&"UNKNOWN".equals(after))return false;
-                }else if(roles.blocksOtherMutations()||collector.blocksOtherMutations()||!"UNKNOWN".equals(next.getString("outcome"))||next.getInt("schema")!=2)return false;
-                return prefs().edit().putString("control.registry.pending.v1",next.toString()).commit();
-            }catch(JSONException | RuntimeException failure){return false;}
+            synchronized(OperationHistory.class){
+                if(!unlocked)return false;
+                try{
+                    JSONObject next=checkedControlPending(payload);
+                    if(next==null)return false;
+                    String saved=prefs().getString("control.registry.pending.v1","");
+                    if(!saved.isEmpty()){
+                        JSONObject prior=checkedControlPending(saved);
+                        if(prior==null)return false;
+                        java.util.Iterator<String> keys=prior.keys();
+                        while(keys.hasNext()){
+                            String key=keys.next();
+                            if(!"outcome".equals(key) && !prior.get(key).equals(next.get(key)))return false;
+                        }
+                        String before=prior.getString("outcome"),after=next.getString("outcome");
+                        if(("COMMITTED".equals(before)||"ROLLED_BACK".equals(before))&&!before.equals(after))return false;
+                        if("HOLD".equals(before)&&"UNKNOWN".equals(after))return false;
+                    }else if(roles.blocksOtherMutations()||collector.blocksOtherMutations()||!"UNKNOWN".equals(next.getString("outcome"))||next.getInt("schema")!=2)return false;
+                    return prefs().edit().putString("control.registry.pending.v1",next.toString()).commit();
+                }catch(JSONException | RuntimeException failure){return false;}
+            }
         }
         @JavascriptInterface public synchronized boolean clearControlRegistryPending(String planHash,String nonce){
             if(!bridgeAllowed(publishedBridgeEpoch) || planHash==null || nonce==null || !planHash.matches("[a-f0-9]{64}") || !nonce.matches("[a-f0-9]{32}"))return false;
