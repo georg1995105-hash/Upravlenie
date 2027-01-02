@@ -36,14 +36,42 @@ export function RepairSummary({journal=false}){
  const view=useNative(status)
  const box=useRef(null)
  useEffect(()=>{
-  const sync=()=>{
+  // A saved repair link may outlive the old bridge epoch or an in-flight reply.
+  // One owner return may request one reconciliation; HOLD never wakes itself.
+  let wake=false,queued=false,live=true
+  const inView=()=>journal?['#history','#diagnostics/history'].includes(location.hash):location.hash==='#servers'
+  const drain=()=>{
+   queued=false
+   if(!live||!wake)return
+   if(!inView()){wake=false;return}
+   if(document.hidden||navigator.onLine===false)return
    const saved=status()
-   if(saved.ref&&!saved.busy&&!document.hidden&&navigator.onLine!==false)window.Device.reconcileRepair?.()
+   if(saved.busy)return
+   wake=false
+   if(saved.ref)window.Device.reconcileRepair?.()
   }
-  sync()
-  window.addEventListener('online',sync)
-  return ()=>window.removeEventListener('online',sync)
- },[])
+  const schedule=()=>{
+   if(!live||!wake||queued)return
+   queued=true
+   queueMicrotask(drain)
+  }
+  const activate=()=>{
+   if(!inView()||document.hidden||navigator.onLine===false)return
+   wake=true;schedule()
+  }
+  activate()
+  window.addEventListener('online',activate)
+  window.addEventListener('entryLockChanged',activate)
+  document.addEventListener('visibilitychange',activate)
+  window.addEventListener('repairStateChanged',schedule)
+  return ()=>{
+   live=false;wake=false
+   window.removeEventListener('online',activate)
+   window.removeEventListener('entryLockChanged',activate)
+   document.removeEventListener('visibilitychange',activate)
+   window.removeEventListener('repairStateChanged',schedule)
+  }
+ },[journal])
  useEffect(()=>{
   if(!journal&&(view.ref||view.notice&&!view.busy))box.current?.scrollIntoView?.({block:'center'})
  },[view.ref,view.notice,journal])

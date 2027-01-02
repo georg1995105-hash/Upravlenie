@@ -7,7 +7,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 assets, chrome, evidence = map(Path, sys.argv[1:4])
-assert sys.argv[4:] in ([], ['--pending-help-only'])
+assert sys.argv[4:] in ([], ['--pending-help-only'], ['--repair-return-only'])
 evidence.mkdir(parents=True, exist_ok=True)
 def forecast_sample():
     today=datetime.now(timezone(timedelta(hours=3))).date()
@@ -661,11 +661,126 @@ def pending_exercise(browser):
         page.close()
     print('Contextual helper: exact saved status, HOLD receipt, no commit, route and offline fencing passed')
 
+
+def repair_return_exercise(browser):
+    page = browser.new_page(viewport={'width': 360, 'height': 850})
+    page.set_default_timeout(10000)
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.route('**/*', lambda route: route.abort())
+    page.set_content('<meta charset="utf-8"><div id="root"></div>')
+    page.add_style_tag(path=assets/'app.css')
+    page.evaluate(BRIDGE)
+    page.evaluate(r"""
+() => {
+  const view={busy:true,notice:'Проверяем результат…',ref:'a'.repeat(12),status:'UNKNOWN',
+    at:Math.floor(Date.now()/1000)}
+  window.repairEnv={hidden:false,online:true,bridge:true}
+  window.repairView=view
+  window.repairQueries=[]
+  Object.defineProperty(document,'hidden',{configurable:true,get:()=>repairEnv.hidden})
+  Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>repairEnv.online})
+  Device.serviceRepairView=()=>repairEnv.bridge?JSON.stringify(repairView):'!'
+  Device.reconcileRepair=()=>{
+    if(repairEnv.hidden||!repairEnv.online||!repairEnv.bridge||repairView.busy||!repairView.ref)
+      throw Error('reconcile without a current saved repair link')
+    repairQueries.push(repairView.ref)
+    repairView.busy=true
+    window.dispatchEvent(new Event('repairStateChanged'))
+  }
+  Device.inspectRepair=()=>{throw Error('reconcile must not prepare a repair')}
+  const original=Device.request
+  Device.request=function(id,raw){
+    const op=JSON.parse(raw).op
+    if(op.startsWith('serviceRepair')&&op!=='serviceRepairAvailability')
+      throw Error('reconcile must use the existing native repair link')
+    return original.call(this,id,raw)
+  }
+  location.hash='servers'
+}
+""")
+    page.add_script_tag(path=assets/'app.js')
+    queries=lambda: page.evaluate('repairQueries')
+    def transition(env=None, view=None, event='repairStateChanged'):
+        page.evaluate("""({env,view,event})=>{
+          if(env)Object.assign(repairEnv,env);
+          if(view)Object.assign(repairView,view);
+          (event==='visibilitychange'?document:window).dispatchEvent(new Event(event));
+        }""", {'env':env,'view':view,'event':event})
+        # Drain the single microtask/React update before counting calls.
+        page.evaluate('new Promise(resolve=>setTimeout(resolve,0))')
+    try:
+        expect(page.get_by_text('Запуск службы VPN',exact=True)).to_be_visible()
+        assert queries()==[]
+        # Reply is outstanding when the app is backgrounded. A return from a
+        # closed gate must not be interpreted as permission to resend it.
+        transition(env={'hidden':True,'bridge':False},event='visibilitychange')
+        assert queries()==[]
+        transition(env={'hidden':False},event='visibilitychange')
+        assert queries()==[]
+        transition(env={'bridge':True},event='entryLockChanged')
+        assert queries()==[]
+        # The revoked epoch's callback settles after unlock; now read the exact
+        # saved link once, without an extra owner tap or a new operation.
+        transition(view={'busy':False,'status':'UNKNOWN'},event='repairStateChanged')
+        page.wait_for_function('repairQueries.length===1')
+        assert queries()==['a'*12]
+        transition(view={'busy':False,'status':'HOLD'},event='repairStateChanged')
+        assert queries()==['a'*12]
+        transition(event='repairStateChanged')
+        assert queries()==['a'*12]
+        # Independently fence hidden with the network available, then a
+        # visible screen with the network unavailable.
+        transition(env={'hidden':True},event='visibilitychange')
+        transition(event='entryLockChanged')
+        assert queries()==['a'*12]
+        transition(env={'online':False},event='offline')
+        transition(env={'hidden':False},event='visibilitychange')
+        transition(event='entryLockChanged')
+        assert queries()==['a'*12]
+        # Multiple activation events in one turn coalesce into one read.
+        page.evaluate("""()=>{
+          repairEnv.online=true;
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.dispatchEvent(new Event('online'));
+          window.dispatchEvent(new Event('entryLockChanged'));
+        }""")
+        page.wait_for_function('repairQueries.length===2')
+        assert queries()==['a'*12,'a'*12]
+        transition(view={'busy':False,'status':'HOLD'},event='repairStateChanged')
+        assert queries()==['a'*12,'a'*12]
+        # No saved link means no status query, including on owner return.
+        page.evaluate("repairView={busy:false,notice:''}")
+        transition(event='entryLockChanged')
+        assert queries()==['a'*12,'a'*12]
+        # Queue a deferred wake, then settle the old reply and navigate away
+        # in the same JavaScript turn. No stale closure may dispatch it.
+        page.evaluate("repairView={busy:true,notice:'',ref:'a'.repeat(12),status:'UNKNOWN',at:Math.floor(Date.now()/1000)}")
+        transition(event='entryLockChanged')
+        page.evaluate("""()=>{
+          repairView.busy=false;
+          window.dispatchEvent(new Event('repairStateChanged'));
+          location.hash='settings';
+        }""")
+        expect(page.locator('h1.page-title')).to_have_text('Настройки')
+        transition(event='repairStateChanged')
+        assert queries()==['a'*12,'a'*12]
+        assert not errors,errors
+    finally:
+        if sys.exc_info()[0]:
+            page.screenshot(path=evidence/'web-repair-return-failed.png')
+            print('Page errors',errors)
+        page.close()
+    print('Repair return: one same-link reconciliation after old reply, no HOLD loop, no offline or stale view dispatch')
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=str(chrome))
     if not sys.argv[4:]:
         for width in (320, 412):
             exercise(browser,width)
         print('Synthetic summary, offline guide, draft, selected object and read-only action passed')
-    pending_exercise(browser)
+    if sys.argv[4:] != ['--repair-return-only']:
+        pending_exercise(browser)
+    if sys.argv[4:] != ['--pending-help-only']:
+        repair_return_exercise(browser)
     browser.close()
