@@ -1,0 +1,74 @@
+    private static final String ROLE_OP="77777777777777777777777777777777";
+    private static final String ROLE_HASH="8888888888888888888888888888888888888888888888888888888888888888";
+    private static final String ROLE_REF="9999999999999999999999999999999999999999999999999999999999999999";
+    private static final String ROLE_SHA="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    private static final String ROLE_REV="0123456789abcdef0123456789abcdef01234567";
+    private boolean fixtureRoleLostReply=false;
+    private JSONObject roleFixture(String op,JSONObject request,JSONObject body)throws Exception {
+        RoleApproval.Call call=roleDispatch.get();
+        if(call==null||!call.matches(request)||!"POST".equals(request.getString("method"))||body==null)
+            throw new JSONException("native role dispatch");
+        if(RoleApproval.OFFER.equals(op)){
+            if(body.length()!=1||!QA_ARCHIVE.equals(body.getString("preparationId"))||
+               RoleApproval.Link.load(prefs())!=null)throw new JSONException("offer shape");
+            int n=prefs().getInt("fixture.roleOffers",0)+1;
+            if(!prefs().edit().putInt("fixture.roleOffers",n).commit()||n>2)throw new JSONException("offer count");
+            if(n==1)throw new IOException("typed route unavailable");
+            JSONObject card=new JSONObject().put("operationId",ROLE_OP).put("planHash",ROLE_HASH).put("roleRef",ROLE_REF)
+                .put("preparationId",QA_ARCHIVE).put("intent","install").put("role",RoleApproval.ROLE)
+                .put("host","192.0.2.77").put("fingerprint",ROLE_HASH).put("sourceSha",ROLE_SHA)
+                .put("sourceRevision",ROLE_REV).put("confirmAction","install_passive_monitor_role")
+                .put("expiresAt",RoleApproval.now()+120).put("status","OFFERED").put("requiresConfirmation",true);
+            if(!RoleApproval.reserved("roleApprove&retry")||!RoleApproval.reserved("RoleStatus"))
+                throw new AssertionError("reserved command");
+            String raw=card.toString();
+            String[] invalid={raw.substring(0,raw.length()-1)+",\"operationId\":\""+ROLE_OP+"\"}",
+                new JSONObject(raw).put("role","untrusted").toString(),
+                new JSONObject(raw).put("expiresAt",RoleApproval.now()-1).toString(),
+                new JSONObject(raw).put("requiresConfirmation",false).toString(),
+                new JSONObject(raw).put("confirmAction","detach_passive_monitor_role").toString()};
+            for(String rejected:invalid){
+                boolean passed=false;
+                try{new RoleApproval.Card(rejected,QA_ARCHIVE);passed=true;}catch(Exception expected){}
+                if(passed)throw new AssertionError("invalid card accepted");
+            }
+            return card;
+        }
+        RoleApproval.Link link=RoleApproval.Link.load(prefs());
+        if(link==null||!QA_ARCHIVE.equals(link.prep)||!ROLE_OP.equals(link.id)||!ROLE_HASH.equals(link.hash)||
+           !ROLE_REF.equals(link.ref)||!ROLE_OP.equals(body.getString("operationId"))||
+           !ROLE_HASH.equals(body.getString("planHash"))||!ROLE_REF.equals(body.getString("roleRef")))
+            throw new JSONException("durable exact link");
+        if(RoleApproval.APPROVE.equals(op)){
+            if(body.length()!=4||!"install_passive_monitor_role".equals(body.getString("confirmAction"))||
+               call.card==null||!call.card.offered()||!call.card.fresh()||prefs().getInt("fixture.rolePosts",0)!=0)
+                throw new JSONException("single approved plan");
+            if(!prefs().edit().putInt("fixture.rolePosts",1).commit())throw new JSONException("cannot commit receipt");
+            fixtureRoleLostReply=true;
+            throw new IOException("intentionally lost approval reply");
+        }
+        if(!RoleApproval.STATUS.equals(op)||body.length()!=3||prefs().getInt("fixture.rolePosts",0)!=1)
+            throw new JSONException("readback only");
+        int n=prefs().getInt("fixture.roleQueries",0)+1;
+        if(!prefs().edit().putInt("fixture.roleQueries",n).commit())throw new JSONException("status receipt");
+        if(fixtureRoleLostReply||n<2)throw new IOException("intentionally unavailable readback");
+        JSONObject verified=link.query().put("approvalStatus","APPROVED").put("operationStatus","VERIFIED")
+            .put("historical",true).put("resubmit",false).put("receiptSha",ROLE_SHA);
+        String raw=verified.toString();
+        String[] invalid={new JSONObject(raw).put("operationId","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").toString(),
+            new JSONObject(raw).put("planHash",ROLE_SHA).toString(),
+            new JSONObject(raw).put("roleRef",ROLE_SHA).toString(),
+            new JSONObject(raw).put("historical",false).toString(),
+            new JSONObject(raw).put("resubmit",true).toString(),
+            new JSONObject(raw).put("approvalStatus","OFFERED").toString(),
+            new JSONObject(raw).put("operationStatus","HOLD").toString()};
+        for(String rejected:invalid){
+            boolean passed=false;
+            try{new RoleApproval.Status(rejected,link);passed=true;}catch(Exception expected){}
+            if(passed)throw new AssertionError("invalid role status accepted");
+        }
+        JSONObject held=link.query().put("approvalStatus","APPROVED").put("operationStatus","UNRESOLVED")
+            .put("historical",true).put("resubmit",false);
+        if(new RoleApproval.Status(held.toString(),link).verified())throw new AssertionError("approval is not outcome");
+        return verified;
+    }

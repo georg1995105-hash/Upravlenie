@@ -24,7 +24,7 @@ cd "$work"
 mkdir -p out/{ui,classes,dex,compiled} assets src
 cp -R "$project/res" .
 cp "$project/assets"/{index.html,Onest-LICENSE.txt} assets/
-cp "$project/src"/{MainActivity.java,HealthEvents.java,HealthJob.java,IndependentObservation.java,IndependentNotice.java,IndependentProfile.java,OperationHistory.java,ServiceRepair.java,ArchiveFence.java,ApkProvider.java,PaymentCalendar.java,RentalDates.java,RequestQueuePolicy.java,EntryVisibilityPolicy.java} src/
+cp "$project/src"/{MainActivity.java,HealthEvents.java,HealthJob.java,IndependentObservation.java,IndependentNotice.java,IndependentProfile.java,OperationHistory.java,ServiceRepair.java,RoleApproval.java,ArchiveFence.java,ApkProvider.java,PaymentCalendar.java,RentalDates.java,RequestQueuePolicy.java,EntryVisibilityPolicy.java} src/
 ln -s "$modules" out/node_modules
 cp "$repo/management/app"/{mobile.tsx,model.ts,globals.css,graphics.tsx,subscription.tsx} out/ui/
 cp "$project/src"/{start.tsx,request.ts,features.tsx,Operations.tsx,Servers.tsx,serverInventory.mjs,archivePending.mjs,Choice.tsx,Panel.tsx,NodeHistory.tsx,nodeHistoryView.mjs,HomeNodes.tsx,ShopPeriodPicker.tsx,Art.tsx,skin.css,fonts.css} out/ui/

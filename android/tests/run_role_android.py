@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Disposable Android 17: native typed-role consent; never connect a real endpoint."""
+import hashlib
+import os
+import re
+import secrets
+import subprocess as sp
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+assert os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
+assert len(sys.argv)==2
+apk=Path(sys.argv[1]).resolve()
+package='pro.veor.upravlenie.fixture'
+activity='pro.veor.upravlenie.MainActivity'
+def adb(*args,timeout=20):
+    return sp.check_output(['adb',*map(str,args)],timeout=timeout)
+def shell(*args):return adb('shell',*args).decode().strip()
+def nodes():
+    name='/data/local/tmp/role-ui.xml'
+    adb('shell','uiautomator','dump',name,timeout=25)
+    return list(ET.fromstring(adb('exec-out','cat',name)).iter('node'))
+def labels(n):return (n.get('text',''),n.get('content-desc',''))
+def locate(text,*,prefix=False):
+    for n in nodes():
+        if any(v.startswith(text) if prefix else v==text for v in labels(n)):
+            return n
+def await_label(text,*,prefix=False,seconds=50):
+    limit=time.monotonic()+seconds
+    while time.monotonic()<limit:
+        try:
+            n=locate(text,prefix=prefix)
+            if n is not None:return n
+        except (sp.SubprocessError,ET.ParseError):pass
+        time.sleep(.35)
+    raise AssertionError('missing label '+text)
+def point(n,*,native=False):
+    x,y,a,b=map(int,re.findall(r'\d+',n.get('bounds','')))
+    mid=(y+b)//2
+    if x<a and y<b and 35<mid<(850 if native else 755):
+        shell('input','tap',(x+a)//2,mid)
+        time.sleep(.65)
+        return True
+    return False
+def reach(text,*,prefix=False,native=False):
+    for _ in range(10):
+        try:
+            n=locate(text,prefix=prefix)
+            if n is not None and point(n,native=native):return
+        except (sp.SubprocessError,ET.ParseError):pass
+        shell('input','swipe',210,705,210,345,380)
+        time.sleep(.35)
+    raise AssertionError('cannot tap '+text)
+def present(text):
+    return locate(text) is not None
+
+assert adb('emu','avd','name').decode().splitlines()[0]=='HealthPhone'
+assert '1' in [shell('getprop',k) for k in ('ro.kernel.qemu','ro.boot.qemu')]
+assert shell('getprop','ro.build.version.sdk')=='37'
+assert b'Success' in adb('install','-r',apk,timeout=60)
+paths=shell('pm','path',package).splitlines()
+assert len(paths)==1 and paths[0].startswith('package:/data/app/') and paths[0].endswith('/base.apk')
+installed=hashlib.sha256(adb('exec-out','cat',paths[0][len('package:'):],timeout=30)).hexdigest()
+assert installed==hashlib.sha256(apk.read_bytes()).hexdigest()
+shell('input','keyevent','KEYCODE_WAKEUP')
+shell('wm','dismiss-keyguard')
+shell('wm','size','412x900')
+shell('wm','density',160)
+pin=str(100000+secrets.randbelow(900000))
+def silent(args,timeout):
+    try:return sp.run(args,stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=timeout).returncode
+    except sp.TimeoutExpired:raise AssertionError('credential timeout') from None
+assert silent(['adb','shell','locksettings','set-pin',pin],20)==0
+def credential():
+    limit=time.monotonic()+50
+    while time.monotonic()<limit:
+        try:
+            found=any(n.get('package') in {'com.android.systemui','com.android.settings'} and
+                (n.get('password')=='true' or n.get('class')=='android.widget.EditText' or
+                 n.get('resource-id','').endswith('/pinEntry') or
+                 any(v.startswith('Подтвердите') for v in labels(n))) for n in nodes())
+            if found:
+                assert silent(['adb','shell','input','keyevent',*['KEYCODE_'+d for d in pin],'KEYCODE_ENTER'],15)==0
+                time.sleep(1)
+                return
+        except (sp.SubprocessError,ET.ParseError):pass
+        time.sleep(.5)
+    raise AssertionError('native credential prompt missing')
+def open_app():
+    adb('shell','am','start','-W','-n',package+'/'+activity,timeout=30)
+    credential()
+    await_label('Управление серверами')
+def servers():
+    reach('Управление серверами')
+    await_label('Открыть Test Archive')
+def ready_row():
+    # The control has accessibility name "Открыть <name>" in product.
+    for text in ('Открыть Test Archive','Test Archive'):
+        n=locate(text)
+        if n is not None and point(n):return
+    reach('Test Archive',prefix=True)
+open_app()
+servers()
+ready_row()
+await_label('Проверить допуск роли')
+reach('Проверить допуск роли')
+await_label('Допуск роли недоступен. Подготовка VPS не изменена.')
+assert not present('Сверить состояние роли')
+reach('Проверить допуск роли')
+await_label('Допуск установки роли')
+await_label('Пассивный MONITOR · 192.0.2.77')
+await_label('Отпечаток хоста',prefix=True)
+await_label('Ревизия источника',prefix=True)
+await_label('SHA-256 источника',prefix=True)
+reach('Подтвердить в Android',native=True)
+credential()
+await_label('Статус роли недоступен. Сохранён прежний идентификатор; повтора не будет.')
+await_label('Сверить состояние роли')
+assert not present('Закрыть проверку')
+shell('am','force-stop',package)
+open_app()
+servers()
+reach('Сверить состояние роли')
+await_label('Историческая квитанция CONTROL подтверждена. Это не проверка текущего здоровья.')
+await_label('Закрыть проверку')
+assert not present('Проверить допуск роли')
+reach('Закрыть проверку')
+await_label('Проверка подтверждённой операции завершена.')
+print('ROLE_APPROVAL_PASS Android17 installedSha='+installed+' native PIN; missing route held; one durable consent; lost ACK; exact same-ID post-restart historical receipt; invalid card/status rejected')

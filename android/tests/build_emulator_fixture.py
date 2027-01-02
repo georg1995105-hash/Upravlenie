@@ -182,6 +182,11 @@ def stage_event_fixture(staged):
     job.write_text(source)
 
 if __name__ == "__main__":
+    role_test=sys.argv[2:]==['--system-pin','--role']
+    if role_test:
+        if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('UPRAVLENIE_QA_ARCHIVE')!='1':
+            raise SystemExit('Only the disposable GitHub-hosted credential fixture can test typed role consent')
+        sys.argv.pop()
     events=sys.argv[2:]==['--system-pin','--events']
     if events:
         if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('UPRAVLENIE_QA_ARCHIVE')!='1':
@@ -254,6 +259,10 @@ if __name__ == "__main__":
 '''
         handlers=handlers.replace('FORECAST_DATA',json.dumps(sample,ensure_ascii=False))
         STUB='    private boolean expenseRetry;\n'+(ROOT/'android/tests/synthetic_repair.java.txt').read_text()+STUB.replace('            case "login":',handlers+'            case "login":')
+    if role_test:
+        role_handlers='            case "roleOffer":\n            case "roleApprove":\n            case "roleStatus": return roleFixture(op,request,body);\n'
+        assert STUB.count('            case "login":')==1
+        STUB=(ROOT/'android/tests/synthetic_role.java.txt').read_text()+STUB.replace('            case "login":',role_handlers+'            case "login":')
     if len(sys.argv) not in (2,3) or sys.argv[2:] not in ([],["--system-pin"]):
         raise SystemExit("Pass a directory for the fixture APK and optionally --system-pin")
     output = Path(sys.argv[1]).resolve()
