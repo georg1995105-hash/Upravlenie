@@ -24,9 +24,9 @@ final class RequestQueuePolicy {
         // Never publish a response captured under another owner presentation.
         // NOT_SENT is supplied only by the native pre-send guard, not by a
         // server response or an interrupted write.
-        Delivery delivery(long now,long currentEpoch,boolean visible,boolean passport,boolean knownNotSent) {
+        Delivery delivery(long now,long currentEpoch,boolean visible,boolean boundedRead,boolean knownNotSent) {
             if(knownNotSent)return Delivery.NOT_SENT;
-            if(visible&&epoch==currentEpoch&&(!passport||passportRemaining(now,currentEpoch,visible)>0))
+            if(visible&&epoch==currentEpoch&&(!boundedRead||passportRemaining(now,currentEpoch,visible)>0))
                 return Delivery.RESPONSE;
             return read?Delivery.READ_FAILED:Delivery.WRITE_UNKNOWN;
         }

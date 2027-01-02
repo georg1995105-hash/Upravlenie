@@ -82,6 +82,15 @@ public final class MainActivity extends Activity {
         if(ticket==null||!ticket.canStart(SystemClock.elapsedRealtime(),requestEpoch,bridgeAllowed(ticket.epoch)))
             throw new NotSent();
     }
+    /** One exact read-only topology family; variants are never signed or queued. */
+    private static boolean checkTopologyRead(JSONObject msg)throws NotSent{
+        String op=msg.optString("op");
+        if(!op.toLowerCase(java.util.Locale.ROOT).contains("networktopology"))return false;
+        if(!"networkTopology".equals(op)||!(msg.opt("op") instanceof String)||
+                !"GET".equals(msg.opt("method"))||msg.length()!=3||msg.opt("body")!=JSONObject.NULL)
+            throw new NotSent();
+        return true;
+    }
     private long guardPassportRead() throws IOException {
         RequestQueuePolicy.Ticket ticket=executionTicket.get();
         long left=ticket==null?0:ticket.passportRemaining(SystemClock.elapsedRealtime(),
@@ -465,6 +474,7 @@ public final class MainActivity extends Activity {
         guardBeforeSend();
         if(!BuildValues.ONLINE) return new JSONObject().put("error",OFFLINE);
         JSONObject msg=new JSONObject(request);
+        boolean topology=checkTopologyRead(msg);
         boolean nativeRole=RoleApproval.reserved(msg.optString("op"));
         if(nativeRole&&(roleDispatch.get()==null||!roleDispatch.get().matches(msg)))throw new NotSent();
         boolean nativeCollector=CollectorPilot.reserved(msg.optString("op"));
@@ -484,9 +494,9 @@ public final class MainActivity extends Activity {
         boolean passport="serverPassports".equals(msg.optString("op")) || "serviceRepairAvailability".equals(msg.optString("op"));
         // Only the two authenticated, read-only collector operations share the
         // existing absolute optional-reader budget/watch. Execute is a write.
-        boolean boundedRead=passport||nativeCollector&&(CollectorPilot.OFFER.equals(msg.optString("op"))||
+        boolean boundedRead=passport||topology||nativeCollector&&(CollectorPilot.OFFER.equals(msg.optString("op"))||
                 CollectorPilot.STATUS.equals(msg.optString("op")));
-        boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op")) || "paymentReview".equals(msg.optString("op"));
+        boolean summary=passport || topology || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op")) || "paymentReview".equals(msg.optString("op"));
         boolean nativeRepair=ServiceRepair.reserved(msg.optString("op"))||nativeRole||nativeCollector;
         if(ServiceRepair.EXECUTE.equals(msg.optString("op"))&&repairDispatch.get()==null)throw new NotSent();
         c.setConnectTimeout(summary?3500:nativeObserver||nativeCollector?5000:8000);c.setReadTimeout(summary?6000:nativeObserver||nativeCollector?10000:20000);
@@ -525,6 +535,13 @@ public final class MainActivity extends Activity {
                 // Preserve the complete document for the strict parser in the broker.
                 if(passport||nativeRepair)return StandardCharsets.UTF_8.newDecoder()
                     .decode(java.nio.ByteBuffer.wrap(data.toByteArray())).toString();
+                if(topology){
+                    JSONTokener parsed=new JSONTokener(StandardCharsets.UTF_8.newDecoder()
+                            .decode(java.nio.ByteBuffer.wrap(data.toByteArray())).toString());
+                    Object value=parsed.nextValue();
+                    if(!(value instanceof JSONObject)||parsed.nextClean()!=0)throw new IOException();
+                    return value;
+                }
                 return new JSONTokener(data.toString("UTF-8")).nextValue();
             }
         }finally{
@@ -1788,16 +1805,16 @@ public final class MainActivity extends Activity {
         }
         /** The worker's response is not authority to draw into a later owner epoch. */
         private void answerReceived(int id,String reply,RequestQueuePolicy.Ticket ticket,
-                                    boolean passport,boolean availability,boolean knownNotSent){
+                                    boolean boundedRead,boolean passport,boolean availability,boolean knownNotSent){
             final String safe=JSONObject.quote(reply);
             runOnUiThread(()->{
                 if(isDestroyed()||web==null)return;
                 RequestQueuePolicy.Delivery disposition=ticket.delivery(SystemClock.elapsedRealtime(),
-                        requestEpoch,bridgeAllowedOnMain(ticket.epoch),passport,knownNotSent);
+                        requestEpoch,bridgeAllowedOnMain(ticket.epoch),boundedRead,knownNotSent);
                 if(availability&&disposition==RequestQueuePolicy.Delivery.RESPONSE){
                     repair.observed(reply);
                     disposition=ticket.delivery(SystemClock.elapsedRealtime(),
-                            requestEpoch,bridgeAllowedOnMain(ticket.epoch),passport,knownNotSent);
+                            requestEpoch,bridgeAllowedOnMain(ticket.epoch),boundedRead,knownNotSent);
                     if(disposition!=RequestQueuePolicy.Delivery.RESPONSE)repair.observed("");
                 }else if(availability&&knownNotSent&&bridgeAllowedOnMain(ticket.epoch)){
                     repair.observed("");
@@ -1818,7 +1835,7 @@ public final class MainActivity extends Activity {
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             final ArchiveFence.Grant archiveGrant;
             final String raw;
-            final boolean summary,passport,availability;
+            final boolean summary,boundedRead,passport,availability;
             final RequestQueuePolicy.Ticket ticket;
             try{
                 if(value==null||value.length()>30000)throw new NotSent();
@@ -1830,9 +1847,11 @@ public final class MainActivity extends Activity {
                 String operation=msg.optString("op");
                 if(!(msg.opt("op") instanceof String)||ServiceRepair.reserved(operation)||RoleApproval.reserved(operation)||CollectorPilot.reserved(operation)||IndependentEnrollment.reserved(operation)||
                         operation.toLowerCase(java.util.Locale.ROOT).contains("healthevents"))throw new NotSent();
+                boolean topology=checkTopologyRead(msg);
                 availability=ServiceRepair.AVAILABILITY.equals(operation);
                 passport="serverPassports".equals(operation) || "serviceRepairAvailability".equals(operation);
-                summary=passport || "healthSummary".equals(operation) || "recoveryCatalog".equals(operation) || "paymentReview".equals(operation);
+                boundedRead=passport||topology;
+                summary=boundedRead || "healthSummary".equals(operation) || "recoveryCatalog".equals(operation) || "paymentReview".equals(operation);
                 if((operation.startsWith("serviceRepairAvailability") || operation.startsWith("serverPassports") || operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog") || operation.startsWith("paymentReview")) && (!summary || !"GET".equals(msg.opt("method"))
                         || msg.length()!=3 || msg.opt("body")!=JSONObject.NULL))throw new NotSent();
                 if("vpsArchiveEnrollment".equals(operation)){
@@ -1841,8 +1860,8 @@ public final class MainActivity extends Activity {
                     if(archiveGrant==null)throw new NotSent();
                 }else archiveGrant=null;
                 raw=msg.toString();
-                if(passport)timeout=Math.min(timeout,RequestQueuePolicy.PASSPORT_MS);
-                ticket=RequestQueuePolicy.capture(passport?received:SystemClock.elapsedRealtime(),timeout,epoch,"GET".equals(method));
+                if(boundedRead)timeout=Math.min(timeout,RequestQueuePolicy.PASSPORT_MS);
+                ticket=RequestQueuePolicy.capture(boundedRead?received:SystemClock.elapsedRealtime(),timeout,epoch,"GET".equals(method));
             }catch(Exception e){answer(id,localError("NOT_SENT","Запрос не отправлен: неверные параметры."));return;}
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             try{
@@ -1874,7 +1893,7 @@ public final class MainActivity extends Activity {
                         reply=ticket.read?localError("READ_FAILED","Нет ответа от сервера."):
                               localError("WRITE_UNKNOWN","Результат записи не подтверждён.");
                     }finally{archiveDispatch.remove();executionTicket.remove();}
-                    answerReceived(id,reply,ticket,passport,availability,knownNotSent);
+                    answerReceived(id,reply,ticket,boundedRead,passport,availability,knownNotSent);
                 });
             }catch(RejectedExecutionException e){answer(id,localError("NOT_SENT","Очередь занята. Запрос не отправлен."));}
         }

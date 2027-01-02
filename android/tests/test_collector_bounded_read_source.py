@@ -48,7 +48,11 @@ final class CollectorBoundedReadHarness {
         final String op;JSONObject(String op){this.op=op;}
         String optString(String k){return op;}
     }
-    static class JSONTokener {final String text;JSONTokener(String t){text=t;}Object nextValue(){return text;}}
+    static class JSONTokener {
+        final String text;JSONTokener(String t){text=t;}
+        Object nextValue(){return text.equals("{}")||text.equals("{}x")?new JSONObject("parsed"):text;}
+        char nextClean(){return text.equals("{}x")?'x':0;}
+    }
     static class Dummy {
         void clearEvidence(){}void clearShowing(){}void clearPresentation(){}
     }
@@ -57,8 +61,9 @@ final class CollectorBoundedReadHarness {
     static class HttpsURLConnection {
         final CountDownLatch entered=new CountDownLatch(1);
         final Object lock=new Object();
-        final long delay;int chunks;volatile boolean disconnected;
-        HttpsURLConnection(long delay,int chunks){this.delay=delay;this.chunks=chunks;}
+        final long delay;final byte[] response;int chunks,index;volatile boolean disconnected;
+        HttpsURLConnection(long delay,int chunks){this.delay=delay;this.chunks=chunks;this.response=null;}
+        HttpsURLConnection(byte[] response){this.delay=0;this.chunks=response.length;this.response=response;}
         void setRequestMethod(String s){}void setDoOutput(boolean b){}void setInstanceFollowRedirects(boolean b){}
         void setConnectTimeout(int n){}void setReadTimeout(int n){}void setRequestProperty(String k,String v){}
         void setFixedLengthStreamingMode(int n){}
@@ -77,7 +82,7 @@ final class CollectorBoundedReadHarness {
                             catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException();}
                         }
                         if(disconnected)throw new IOException("synthetic disconnect");
-                        if(chunks--<=0)return -1;b[0]='x';return 1;
+                        if(chunks--<=0)return -1;b[0]=response==null?(byte)'x':response[index++];return 1;
                     }
                 }
             };
@@ -106,7 +111,7 @@ final class CollectorBoundedReadHarness {
         Future<String> run(String op,HttpsURLConnection c,long ttl,boolean read){
             return summaryReader.submit(()->{
                 executionTicket.set(RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),ttl,publishedBridgeEpoch,read));
-                try{return String.valueOf(wire(c,new JSONObject(op),true,false,false,new byte[]{1,2,3}));}
+                try{return String.valueOf(wire(c,new JSONObject(op),op.startsWith("collectorPilot"),false,false,new byte[]{1,2,3}));}
                 catch(IOException e){return "FAILED";}
                 finally{executionTicket.remove();}
             });
@@ -131,6 +136,7 @@ __OLD_CLOSE__
 __OLD_GUARD__
         void closeFixtureGate(){closeBridgeGate();}
         Object wire(HttpsURLConnection c,JSONObject msg,boolean nativeCollector,boolean nativeRole,boolean nativeObserver,byte[] body)throws Exception{
+            boolean topology="networkTopology".equals(msg.optString("op"));
 __OLD_NET__
     }
     static class Fixed extends Activity {
@@ -138,6 +144,7 @@ __NEW_CLOSE__
 __NEW_GUARD__
         void closeFixtureGate(){closeBridgeGate();}
         Object wire(HttpsURLConnection c,JSONObject msg,boolean nativeCollector,boolean nativeRole,boolean nativeObserver,byte[] body)throws Exception{
+            boolean topology="networkTopology".equals(msg.optString("op"));
 __NEW_NET__
     }
     static void baselineDeadline()throws Exception{
@@ -185,11 +192,32 @@ __NEW_NET__
             yes("FAILED".equals(f.get(3,TimeUnit.SECONDS)),"stale write outcome not treated as fresh");
         }finally{a.dispose();}
     }
+    static void topologyRead()throws Exception{
+        Fixed a=new Fixed();HttpsURLConnection c=new HttpsURLConnection(3000,1);
+        try{
+            Future<String> f=a.run("networkTopology",c,1000,true);a.waitEntered(c);
+            yes("FAILED".equals(f.get(2500,TimeUnit.MILLISECONDS))&&c.disconnected,"topology absolute budget");
+            a.slotFree();
+            // The exact production normal-JSON boundary rejects malformed
+            // UTF-8 before parsing, and non-object/trailing response results.
+            for(byte[] malformed:new byte[][]{"[]".getBytes(StandardCharsets.UTF_8),
+                    "{}x".getBytes(StandardCharsets.UTF_8),new byte[]{(byte)0xc3,0x28}}){
+                yes("FAILED".equals(a.run("networkTopology",new HttpsURLConnection(malformed),1000,true)
+                        .get(2,TimeUnit.SECONDS)),"malformed topology response accepted");
+                a.slotFree();
+            }
+            yes(!"FAILED".equals(a.run("networkTopology",new HttpsURLConnection("{}".getBytes(StandardCharsets.UTF_8)),1000,true)
+                    .get(2,TimeUnit.SECONDS)),"normal parsed topology object");
+            a.slotFree();
+        }finally{a.dispose();}
+    }
     public static void main(String[] args)throws Exception{
         baselineDeadline();baselineOwnerLoss();
         System.out.println("COLLECTOR_BOUNDED_READ_BASELINE_OCCUPIED slow drip and owner loss");
         fixedDeadline(80,34);fixedDeadline(3000,1);fixedOwnerLoss();executeNotRead();
         System.out.println("COLLECTOR_BOUNDED_READ_SOURCE_PASS exact watch/read/owner-loss methods, optional slot freed, Execute remains write");
+        topologyRead();
+        System.out.println("TOPOLOGY_NATIVE_BOUNDED_PARSE_PASS delayed read releases slot; malformed UTF-8/non-object/trailing rejected");
     }
 }
 '''.replace('__OLD_CLOSE__',close(old)).replace('__OLD_GUARD__',guard(old)).replace('__OLD_NET__',network(old)).replace('__NEW_CLOSE__',close(new)).replace('__NEW_GUARD__',guard(new)).replace('__NEW_NET__',network(new))
@@ -199,4 +227,4 @@ with tempfile.TemporaryDirectory(prefix='collector-bounded-read-source-') as tmp
     sp.run(['javac','-encoding','UTF-8','--release','8','-d',tmp,
             str(root/'android/src/EntryVisibilityPolicy.java'),
             str(root/'android/src/RequestQueuePolicy.java'),str(source)],check=True)
-    sp.run(['java','-cp',tmp,'pro.veor.upravlenie.CollectorBoundedReadHarness'],check=True,timeout=25)
+    sp.run(['java','-cp',tmp,'pro.veor.upravlenie.CollectorBoundedReadHarness'],check=True,timeout=30)

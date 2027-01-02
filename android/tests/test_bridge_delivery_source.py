@@ -14,11 +14,15 @@ path='android/src/MainActivity.java'
 old=sp.check_output(['git','-C',str(root),'show',base+':'+path],text=True)
 new=(root/path).read_text()
 assert '                    }else answer(id,reply);' in old
-assert '                    answerReceived(id,reply,ticket,passport,availability,knownNotSent);' in new
+assert '                    answerReceived(id,reply,ticket,boundedRead,passport,availability,knownNotSent);' in new
 assert '                    }else answer(id,reply);' not in new
 def methods(source):
     start=source.index('        private void answer(int id,String reply) {')
     end=source.index('        @JavascriptInterface public void request(int id,String value){',start)
+    return source[start:end]
+def topology(source):
+    start=source.index('    private static boolean checkTopologyRead(JSONObject msg)')
+    end=source.index('    private long guardPassportRead()',start)
     return source[start:end]
 
 harness=r'''
@@ -27,7 +31,14 @@ import java.util.ArrayDeque;
 final class BridgeDeliverySourceHarness {
     static final String SECRET="synthetic-delayed-body";
     static void yes(boolean condition,String name){if(!condition)throw new AssertionError(name);}
+    static class NotSent extends Exception {}
     static class JSONObject {
+        static final Object NULL=new Object();
+        final java.util.Map<String,Object> fields=new java.util.LinkedHashMap<>();
+        JSONObject put(String name,Object value){fields.put(name,value);return this;}
+        Object opt(String name){return fields.get(name);}
+        String optString(String name){Object v=opt(name);return v==null?"":v.toString();}
+        int length(){return fields.size();}
         static String quote(String s){return "\""+s.replace("\\","\\\\").replace("\"","\\\"")+"\"";}
     }
     static class SystemClock {
@@ -75,6 +86,7 @@ __OLD__
     }
     static final class Fixed extends Activity {
 __NEW__
+__TOPOLOGY__
     }
     public static void main(String[] args){
         // Baseline executes the exact old answer(id,reply) used by the
@@ -87,38 +99,67 @@ __NEW__
         for(boolean read:new boolean[]{true,false}){
             for(boolean reopen:new boolean[]{false,true}){
                 Fixed f=new Fixed();
-                f.answerReceived(1,SECRET,f.ticket(read),false,false,false);
+                f.answerReceived(1,SECRET,f.ticket(read),false,false,false,false);
                 f.close();if(reopen)f.reopen();
                 f.drain();f.only(read?"READ_FAILED":"WRITE_UNKNOWN",false);
             }
         }
         Fixed fresh=new Fixed();
-        fresh.answerReceived(1,SECRET,fresh.ticket(false),false,false,false);
+        fresh.answerReceived(1,SECRET,fresh.ticket(false),false,false,false,false);
         fresh.drain();fresh.only(SECRET,true);
         Fixed notSent=new Fixed();
-        notSent.answerReceived(1,"NOT_SENT:local pre-send guard",notSent.ticket(false),false,false,true);
+        notSent.answerReceived(1,"NOT_SENT:local pre-send guard",notSent.ticket(false),false,false,false,true);
         notSent.close();notSent.reopen();notSent.drain();notSent.only("NOT_SENT",false);
         Fixed closedBeforeStart=new Fixed();
         closedBeforeStart.close();
-        closedBeforeStart.answerReceived(1,"NOT_SENT:local pre-send guard",closedBeforeStart.ticket(true),true,false,true);
+        closedBeforeStart.answerReceived(1,"NOT_SENT:local pre-send guard",closedBeforeStart.ticket(true),true,true,false,true);
         closedBeforeStart.drain();closedBeforeStart.only("NOT_SENT",false);
         Fixed expiredPassport=new Fixed();
-        expiredPassport.answerReceived(1,SECRET,expiredPassport.ticket(true),true,true,false);
+        expiredPassport.answerReceived(1,SECRET,expiredPassport.ticket(true),true,true,true,false);
         SystemClock.now=17000L;expiredPassport.drain();expiredPassport.only("READ_FAILED",false);
         yes(expiredPassport.repair.evidence==null,"no expired evidence");
         Fixed duringEvidence=new Fixed();duringEvidence.repair.slow=true;
         SystemClock.now=16999L;
-        duringEvidence.answerReceived(1,SECRET,duringEvidence.ticket(true),true,true,false);
+        duringEvidence.answerReceived(1,SECRET,duringEvidence.ticket(true),true,true,true,false);
         duringEvidence.drain();duringEvidence.only("READ_FAILED",false);
         yes(duringEvidence.repair.evidence==null,"expired evidence discarded");
+        Fixed expiredTopology=new Fixed();
+        SystemClock.now=17000L;
+        expiredTopology.answerReceived(1,SECRET,expiredTopology.ticket(true),true,false,false,false);
+        expiredTopology.drain();expiredTopology.only("READ_FAILED",false);
+        yes(!expiredTopology.web.last.contains("паспорт"),"topology mislabeled as passport");
+        try {
+            yes(Fixed.checkTopologyRead(new JSONObject().put("op","networkTopology").put("method","GET").put("body",JSONObject.NULL)),"exact topology read");
+            yes(!Fixed.checkTopologyRead(new JSONObject().put("op","nodes")),"other operation unchanged");
+            JSONObject[] invalid={
+                new JSONObject().put("op","networkTopology&query=1").put("method","GET").put("body",JSONObject.NULL),
+                new JSONObject().put("op","NETWORKTOPOLOGY").put("method","GET").put("body",JSONObject.NULL),
+                new JSONObject().put("op","prefixNetworkTopology").put("method","GET").put("body",JSONObject.NULL),
+                new JSONObject().put("op","networkTopology").put("method","POST").put("body",JSONObject.NULL),
+                new JSONObject().put("op","networkTopology").put("method","GET").put("body",new JSONObject()),
+                new JSONObject().put("op","networkTopology").put("method","GET"),
+                new JSONObject().put("op","networkTopology").put("body",JSONObject.NULL),
+                new JSONObject().put("op","networkTopology").put("method","GET").put("body",JSONObject.NULL).put("query","x")
+            };
+            for(JSONObject x:invalid){
+                boolean allowed=false;
+                try{allowed=Fixed.checkTopologyRead(x);}catch(NotSent expected){}
+                yes(!allowed,"invalid topology envelope accepted");
+                // All variants are in the reserved family, so must throw, not
+                // merely return false as if they were unrelated operations.
+                boolean rejected=false;try{Fixed.checkTopologyRead(x);}catch(NotSent expected){rejected=true;}
+                yes(rejected,"topology variant fell through generic transport");
+            }
+        }catch(NotSent e){throw new AssertionError("valid topology rejected",e);}
+        System.out.println("TOPOLOGY_NATIVE_ENVELOPE_PASS exact bodyless GET only; delayed reply not passport");
         SystemClock.now=1000L;
         Fixed destroyed=new Fixed();
-        destroyed.answerReceived(1,SECRET,destroyed.ticket(false),false,false,false);
+        destroyed.answerReceived(1,SECRET,destroyed.ticket(false),false,false,false,false);
         destroyed.destroyed=true;destroyed.drain();yes(destroyed.web.n==0,"destroyed WebView");
         System.out.println("BRIDGE_DELIVERY_SOURCE_PASS exact native old/new methods, closed/reopened/expired, no stale raw body or duplicate callback");
     }
 }
-'''.replace('__OLD__',methods(old)).replace('__NEW__',methods(new))
+'''.replace('__OLD__',methods(old)).replace('__NEW__',methods(new)).replace('__TOPOLOGY__',topology(new))
 with tempfile.TemporaryDirectory(prefix='bridge-delivery-source-') as tmp:
     source=Path(tmp)/'BridgeDeliverySourceHarness.java'
     source.write_text(harness,encoding='utf-8')
