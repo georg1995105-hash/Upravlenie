@@ -192,8 +192,16 @@ public final class HealthJob extends JobService {
             if(!current())return;
             try {
                 IndependentObservation.Peer p=IndependentProfile.approved(app);
-                if(p==null)return;
-                String body=IndependentObservation.read(p);
+                if(p==null){
+                    synchronized(LOCK){if(current()&&app.getSharedPreferences(IndependentNotice.STORE,Context.MODE_PRIVATE).contains("at"))IndependentNotice.clear(app);}
+                    return;
+                }
+                String body;
+                try{body=IndependentObservation.read(p);}
+                catch(IndependentObservation.AccessGone removed){
+                    synchronized(LOCK){if(current())IndependentNotice.clear(app);}
+                    return;
+                }
                 synchronized(LOCK){if(current()&&!prefs(app).getBoolean("revoked",false))IndependentNotice.apply(app,body,now());}
             }catch(Exception unavailable){/* A timeout or invalid sample cannot prove an outage. */}
         }

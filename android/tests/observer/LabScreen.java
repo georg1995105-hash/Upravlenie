@@ -13,7 +13,7 @@ public class LabScreen extends Activity{
         if(name==null)throw new java.io.IOException();
         java.security.KeyStore.PrivateKeyEntry entry=new java.security.KeyStore.PrivateKeyEntry((java.security.PrivateKey)keys.getKey(name,"lab-only".toCharArray()),keys.getCertificateChain(name));
         android.security.keystore.KeyProtection auth=new android.security.keystore.KeyProtection.Builder(android.security.keystore.KeyProperties.PURPOSE_SIGN)
-            .setDigests("SHA-256","SHA-384","SHA-512").setSignaturePaddings("PKCS1","PSS").build();
+            .setDigests("NONE","SHA-256","SHA-384","SHA-512").build();
         device.setEntry(IndependentProfile.ALIAS,entry,auth);
     }
     void show(Intent i){

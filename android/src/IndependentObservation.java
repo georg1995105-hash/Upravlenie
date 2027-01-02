@@ -23,6 +23,7 @@ final class IndependentObservation {
             this.url=origin.resolve("/v1/observer/availability").toURL(); this.dedicated=dedicated;
         }
     }
+    static final class AccessGone extends IOException {private static final long serialVersionUID=1L;}
     static String read(Peer peer) throws IOException {
         HttpsURLConnection c=(HttpsURLConnection)peer.url.openConnection();
         c.setSSLSocketFactory(peer.dedicated); // standard hostname verification remains enabled
@@ -30,7 +31,8 @@ final class IndependentObservation {
         c.setRequestMethod("GET"); c.setConnectTimeout(2500); c.setReadTimeout(3000);
         c.setRequestProperty("Accept","text/plain"); c.setRequestProperty("Accept-Encoding","identity");
         try {
-            if(c.getResponseCode()!=200 || !"text/plain; charset=us-ascii".equalsIgnoreCase(c.getContentType()))
+            int code=c.getResponseCode();if(code==401||code==403||code==404||code==410)throw new AccessGone();
+            if(code!=200 || !"text/plain; charset=us-ascii".equalsIgnoreCase(c.getContentType()))
                 throw new IOException("observer unavailable");
             try(InputStream in=c.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buf=new byte[64]; int n; long start=System.nanoTime();

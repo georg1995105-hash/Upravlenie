@@ -454,7 +454,7 @@ function ServiceEvents({expanded,now}) {
       <small>Фоновая доставка за 15 минут не подтверждена.</small>
       {target.startsWith('observer-') && target!=='observer-'+data.observer?.id && <small role="status">Это событие уже не входит в последнюю независимую сводку.</small>}
       {data.observer?.at > 0 ? <small role="status" aria-current={target === 'observer-'+data.observer.id}>
-        {now-data.observer.at>200?'Независимые сведения устарели.':
+        {(now<data.observer.at || now-data.observer.at>200)?'Независимые сведения устарели.':
           data.observer.visible==='down'?'Независимая проверка: внешний вход недоступен.':
           data.observer.visible==='up'?'Независимая проверка: внешний вход доступен.':'Независимая проверка: недостаточно данных.'}
         {data.observer.id > 0 && ' Событие №'+data.observer.id+'.'} {'Сведения на '+stamp(data.observer.at)}

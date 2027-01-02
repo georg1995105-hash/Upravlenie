@@ -40,7 +40,7 @@ public final class Lab extends android.app.job.JobService {
                     }
                 }
                 record(state+" "+delivery+" "+notices+" "+post+" "+privateVersion+" "+IndependentNotice.view(this).getLong("id"));
-            } catch(Exception e){try{record("UNAVAILABLE "+e.getClass().getName()+" cause="+(e.getCause()==null?"none":e.getCause().getClass().getSimpleName()));}catch(Exception ignored){}}
+            } catch(Exception e){try{StringBuilder why=new StringBuilder();for(Throwable a=e;a!=null&&why.length()<420;a=a.getCause())why.append(a.getClass().getSimpleName()).append(":").append(a.getMessage()).append(" | ");record("UNAVAILABLE "+why);}catch(Exception ignored){}}
             finally{new android.os.Handler(getMainLooper()).post(()->jobFinished(job,false));}
         });
         return true;

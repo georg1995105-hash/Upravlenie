@@ -10,6 +10,7 @@ import android.os.Build;
 final class IndependentNotice {
     static final String STORE="isolated-observer-v1", TAG="independent-observer", CHANNEL="service-events-v1";
     static final int ID=24039;
+    private static final String PROCESS=java.util.UUID.randomUUID().toString();
     private IndependentNotice(){}
     static synchronized org.json.JSONObject view(Context c)throws Exception {
         SharedPreferences p=c.getSharedPreferences(STORE,Context.MODE_PRIVATE);
@@ -43,12 +44,22 @@ final class IndependentNotice {
         nm.createNotificationChannel(channel);
         boolean allowed=(Build.VERSION.SDK_INT<33 || c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
                 && nm.areNotificationsEnabled() && nm.getNotificationChannel(CHANNEL).getImportance()!=NotificationManager.IMPORTANCE_NONE;
-        if(r.event!=IndependentObservation.NONE)edit.putString("delivery",allowed?"attempt":"blocked").putLong("eventAt",r.changed).remove("postedAt");
+        reconcile(c,p);
+        boolean resume=r.event==IndependentObservation.NONE && "attempt".equals(p.getString("delivery","none"))
+            && !PROCESS.equals(p.getString("attemptProcess",PROCESS)) && p.getInt("tries",0)==1 && allowed
+            && r.id==p.getLong("id",0) && r.changed==p.getLong("eventAt",0)
+            && r.visible.equals(p.getString("eventState","")) && now-r.changed>=0 && now-r.changed<=900;
+        if(r.event!=IndependentObservation.NONE || resume){
+            edit.putString("delivery",allowed?"attempt":"blocked").putLong("eventAt",r.changed).putString("eventState",r.visible)
+                .putString("attemptProcess",PROCESS).putInt("tries",resume?2:1).remove("postedAt");
+        }else if(r.changed!=p.getLong("changed",0)||r.id!=p.getLong("id",0)){
+            edit.putString("delivery","history").remove("postedAt").remove("eventAt").remove("attemptProcess");
+        }
         if(!edit.commit())throw new java.io.IOException("observer journal unavailable");
-        if(!allowed||r.event==IndependentObservation.NONE)return;
+        if(!allowed||(r.event==IndependentObservation.NONE&&!resume))return;
         Notification.Builder b=new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("Независимая проверка").setContentText(IndependentObservation.label(r.visible))
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Управление").setContentText("Откройте приложение").build()).setOnlyAlertOnce(false).setAutoCancel(true);
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Управление").setContentText("Откройте приложение").build()).setOnlyAlertOnce(true).setAutoCancel(true);
         Intent open=c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
         if(open!=null){open.setData(android.net.Uri.parse(BuildValues.LINK_SCHEME+"://observer/"+r.id));b.setContentIntent(PendingIntent.getActivity(c,ID,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));}
         android.os.Bundle identity=new android.os.Bundle();identity.putLong("independent.id",r.id);identity.putLong("independent.changed",r.changed);b.addExtras(identity);
