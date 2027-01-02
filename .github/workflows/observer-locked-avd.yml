@@ -5,7 +5,6 @@ on:
     paths:
       - 'android/tests/observer/avd*'
       - 'android/tests/observer/Lab*.java'
-      - 'android/tests/observer/Probe*'
       - 'android/tests/observer/AndroidManifest.xml'
       - '.github/workflows/observer-locked-avd.yml'
 permissions:

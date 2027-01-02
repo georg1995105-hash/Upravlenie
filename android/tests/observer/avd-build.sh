@@ -12,13 +12,3 @@ jar cf classes.jar -C class .; "$bt/d8" --min-api 32 --lib "$jar" --output dex c
 keytool -genkeypair -keystore test-sign.p12 -storetype PKCS12 -storepass lab-only -keypass lab-only -alias synthetic -dname CN=Disposable -keyalg RSA -keysize 2048 -validity 1 >/dev/null 2>&1
 "$bt/apksigner" sign --ks test-sign.p12 --ks-pass pass:lab-only --out dist/test.apk dist/aligned.apk
 "$bt/apksigner" verify dist/test.apk
-
-# The independent accessibility probe targets only its own disposable instrumentation process.
-mkdir -p pro/cls pro/dex
-javac -source 8 -target 8 -encoding UTF-8 -cp "$jar" -d pro/cls "$qa/Probe.java"
-jar cf pro/probe.jar -C pro/cls .; "$bt/d8" --min-api 32 --lib "$jar" --output pro/dex pro/probe.jar
-"$bt/aapt2" link -I "$jar" --manifest "$qa/ProbeManifest.xml" -o pro/raw.apk
-(cd pro/dex && zip -q "../raw.apk" classes.dex)
-"$bt/zipalign" -f -p 4 pro/raw.apk pro/aligned.apk
-"$bt/apksigner" sign --ks test-sign.p12 --ks-pass pass:lab-only --out dist/probe.apk pro/aligned.apk
-"$bt/apksigner" verify dist/probe.apk

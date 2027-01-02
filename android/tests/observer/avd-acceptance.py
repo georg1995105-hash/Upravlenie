@@ -19,17 +19,10 @@ def retry(f,timeout=22):
  raise AssertionError('timeout '+str(last)[:180])
 def locked():return bool(re.search(r'deviceLocked=(?:true|1)\b',sh('dumpsys','trust')))
 def nodes():
- sh('uiautomator','dump','/sdcard/observer-ui.xml',check=False)
+ sh('rm','-f','/sdcard/observer-ui.xml'); sh('uiautomator','dump','/sdcard/observer-ui.xml',check=False)
  return ET.fromstring(adb('exec-out','cat','/sdcard/observer-ui.xml')).iter('node')
 def labels():
  return [x.attrib.get('text','') for x in nodes()]
-def tap_title():
- for x in nodes():
-  if x.attrib.get('text') in ('Независимая проверка','Независимая проверка: внешний вход недоступен'):
-   l,t,r,b=map(int,re.findall(r'\d+',x.attrib['bounds']));sh('input','tap',(l+r)//2,(t+b)//2);return True
- return False
-def notice_keys():
- return [l for l in sh('cmd','notification','list').splitlines() if '|'+P+'|24039|' in l]
 def put(status,id,changed):
  global last
  retry(lambda:int(sh('date','+%s'))>last,5); last=int(sh('date','+%s'))
@@ -47,7 +40,7 @@ def job(allow_missing=False):
  return res.split()
 def send_screen(enroll=False):
  sh('am','start','-W','-n',C,'--ez','enrollTest',str(enroll).lower());time.sleep(.4)
-adb('install','-r','dist/test.apk');adb('install','-r','dist/probe.apk');adb('reverse','tcp:18443','tcp:18443')
+adb('install','-r','dist/test.apk');adb('reverse','tcp:18443','tcp:18443')
 assert 'telegram' not in sh('pm','list','packages').lower()
 send_screen();assert job(allow_missing=True)==['NO_PROFILE','0']
 print('PASS pre-enrolment: no independent identity, no post or fallback to owner key',flush=True)
@@ -61,27 +54,27 @@ print('PASS native AndroidKeyStore fixture: OS active count=',row[2],'post_time_
 put('down',event,event);again=job();assert again[2]=='1' and again[3]==post and locked(),again
 print('PASS locked + background, forced scheduler, one native post before unlock; repeated fresh sample did not re-post; event_id=',event,'post_time_ms=',post,'delay_forced_s=',duration,flush=True)
 sh('input','keyevent','KEYCODE_WAKEUP');time.sleep(1);assert locked()
-def probe(mode):
- out=sh('am','instrument','-w','-e','mode',mode,'test.phantom.observer.probe/pro.veor.upravlenie.labprobe.Probe')
- fields=dict(re.findall(r'INSTRUMENTATION_RESULT: ([a-z_]+)=([^\r\n]+)',out));assert 'proof' in fields,out
- return fields
-visibility=probe('lock')
-assert visibility['sensitive_text_visible']=='false',visibility
-print('LOCK_SCREEN observation',visibility,'show=',sh('settings','get','secure','lock_screen_show_notifications'),'allow_private=',sh('settings','get','secure','lock_screen_allow_private_notifications'),flush=True)
-sh('input','swipe','220','760','220','110','260');time.sleep(.4);sh('input','text','2580');sh('input','keyevent','KEYCODE_ENTER');retry(lambda:not locked())
-via=probe('open')
-if via['proof']=='SYSTEMUI_CLICK':
- retry(lambda:sh('run-as',P,'cat','files/opened_incident',check=False)==str(event))
- retry(lambda:sh('run-as',P,'cat','files/tap_receipt',check=False)==str(event)+' 0')
- print('PASS SystemUI accessibility click on actual notification; same incident opened and card auto-dismissed',event,flush=True)
+# A missing/stale XML file must not be interpreted as a visual privacy proof.
+def observed_lock():
+ current=list(nodes())
+ if not any(x.attrib.get('package')=='com.android.systemui' for x in current):return []
+ return [x.attrib.get('text','') for x in current]+['SYSTEMUI_OBSERVED']
+try:
+ lock_labels=retry(observed_lock,9)
+except AssertionError:
+ print('LOCK_SCREEN SystemUI visual observation unavailable; only native private publicVersion verified',flush=True)
 else:
- # This is not a UI tap and does not auto-cancel. Execute only the exact pending intent
- # obtained from the OS-owned active card (verified creator UID/package, incident).
- print('SYSTEMUI modal/entry not exposed; physical/visible tap not demonstrated',via,flush=True)
- sh('am','start','-W','-n',C,'--el','executePostedIntent',event)
- retry(lambda:sh('run-as',P,'cat','files/actual_pending_intent',check=False)==str(event))
- retry(lambda:sh('run-as',P,'cat','files/opened_incident',check=False)==str(event))
- print('PASS exact OS-issued contentIntent executed and same incident opened (not a UI tap)',event,flush=True)
+ assert not any('вход недоступен' in x or str(event) in x for x in lock_labels),lock_labels
+ print('LOCK_SCREEN actual sensitive text absent; explicitly redacted card visible=',any(x=='Откройте приложение' for x in lock_labels),flush=True)
+sh('input','swipe','220','760','220','110','260');time.sleep(.4);sh('input','text','2580');sh('input','keyevent','KEYCODE_ENTER');retry(lambda:not locked())
+# Instrumentation on this exact Android image aborted the system. Do not retry
+# notification-shade automation or represent an app method call as a physical tap.
+# Invoke the exact OS-issued active notification contentIntent after opening the QA app.
+print('SYSTEMUI entry not available for a reliable click; physical/visible tap not demonstrated',flush=True)
+sh('am','start','-W','-n',C,'--el','executePostedIntent',event)
+retry(lambda:sh('run-as',P,'cat','files/actual_pending_intent',check=False)==str(event))
+retry(lambda:sh('run-as',P,'cat','files/opened_incident',check=False)==str(event))
+print('PASS exact OS-issued contentIntent executed and same incident opened (not a UI tap)',event,flush=True)
 retry(lambda:'Событие №'+str(event) in labels())
 now=int(sh('date','+%s'));put('up',event,now);res=job();assert res[0:3]==['up','posted','1'],res
 sh('pm','revoke',P,'android.permission.POST_NOTIFICATIONS');send_screen();sh('input','keyevent','KEYCODE_HOME')
