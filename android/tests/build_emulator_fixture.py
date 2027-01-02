@@ -145,12 +145,12 @@ def stage_event_fixture(staged):
     profile=build.read_text()
     for before,after in [
         ('FIXTURE_ID=RELEASE_ID+".fixture"','FIXTURE_ID=RELEASE_ID+".events"'),
-        ('FIXTURE_SCHEME="veormanagefixture"','FIXTURE_SCHEME="veormanageevents"'),
+        ('FIXTURE_SCHEME=RELEASE_SCHEME+"fixture"','FIXTURE_SCHEME=RELEASE_SCHEME+"events"'),
         ('app.findall("receiver")+app.findall("service")','app.findall("receiver")'),
         ('        manifest=ET.tostring(tree,encoding="utf-8")',
          '        tree.insert(1,ET.Element("uses-permission",{A+"name":"android.permission.POST_NOTIFICATIONS"}))\n'
          '        manifest=ET.tostring(tree,encoding="utf-8")')]:
-        assert profile.count(before)==1
+        assert profile.count(before)==1,'Review event fixture profile input '+before
         profile=profile.replace(before,after)
     build.write_text(profile)
     job=src/'HealthJob.java'
@@ -163,6 +163,13 @@ def stage_event_fixture(staged):
     sample=Path(__file__).with_name('synthetic_events.java.txt').read_text()
     source=source[:start]+sample+source[end:]
     assert 'openConnection(' not in source and 'AndroidKeyStore' not in source
+    # Invalidate the captured epoch after the ordinary guard, before either
+    # externally visible effect. The production methods must still reject it.
+    effect='                if(params==null)schedule(app,this);'
+    assert source.count(effect)==1
+    source=source.replace(effect,'''                if("race".equals(app.getSharedPreferences("settings",Context.MODE_PRIVATE).getString("fixture.case","")))
+                    revoke(app);
+'''+effect)
     job.write_text(source)
 
 if __name__ == "__main__":
@@ -174,7 +181,7 @@ if __name__ == "__main__":
         marker='        String stage = testIntent.getStringExtra("offline_fixture_stage");'
         assert STUB.count(marker)==1
         STUB=STUB.replace(marker,'''        String sample=testIntent.getStringExtra("event_fixture");
-        if(sample!=null&&sample.matches("outage|unsupported|lost|invalid|restored")){
+        if(sample!=null&&sample.matches("outage|unsupported|lost|invalid|truncated|window|restored|denied|race")){
             prefs().edit().putString("fixture.case",sample).commit();return true;
         }
 '''+marker)

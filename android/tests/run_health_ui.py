@@ -180,7 +180,22 @@ def exercise(browser, width):
         assert events.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
         events.scroll_into_view_if_needed()
         page.screenshot(path=evidence/f'web-events-{width}.png')
-        events.locator('.eventToggle').click()
+        page.evaluate("""() => {
+          eventFixture.problem='denied'
+          window.dispatchEvent(new Event('serviceAccessLost'))
+        }""")
+        expect(summary).to_contain_text('Доступ к событиям закрыт')
+        expect(summary.locator('.eventItem')).to_have_count(0)
+        page.evaluate("""() => {
+          window.dispatchEvent(new Event('entryLockChanged'))
+        }""")
+        expect(summary).to_contain_text('Доступ к событиям закрыт')
+        expect(summary.locator('.eventToggle')).to_have_count(0)
+        page.evaluate("""() => {
+          delete Device.serviceEventState
+          window.dispatchEvent(new Event('entryLockChanged'))
+        }""")
+        expect(summary).not_to_contain_text('Доступ к событиям закрыт')
         unknown=page.locator('[data-node-id="cc"]')
         confirmed=page.locator('[data-node-id="dd"]')
         expect(unknown.locator('.signal')).to_have_text('Проверить')

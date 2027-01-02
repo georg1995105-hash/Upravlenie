@@ -7,8 +7,55 @@
             return "{\"schema\":1,\"at\":"+t+",\"events\":["+rows+"]}";
         }
         private static void check(boolean ok){if(!ok)throw new AssertionError();}
+        private static String fullWindow(long old,long opened,long resolved){
+            StringBuilder rows=new StringBuilder();
+            for(int i=resolved==0?7:8;i<=105;++i){
+                if(rows.length()>0)rows.append(',');
+                rows.append(sample(i,"change",old,true));
+            }
+            rows.append(',').append(sample(106,"open",opened,false));
+            if(resolved>0)rows.append(',').append(sample(107,"resolved",resolved,false));
+            return rows.toString();
+        }
+        private static void verifyWindow(long t)throws Exception{
+            JSONObject state=new JSONObject();
+            String head=sample(1,"open",t,false)+","+sample(2,"change",t,true)+","+
+                    sample(3,"change",t,true)+","+sample(4,"change",t,false);
+            check(HealthEvents.merge(state,HealthEvents.parse(fixture(t,head),t),t,true,false)==4);
+            check(HealthEvents.markRead(state,4));
+            String before=state.toString();
+            String full=fullWindow(t,t+2,0);
+            for(String fragment:new String[]{"",sample(5,"resolved",t+1,false),
+                    sample(106,"resolved",t+1,false),full.substring(full.indexOf("},")+2)}){
+                try{
+                    HealthEvents.merge(state,HealthEvents.parse(fixture(t+2,fragment),t+2),t+2,true,false);
+                    throw new AssertionError();
+                }catch(HealthEvents.Lost expected){}
+                check(before.equals(state.toString()));
+            }
+            check(HealthEvents.merge(state,HealthEvents.parse(fixture(t+2,full),t+2),t+2,true,false)==106);
+            org.json.JSONArray rows=state.getJSONArray("events");
+            check(rows.length()==100&&rows.getJSONObject(0).getLong("seq")==7);
+            check(rows.getJSONObject(99).getLong("seq")==106&&"open".equals(rows.getJSONObject(99).getString("kind")));
+            check(state.getLong("gapFrom")==5&&state.getLong("gapTo")==6);
+            check(HealthEvents.merge(state,HealthEvents.parse(fixture(t+2,full),t+2),t+2,true,false)==0);
+            String confirmed=fullWindow(t,t+2,t+3);
+            check(HealthEvents.merge(state,HealthEvents.parse(fixture(t+3,confirmed),t+3),t+3,true,false)==107);
+            rows=state.getJSONArray("events");
+            check(rows.length()==100&&rows.getJSONObject(0).getLong("seq")==8);
+            check(rows.getJSONObject(99).getLong("seq")==107&&"resolved".equals(rows.getJSONObject(99).getString("kind")));
+        }
         private static void verifyContract()throws Exception{
             long t=1900000000L;
+            verifyWindow(t);
+            for(int status:new int[]{401,403}){
+                try{checkResponse(status);throw new AssertionError();}
+                catch(Denied expected){}
+            }
+            for(int status:new int[]{404,405,501}){
+                try{checkResponse(status);throw new AssertionError();}
+                catch(Unsupported expected){}
+            }
             String open=sample(1,"open",t,false);
             String first=fixture(t,open);
             StringBuilder tail=new StringBuilder();
@@ -55,13 +102,27 @@
             }
             switch(p.getString("fixture.case","")){
                 case "outage":throw new IOException();
-                case "unsupported":throw new Unsupported();
+                case "unsupported":checkResponse(404);throw new AssertionError();
+                case "denied":
+                    if(!p.edit().putString("fixture.case","restored").commit())throw new IOException();
+                    checkResponse(403);
+                    throw new AssertionError();
+                case "race":{
+                    String prior=fullWindow(locked,p.getLong("fixture.eventsWindow",0),p.getLong("fixture.eventsRestored",0));
+                    return fixture(t,prior.substring(prior.indexOf("},")+2)+","+sample(108,"change",t,false));
+                }
                 case "lost":return fixture(t,"");
                 case "invalid":return fixture(t,sample(7,"NEVER_RENDER",t,false));
+                case "truncated":return fixture(t,sample(106,"resolved",t,false));
+                case "window":{
+                    long opened=p.getLong("fixture.eventsWindow",t);
+                    if(!p.edit().putLong("fixture.eventsWindow",opened).commit())throw new IOException();
+                    return fixture(t,fullWindow(locked,opened,0));
+                }
                 case "restored":{
                     long restored=p.getLong("fixture.eventsRestored",t);
                     if(!p.edit().putLong("fixture.eventsRestored",restored).commit())throw new IOException();
-                    return fixture(t,sample(106,"resolved",restored,false));
+                    return fixture(t,fullWindow(locked,p.getLong("fixture.eventsWindow",0),restored));
                 }
                 default:break;
             }

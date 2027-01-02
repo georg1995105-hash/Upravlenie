@@ -82,6 +82,30 @@ class BuildProfiles(unittest.TestCase):
         ui=(ROOT/"src/Servers.tsx").read_text()
         self.assertIn("return BuildValues.isReservedSshPort(port);",java)
         self.assertIn("window.Device.isReservedSshPort?.(newPort) === true",ui)
+    def test_event_fixture_adaptation_keeps_an_isolated_component_and_only_notifications(self):
+        module=importlib.util.spec_from_file_location('fixture_script',ROOT/'tests/build_emulator_fixture.py')
+        fixture=importlib.util.module_from_spec(module)
+        module.loader.exec_module(fixture)
+        staged=self.out/'staged'
+        src=staged/'android/src'
+        src.mkdir(parents=True)
+        for name in ('HealthJob.java','build_profile.py'):
+            (src/name).write_bytes((ROOT/'src'/name).read_bytes())
+        fixture.stage_event_fixture(staged)
+        profile=importlib.util.spec_from_file_location('events_profile',src/'build_profile.py')
+        events=importlib.util.module_from_spec(profile)
+        profile.loader.exec_module(events)
+        events.prepare('fixture',self.source,self.out)
+        manifest=ET.fromstring(self.read('AndroidManifest.xml'))
+        self.assertEqual(manifest.get('package'),build.RELEASE_ID+'.events')
+        self.assertEqual([x.get(A+'name') for x in manifest.findall('uses-permission')],
+                         ['android.permission.POST_NOTIFICATIONS'])
+        self.assertIsNone(manifest.find('application/receiver'))
+        self.assertEqual(manifest.find('application/service').get(A+'name'),build.RELEASE_ID+'.HealthJob')
+        self.assertIn('ONLINE=false',self.read('src/BuildValues.java'))
+        self.assertIn('LINK_SCHEME="veormanageevents"',self.read('src/BuildValues.java'))
+        self.assertNotIn('AndroidKeyStore',(src/'HealthJob.java').read_text())
+        self.assertNotIn('openConnection(',(src/'HealthJob.java').read_text())
     def test_release_requires_explicit_profile_fixture_rejects_profile(self):
         with self.assertRaises(ValueError):
             build.prepare("release",self.source,self.out)

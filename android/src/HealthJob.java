@@ -31,7 +31,9 @@ public final class HealthJob extends JobService {
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private static final ScheduledExecutorService deadlines=Executors.newSingleThreadScheduledExecutor();
     private static final AtomicBoolean busy=new AtomicBoolean();
-    private static final AtomicLong generation=new AtomicLong();
+    private static final AtomicLong generation=new AtomicLong(1);
+    private static java.lang.ref.WeakReference<MainActivity> owner=new java.lang.ref.WeakReference<>(null);
+    private static volatile boolean revoked;
     private static volatile boolean storageError;
     private static volatile long nextRead;
     private Poll running;
@@ -51,8 +53,9 @@ public final class HealthJob extends JobService {
             throw new IOException();
         }
     }
-    static boolean read(Context c,long seq){
+    static boolean read(Context c,long epoch,long seq){
         synchronized(LOCK){
+            if(!allowed(epoch))return false;
             try{
                 JSONObject state=load(c);
                 if(!HealthEvents.markRead(state,seq))return false;
@@ -61,11 +64,14 @@ public final class HealthJob extends JobService {
             }catch(Exception e){return false;}
         }
     }
-    static String view(Context c){
-        if(!supported())return "{}";
+    static String view(Context c,long epoch){
+        if(!supported())return "!";
         try{
             JSONObject state;
-            synchronized(LOCK){state=load(c);}
+            synchronized(LOCK){
+                if(!allowed(epoch))return "!";
+                state=load(c);
+            }
             ActivityManager activity=c.getSystemService(ActivityManager.class);
             PowerManager power=c.getSystemService(PowerManager.class);
             return state.put("permission",permission(c))
@@ -84,27 +90,66 @@ public final class HealthJob extends JobService {
         if(ch!=null&&ch.getImportance()==NotificationManager.IMPORTANCE_NONE)return "channel";
         return "allowed";
     }
-    private static void schedule(Context c){
+    private static void schedule(Context c,Poll request){
         try{
             JobScheduler scheduler=c.getSystemService(JobScheduler.class);
             if(scheduler.getPendingJob(JOB)!=null)return;
             JobInfo.Builder job=new JobInfo.Builder(JOB,new ComponentName(c,HealthJob.class))
                     .setPeriodic(HealthEvents.WINDOW*1000L);
             if(BuildValues.ONLINE)job.setPersisted(true).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
-            scheduler.schedule(job.build());
+            synchronized(LOCK){
+                if(request.current())scheduler.schedule(job.build());
+            }
         }catch(RuntimeException ignored){} // The UI reads the actual registration.
     }
-    static void revoke(Context c){
-        generation.incrementAndGet();
-        nextRead=0;
+    static boolean allowed(long epoch){
+        return epoch>0&&!revoked&&epoch==generation.get();
+    }
+    // A grant only exists in this process and comes from a signed login.
+    // The durable marker can deny a restarted job, never authorize one.
+    static long login(MainActivity activity){
+        synchronized(LOCK){
+            try{
+                SharedPreferences records=prefs(activity);
+                if(records.getBoolean("revoked",false)&&!records.edit().remove("revoked").commit())return 0;
+            }catch(RuntimeException unavailable){return 0;}
+            owner=new java.lang.ref.WeakReference<>(activity);
+            nextRead=0;
+            long token=generation.incrementAndGet();
+            revoked=false;
+            return token;
+        }
+    }
+    private static void unschedule(Context c){
         try{c.getSystemService(JobScheduler.class).cancel(JOB);}catch(RuntimeException ignored){}
     }
-    static void refresh(Context c){
-        if(supported()&&SystemClock.elapsedRealtime()>=nextRead)new Poll(c,null,null).start();
+    static void revoke(Context c){
+        synchronized(LOCK){
+            revoked=true;
+            long stale=generation.getAndIncrement();
+            nextRead=0;
+            MainActivity active=owner.get();
+            if(active!=null)active.closeEvents(stale);
+            owner.clear();
+            try{
+                if(!prefs(c).edit().putBoolean("revoked",true).commit())storageError=true;
+            }catch(RuntimeException e){storageError=true;}
+            unschedule(c);
+            try{
+                NotificationManager nm=c.getSystemService(NotificationManager.class);
+                for(StatusBarNotification notice:nm.getActiveNotifications()){
+                    String tag=notice.getTag();
+                    if(notice.getId()==NOTICE&&tag!=null&&tag.startsWith("service-event-"))nm.cancel(tag,NOTICE);
+                }
+            }catch(RuntimeException ignored){}
+        }
+    }
+    static void refresh(Context c,long epoch){
+        if(supported()&&allowed(epoch)&&SystemClock.elapsedRealtime()>=nextRead)new Poll(c,null,null,epoch).start();
     }
     @Override public boolean onStartJob(JobParameters params){
-        if(!supported()||params.getJobId()!=JOB)return false;
-        Poll task=new Poll(this,this,params);
+        if(!supported()||revoked||params.getJobId()!=JOB)return false;
+        Poll task=new Poll(this,this,params,generation.get());
         if(!task.start())return false;
         running=task;
         return true;
@@ -124,12 +169,12 @@ public final class HealthJob extends JobService {
         final Context app;
         final HealthJob service;
         final JobParameters params;
-        final long epoch=generation.get();
+        final long epoch;
         volatile boolean stopped;
         volatile HttpsURLConnection connection;
 
-        Poll(Context c,HealthJob service,JobParameters params){
-            app=c.getApplicationContext();this.service=service;this.params=params;
+        Poll(Context c,HealthJob service,JobParameters params,long epoch){
+            app=c.getApplicationContext();this.service=service;this.params=params;this.epoch=epoch;
         }
         boolean start(){
             if(!busy.compareAndSet(false,true))return false;
@@ -141,10 +186,10 @@ public final class HealthJob extends JobService {
             HttpsURLConnection c=connection;
             if(c!=null)deadlines.execute(c::disconnect);
         }
-        boolean current(){return !stopped&&epoch==generation.get();}
+        boolean current(){return !stopped&&allowed(epoch);}
         @Override public void run(){
             try{
-                if(!current())return;
+                if(!current()||prefs(app).getBoolean("revoked",false))return;
                 String raw=fetch();
                 if(!current())return;
                 JSONObject feed;
@@ -164,11 +209,12 @@ public final class HealthJob extends JobService {
                     save(app,state);
                 }
                 if(!current())return;
-                if(params==null)schedule(app);
+                if(params==null)schedule(app,this);
                 if(batch>0){
                     try{
-                        long when=post(app,batch);
+                        long when=post(app,batch,this);
                         if(when>0)synchronized(LOCK){
+                            if(!current())return;
                             JSONObject latest=load(app);
                             HealthEvents.confirm(latest,batch,when);
                             save(app,latest);
@@ -176,16 +222,20 @@ public final class HealthJob extends JobService {
                     }catch(Exception ignored){} // No evidence of delivery.
                 }
             }catch(HealthEvents.Lost e){fail("lost");}
-            catch(Unsupported e){fail("unsupported");if(current())revoke(app);}
-            catch(Denied e){fail("denied");if(current())revoke(app);}
+            catch(Unsupported e){
+                synchronized(LOCK){if(current()){fail("unsupported");unschedule(app);}}
+            }
+            catch(Denied e){
+                synchronized(LOCK){if(current()){fail("denied");revoke(app);}}
+            }
             catch(Exception e){
                 fail("unavailable");
                 // Even if the first signed read loses its connection, retry
                 // when the OS can provide a network to the authorized job.
-                if(params==null&&current())schedule(app);
+                if(params==null&&current())schedule(app,this);
             }
             finally{
-                if(current())nextRead=SystemClock.elapsedRealtime()+3000L;
+                synchronized(LOCK){if(current())nextRead=SystemClock.elapsedRealtime()+3000L;}
                 busy.set(false);
                 if(service!=null)new Handler(Looper.getMainLooper()).post(()->service.finished(this));
             }
@@ -196,6 +246,11 @@ public final class HealthJob extends JobService {
                 try{save(app,load(app).put("problem",problem).put("attemptAt",now()));}
                 catch(Exception e){storageError=true;}
             }
+        }
+        private static void checkResponse(int code)throws IOException {
+            if(code==401||code==403)throw new Denied();
+            if(code==404||code==405||code==501)throw new Unsupported();
+            if(code!=200)throw new IOException();
         }
         private String fetch()throws Exception {
             if(!BuildValues.ONLINE||!current())throw new IOException();
@@ -220,10 +275,7 @@ public final class HealthJob extends JobService {
                     if(!current())throw new IOException();
                     stream.write(body);
                 }
-                int code=c.getResponseCode();
-                if(code==401||code==403)throw new Denied();
-                if(code==404||code==405||code==501)throw new Unsupported();
-                if(code!=200)throw new IOException();
+                checkResponse(c.getResponseCode());
                 try(InputStream in=c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                     byte[] buffer=new byte[4096];
                     for(;;){
@@ -239,11 +291,14 @@ public final class HealthJob extends JobService {
         }
     }
 
-    private static long post(Context c,long batch){
+    private static long post(Context c,long batch,Poll request){
         NotificationManager nm=c.getSystemService(NotificationManager.class);
         NotificationChannel channel=new NotificationChannel(CHANNEL,"События сервисов",NotificationManager.IMPORTANCE_DEFAULT);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
-        nm.createNotificationChannel(channel);
+        synchronized(LOCK){
+            if(!request.current())return 0;
+            nm.createNotificationChannel(channel);
+        }
         if(!"allowed".equals(permission(c)))return 0;
         Intent intent=new Intent(c,MainActivity.class).setAction(Intent.ACTION_VIEW)
                 .setData(Uri.parse(BuildValues.LINK_SCHEME+"://events/"+batch))
@@ -255,7 +310,10 @@ public final class HealthJob extends JobService {
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open)
                 .setCategory(Notification.CATEGORY_STATUS).setAutoCancel(true).build();
         String tag="service-event-"+batch;
-        nm.notify(tag,NOTICE,notice);
+        synchronized(LOCK){
+            if(!request.current())return 0;
+            nm.notify(tag,NOTICE,notice);
+        }
         for(int i=0;i<15;++i){
             for(StatusBarNotification active:nm.getActiveNotifications()){
                 if(active.getId()==NOTICE&&tag.equals(active.getTag()))return active.getPostTime()/1000;

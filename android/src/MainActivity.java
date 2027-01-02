@@ -24,7 +24,7 @@ public final class MainActivity extends Activity {
     private static final String ENDPOINT=BuildValues.ENDPOINT;
     private static final String OFFLINE="Сервер не настроен: это автономная сборка.";
     static final String ALIAS="owner-v1";
-    private volatile boolean eventAccess;
+    private volatile long eventAccess;
     private volatile String eventTarget="";
     private static final int EVENT_PERMISSION=44;
     private final ExecutorService queue=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
@@ -861,6 +861,14 @@ public final class MainActivity extends Activity {
 
     private final ThreadLocal<ServiceRepair.Plan> repairDispatch=new ThreadLocal<>();
 
+    void closeEvents(long stale){
+        if(eventAccess!=stale)return;
+        eventAccess=0;eventTarget="";
+        runOnUiThread(()->{
+            if(eventAccess==0&&web!=null&&!isDestroyed())
+                web.evaluateJavascript("window.dispatchEvent(new Event('serviceAccessLost'))",null);
+        });
+    }
     private void eventSettings(){
         if(requestingNotices)return;
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -877,27 +885,31 @@ public final class MainActivity extends Activity {
     public final class Bridge{
         @JavascriptInterface public String serviceEventState(){
             final long epoch=publishedBridgeEpoch;
-            if(!eventAccess||!bridgeAllowed(epoch))return "!";
-            String state=HealthJob.view(MainActivity.this);
-            return eventAccess&&bridgeAllowed(epoch)?state:"!";
+            long token=eventAccess;
+            if(!HealthJob.supported()||!bridgeAllowed(epoch))return "!";
+            String state=HealthJob.view(MainActivity.this,token);
+            if(!bridgeAllowed(epoch))return "!";
+            return HealthJob.allowed(token)?state:"{\"problem\":\"denied\"}";
         }
         @JavascriptInterface public String serviceEventTarget(){
-            if(!eventAccess||!bridgeAllowed(publishedBridgeEpoch))return "";
+            if(!HealthJob.allowed(eventAccess)||!bridgeAllowed(publishedBridgeEpoch))return "";
             String target=eventTarget;eventTarget="";
             return target;
         }
         @JavascriptInterface public void refreshServiceEvents(){
             final long epoch=publishedBridgeEpoch;
-            if(eventAccess&&bridgeAllowed(epoch))HealthJob.refresh(MainActivity.this);
+            if(bridgeAllowed(epoch))HealthJob.refresh(MainActivity.this,eventAccess);
         }
         @JavascriptInterface public boolean readServiceEvent(String seq){
-            if(!eventAccess||!bridgeAllowed(publishedBridgeEpoch)||seq==null||!seq.matches("[1-9][0-9]{0,15}"))return false;
-            return HealthJob.read(MainActivity.this,Long.parseLong(seq));
+            final long token=eventAccess;
+            if(!HealthJob.allowed(token)||!bridgeAllowed(publishedBridgeEpoch)||seq==null||!seq.matches("[1-9][0-9]{0,15}"))return false;
+            return HealthJob.read(MainActivity.this,token,Long.parseLong(seq));
         }
         @JavascriptInterface public void serviceEventSettings(){
             final long epoch=publishedBridgeEpoch;
-            if(eventAccess&&bridgeAllowed(epoch))runOnUiThread(()->{
-                if(eventAccess&&bridgeAllowedOnMain(epoch))eventSettings();
+            final long token=eventAccess;
+            if(HealthJob.allowed(token)&&bridgeAllowed(epoch))runOnUiThread(()->{
+                if(HealthJob.allowed(token)&&bridgeAllowedOnMain(epoch))eventSettings();
             });
         }
         @JavascriptInterface public String localOperationHistory(){
@@ -1218,8 +1230,9 @@ public final class MainActivity extends Activity {
                             JSONObject request=new JSONObject(raw),result=(JSONObject)response;
                             if("login".equals(request.opt("op"))&&"POST".equals(request.opt("method"))&&
                                     result.opt("authorized") instanceof Boolean){
-                                eventAccess=Boolean.TRUE.equals(result.opt("authorized"))&&!result.has("error");
-                                if(!eventAccess)HealthJob.revoke(MainActivity.this);
+                                if(Boolean.TRUE.equals(result.opt("authorized"))&&!result.has("error"))
+                                    eventAccess=HealthJob.login(MainActivity.this);
+                                else HealthJob.revoke(MainActivity.this);
                             }
                         }
                         reply=response.toString();

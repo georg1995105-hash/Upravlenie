@@ -51,8 +51,14 @@ def verify(apk,evidence,package,activity,adb,shell,unlock_fixture,confirm_system
         top()
         shell('am','start','-W','-n',package+'/'+activity,'--es','event_fixture',case)
         time.sleep(3.2)
-        reach('Обновить события')
-        find(result)
+        # Re-entering the activity can itself trigger the read. A denied
+        # response removes the refresh button immediately.
+        if not any(result in label(n) for n in visible()[1]):
+            reach('Обновить события')
+        if case=='restored':
+            reach(result,False,prefix=True)
+        else:
+            find(result)
         assert not any('NEVER_RENDER' in label(n) for n in visible()[1])
 
     print('Testing local notification delivery, with no network or external messenger',flush=True)
@@ -60,7 +66,7 @@ def verify(apk,evidence,package,activity,adb,shell,unlock_fixture,confirm_system
     find('События сервисов · 3')
     reach('События сервисов',prefix=True)
     find('Уведомления отключены')
-    find('Оповещение подавлено источником')
+    reach('Оповещение подавлено источником',False,prefix=True)
     capture('events-denied',['Уведомления отключены','Оповещение подавлено источником'])
     reach('Только история',False,prefix=True)
     assert not posted()
@@ -116,7 +122,7 @@ def verify(apk,evidence,package,activity,adb,shell,unlock_fixture,confirm_system
     unlock_fixture()
     find('События сервисов · 3')
     reach('События сервисов',prefix=True)
-    find('Прочитано')
+    reach('Прочитано',False,prefix=True)
     capture('events-cold',['Бот · Изменение','Прочитано','Доставлено в Android'])
     assert not posted()
     fixture('outage','Нет ответа от источника.')
@@ -125,11 +131,35 @@ def verify(apk,evidence,package,activity,adb,shell,unlock_fixture,confirm_system
     fixture('lost','Позиция чтения сохранена.')
     fixture('invalid','Формат ленты не поддерживается.')
     assert not posted()
-    fixture('restored','Часть истории пропущена')
-    until(lambda:posted()==['service-event-106'],'one recovery despite a gap')
-    find('Бот · Восстановление')
+    fixture('truncated','Позиция чтения сохранена.')
+    assert not posted()
+    assert not any('Бот · Восстановление' in label(n) for n in visible()[1])
+    capture('events-truncated',['Позиция чтения сохранена','События сервисов · 3'])
+    fixture('window','записи 5–6')
+    until(lambda:posted()==['service-event-106'],'one fresh opening after full window')
+    reach('Бот · Сбой',False,prefix=True)
+    capture('events-gap',['Часть истории пропущена','записи 5–6','Бот · Сбой'])
+    fixture('restored','Бот · Восстановление')
+    until(lambda:sorted(posted())==['service-event-106','service-event-107'],'independent explicit resolution')
     capture('events-restored',['Часть истории пропущена','Бот · Восстановление'])
     proof=dict(receipt,readPersisted=True,duplicateAfterRestart=False,deniedStored=True,
-               lostCursorPreserved=True,restored=posted(),telegram=False,independentSource=False)
+               lostCursorPreserved=True,window=[7,106],restored=posted(),telegram=False,independentSource=False)
+    for reason in ('denied','race'):
+        fixture(reason,'Доступ к событиям закрыт')
+        until(lambda:not posted(),'service notifications cancelled on revocation')
+        assert not any(any(s in label(n) for s in ('События сервисов','Прочитано','Бот · Восстановление',
+            'Обновить события','Отметить прочитанным')) for n in visible()[1])
+        capture('events-'+reason+'-closed',['Доступ к событиям закрыт','Бот · Неисправно'])
+        # Neither status should leave the job in the system's registered list.
+        registered=shell('dumpsys','jobscheduler').split('Pending queue:')[0]
+        assert not any(package in line and re.search(r'JOB #[^:]*?/24037:',line) for line in registered.splitlines())
+        proof[reason+'Closed']=True
+        if reason=='denied':
+            shell('am','force-stop',package)
+            unlock_fixture()
+            find('События сервисов · 100')
+            reach('События сервисов',prefix=True)
+            reach('Бот · Восстановление',False,prefix=True)
+            assert not posted()
     (evidence/'events-result.json').write_text(json.dumps(proof,sort_keys=True))
     print('EVENTS_ANDROID_PASS forced_job=1 locked=1 saver=1 native_notice=1 read_persisted=1 recovery=1',flush=True)

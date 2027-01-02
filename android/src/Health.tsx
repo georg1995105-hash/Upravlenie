@@ -332,16 +332,24 @@ function ServiceEvents({expanded,now}) {
   const update = useCallback(()=>{
     if (document.hidden) return
     const next=serviceEvents()
-    if (!next) return
+    if (!next || next.problem==='denied') {
+      setData(next ? {problem:'denied'} : null)
+      select('')
+      open(false)
+      return
+    }
     setData(next)
     const seq=window.Device.serviceEventTarget?.()
     if (seq && /^[1-9][0-9]{0,15}$/.test(seq)) { select(seq); open(true) }
   },[])
   useEffect(()=>{
+    const revoke=()=>{setData({problem:'denied'});select('');open(false)}
     update()
+    window.addEventListener('serviceAccessLost',revoke)
     window.addEventListener('entryLockChanged',update)
     document.addEventListener('visibilitychange',update)
     return ()=>{
+      window.removeEventListener('serviceAccessLost',revoke)
       window.removeEventListener('entryLockChanged',update)
       document.removeEventListener('visibilitychange',update)
     }
@@ -359,6 +367,7 @@ function ServiceEvents({expanded,now}) {
     focus.scrollIntoView({block:'center'})
   },[opened,target])
   if (!data) return expanded?<small>Сводка доступна при открытии приложения. Фоновые оповещения не подтверждены.</small>:null
+  if (data.problem==='denied') return <small role="status">Доступ к событиям закрыт. Войдите заново.</small>
   const rows=(data.events || []).slice().reverse()
   const unread=rows.filter(row=>!row.read).length
   const muted=data.permission && data.permission!=='allowed'
@@ -384,7 +393,8 @@ function ServiceEvents({expanded,now}) {
       {data.at && <small>{note?'Сохранено':'Сведения на'} {stamp(data.at)}</small>}
       {data.backgroundAt && <small>Последнее фоновое чтение · {stamp(data.backgroundAt)}</small>}
       {data.pauseFrom && <small>Перерыв в проверках с {stamp(data.pauseFrom)} до {stamp(data.pauseTo)}</small>}
-      {data.gapAt && <small>Часть истории пропущена · {stamp(data.gapAt)}</small>}
+      {data.gapAt && <small>Часть истории пропущена{data.gapFrom && data.gapTo ?
+        ' · записи '+data.gapFrom+'–'+data.gapTo:''} · {stamp(data.gapAt)}. Пропуск не подтверждает восстановление.</small>}
       <div className="eventActions">
         {muted && <button className="small" type="button" onClick={()=>window.Device.serviceEventSettings?.()}>Настроить уведомления</button>}
         <button className="small" type="button" disabled={!online()||data.busy}

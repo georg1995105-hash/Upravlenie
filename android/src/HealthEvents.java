@@ -113,7 +113,10 @@ final class HealthEvents {
         int n=received.length();
         long cursor=history.length()==0?0:history.getJSONObject(history.length()-1).getLong("seq");
         long high=n==0?0:received.getJSONObject(n-1).getLong("seq");
-        if(at<previousAt||high<cursor)throw new Lost();
+        // The API always sends 1..high or its complete 100-record suffix.
+        // Parsing checked contiguity. A shorter slice cannot establish a gap
+        // or a resolution, even if its last row has a fresh confirmation time.
+        if(n!=Math.min(high,LIMIT)||at<previousAt||high<cursor)throw new Lost();
         long batch=0;
         for(int i=0;i<n;++i){
             JSONObject row=received.getJSONObject(i);
@@ -126,7 +129,7 @@ final class HealthEvents {
                         stored.getBoolean("suppressed")!=row.getBoolean("suppressed"))throw new Lost();
                 continue;
             }
-            if(seq>cursor+1)state.put("gapAt",now);
+            if(seq>cursor+1)state.put("gapAt",now).put("gapFrom",cursor+1).put("gapTo",seq-1);
             cursor=seq;
             String delivery=row.getBoolean("suppressed")?"suppressed":
                 now-row.getLong("confirmedAt")>WINDOW?"history":allowed?"attempt":"blocked";
