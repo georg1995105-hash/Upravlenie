@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.phantom.observer.enroll">
+<uses-sdk android:minSdkVersion="32" android:targetSdkVersion="35"/>
+<uses-permission android:name="android.permission.INTERNET"/>
+<application android:label="Observer enrollment fixture" android:debuggable="true" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.Light">
+<activity android:name="pro.veor.upravlenie.EnrollmentLab" android:launchMode="singleTop" android:exported="true"/>
+</application></manifest>

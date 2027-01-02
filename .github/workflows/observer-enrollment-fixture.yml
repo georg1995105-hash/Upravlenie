@@ -1,0 +1,63 @@
+name: Independent observer enrollment focused fixture
+on:
+  push:
+    branches: [candidate/t05-independent-enrollment-20270102]
+    paths:
+      - 'android/src/IndependentEnrollment.java'
+      - 'android/tests/observer-enroll/**'
+      - '.github/workflows/observer-enrollment-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'georg1995105-hash/Upravlenie' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Official Android runtime
+        id: sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64' >/dev/null
+      - name: Compile integrated source offline fixture (not signed production)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -IB android/tests/test_build_profiles.py
+          npm ci --prefix management --ignore-scripts --no-audit --no-fund
+          export UPRAVLENIE_OUTPUT_DIR="$RUNNER_TEMP/enrollment-offline"
+          bash android/build.sh --fixture
+      - name: Actual AndroidKeyStore enrollment in disposable unlocked AVD
+        if: always() && steps.sdk.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          qa="$GITHUB_WORKSPACE/android/tests/observer-enroll"
+          d="$RUNNER_TEMP/observer-enroll"; mkdir -m 700 "$d"; cd "$d"
+          python3 -IB "$qa/host.py" prepare
+          python3 -IB "$qa/profile.py" "$GITHUB_WORKSPACE/android/src/build_profile.py" "$GITHUB_WORKSPACE/android/AndroidManifest.xml" "$PWD"
+          bash "$qa/build.sh"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/observer-enroll-avds"; mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;default;x86_64' --device pixel_6 >/dev/null
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          mkdir -p "$HOME/.android";chmod 700 "$HOME/.android";adb keygen "$HOME/.android/adbkey";adb start-server
+          export ANDROID_SERIAL=emulator-5554
+          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -memory 3072 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu software >emulator.log 2>&1 & ep=$!
+          python3 -IB "$qa/host.py" serve >synthetic.log 2>&1 & sp=$!
+          trap 'kill "$ep" "$sp" 2>/dev/null || true' EXIT
+          if ! timeout 180 adb wait-for-device; then adb devices -l; tail -35 emulator.log; exit 1; fi
+          for i in {1..100}; do if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi; sleep 2; done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put system screen_off_timeout 600000
+          if ! python3 -IB "$qa/run.py"; then tail -20 synthetic.log; exit 1; fi
