@@ -3,7 +3,22 @@ import android.app.*;import android.app.job.*;import android.content.*;import an
 public class LabScreen extends Activity{
     protected void onCreate(Bundle b){super.onCreate(b);show(getIntent());}
     protected void onNewIntent(Intent i){super.onNewIntent(i);show(i);}
+    // Only the synthetic APK has this fixture, private key asset and enrolment switch.
+    void enroll()throws Exception{
+        java.security.KeyStore device=java.security.KeyStore.getInstance("AndroidKeyStore");device.load(null);
+        if(device.isKeyEntry(IndependentProfile.ALIAS))return;
+        java.security.KeyStore keys=java.security.KeyStore.getInstance("PKCS12");
+        try(java.io.InputStream stream=getAssets().open("client.p12")){keys.load(stream,"lab-only".toCharArray());}
+        String name=null;java.util.Enumeration<String> names=keys.aliases();while(names.hasMoreElements()){String n=names.nextElement();if(keys.isKeyEntry(n)){name=n;break;}}
+        if(name==null)throw new java.io.IOException();
+        java.security.KeyStore.PrivateKeyEntry entry=new java.security.KeyStore.PrivateKeyEntry((java.security.PrivateKey)keys.getKey(name,"lab-only".toCharArray()),keys.getCertificateChain(name));
+        android.security.keystore.KeyProtection auth=new android.security.keystore.KeyProtection.Builder(android.security.keystore.KeyProperties.PURPOSE_SIGN)
+            .setDigests("SHA-256","SHA-384","SHA-512").setSignaturePaddings("PKCS1","PSS").build();
+        device.setEntry(IndependentProfile.ALIAS,entry,auth);
+    }
     void show(Intent i){
+        if(i.getBooleanExtra("enrollTest",false)){try{enroll();}catch(Exception e){throw new IllegalStateException("synthetic enrolment failed",e);}}
+
         getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(25037,new ComponentName(this,Lab.class)).setPeriodic(900000L).build());
         String s="Изолированное наблюдение";
         if(i.getData()!=null&&"observer".equals(i.getData().getHost())){

@@ -21,17 +21,8 @@ public final class Lab extends android.app.job.JobService {
                     catch(java.io.IOException expected){/* The dedicated primary/control fixture is absent. */}
                     if(primary.isConnected())throw new AssertionError("primary unexpectedly reachable");
                 }
-                KeyStore roots=KeyStore.getInstance("BKS");
-                roots.load(null,null);
-                try(InputStream f=getAssets().open("ca.pem")) {
-                    roots.setCertificateEntry("lab",java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(f));
-                }
-                TrustManagerFactory t=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());t.init(roots);
-                KeyStore k=KeyStore.getInstance("PKCS12");
-                try(InputStream f=getAssets().open("client.p12")) { k.load(f,"lab-only".toCharArray()); }
-                KeyManagerFactory m=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());m.init(k,"lab-only".toCharArray());
-                SSLContext ssl=SSLContext.getInstance("TLS");ssl.init(m.getKeyManagers(),t.getTrustManagers(),null);
-                IndependentObservation.Peer p=new IndependentObservation.Peer(URI.create("https://localhost:18443"),ssl.getSocketFactory());
+                IndependentObservation.Peer p=IndependentProfile.approved(this);
+                if(p==null){record("NO_PROFILE");return;}
                 String body=IndependentObservation.read(p);
                 IndependentNotice.apply(this,body,System.currentTimeMillis()/1000);
                 String state=getSharedPreferences(IndependentNotice.STORE,MODE_PRIVATE).getString("visible","unknown");

@@ -35,21 +35,23 @@ def put(status,id,changed):
  retry(lambda:int(sh('date','+%s'))>last,5); last=int(sh('date','+%s'))
  value=f'OBS1 {last} {id} {changed} {status}\n'
  Path('sample').write_text(value)
-def job():
+def job(allow_missing=False):
  sh('run-as',P,'rm','-f','files/result')
  out=sh('cmd','jobscheduler','run','-f',P,N)
  assert 'Running job' in out,out
  def answer():
   r=sh('run-as',P,'cat','files/result',check=False)
-  if r.startswith(('UNAVAILABLE','up ','down ','unknown ')):return r
+  if r.startswith(('UNAVAILABLE','NO_PROFILE','up ','down ','unknown ')):return r
   return ''
- res=retry(answer);assert not res.startswith('UNAVAILABLE'),res
+ res=retry(answer);assert not res.startswith('UNAVAILABLE') and (allow_missing or res!='NO_PROFILE'),res
  return res.split()
-def send_screen():
- sh('am','start','-W','-n',C);time.sleep(.4)
+def send_screen(enroll=False):
+ sh('am','start','-W','-n',C,'--ez','enrollTest',str(enroll).lower());time.sleep(.4)
 adb('install','-r','dist/test.apk');adb('reverse','tcp:18443','tcp:18443')
 assert 'telegram' not in sh('pm','list','packages').lower()
-send_screen();sh('pm','grant',P,'android.permission.POST_NOTIFICATIONS')
+send_screen();assert job(allow_missing=True)==['NO_PROFILE'] and not notice_keys()
+print('PASS pre-enrolment: no independent identity, no post or fallback to owner key',flush=True)
+send_screen(enroll=True);sh('pm','grant',P,'android.permission.POST_NOTIFICATIONS')
 sh('settings','put','secure','lock_screen_show_notifications','1');sh('settings','put','secure','lock_screen_allow_private_notifications','0')
 sh('locksettings','set-pin','2580'); sh('input','keyevent','KEYCODE_HOME');sh('input','keyevent','KEYCODE_SLEEP');retry(locked)
 last=0;event=int(sh('date','+%s'));put('down',event,event)
@@ -61,7 +63,11 @@ sh('input','keyevent','KEYCODE_WAKEUP');time.sleep(1);assert locked()
 lock_labels=labels();assert not any('вход недоступен' in x or str(event) in x for x in lock_labels),lock_labels
 print('LOCK_SCREEN actual sensitive text absent; explicitly redacted card visible=',any(x=='Откройте приложение' for x in lock_labels),flush=True)
 sh('input','swipe','220','760','220','110','260');time.sleep(.4);sh('input','text','2580');sh('input','keyevent','KEYCODE_ENTER');retry(lambda:not locked())
-sh('cmd','statusbar','expand-notifications');retry(tap_title)
+def open_drawer():
+ size=sh('wm','size');width,height=map(int,re.findall(r'(\d+)x(\d+)',size)[-1])
+ sh('input','swipe',width//2,1,width//2,height*3//4,420);time.sleep(.45)
+ return tap_title()
+retry(open_drawer)
 retry(lambda:'Событие №'+str(event) in labels());assert len(notice_keys())==0
 print('PASS tapped actual System UI notification, visible incident matched',event,flush=True)
 now=int(sh('date','+%s'));put('up',event,now);res=job();assert res[0:3]==['up','posted','1'],res
