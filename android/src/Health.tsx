@@ -325,7 +325,7 @@ function Panel({section,component,facts,operation,read,label,disabled,close}) {
       {page===0 && <>
         {facts && <div className="healthStop"><b>Выбранная запись</b><p>{facts}</p></div>}
         {operation && <small>Операция · {operation}</small>}
-        {component==='payments'&&<button type="button" className="small" onClick={()=>{show(2);setList(true)}}>Сверка оплат</button>
+        {component==='payments'&&<button type="button" className="small" onClick={()=>{show(2);setList(true)}}>Сверка оплат</button>}
         {component==='backups'&&<button type="button" className="small" onClick={()=>{show(2);setList(true)}}>Проверить копии</button>}
         <Facts row={row}/>
       </>}
