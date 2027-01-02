@@ -40,7 +40,7 @@ start = s.index('<section className="records" aria-label="Ноды">')
 end = s.index('</section>', start) + len('</section>')
 assert s.count('<section className="records" aria-label="Ноды">') == 1
 assert '<Card key={n.uuid} node={n} />' in s[start:end]
-s = 'import {HomeNodes} from "./HomeNodes";\n' + s[:start] + '<HomeNodes nodes={data?.nodes} error={error} loaded={Boolean(data)}/>' + s[end:]
+s = 'import {HomeNodes} from "./HomeNodes";\n' + s[:start] + '<HomeNodes nodes={data?.nodes} error={error} loaded={Boolean(data)} refresh={refresh}/>' + s[end:]
 s=s.replace('className="topbar"','className="topbar brandbar"')
 s='import {SectionHelp, HealthSummary, Diagnostics} from "./Health";\nimport {nodeFacts} from "./helpGuide.mjs";\n'+s
 # Keep the detail readback consistent with the compact and full cards.

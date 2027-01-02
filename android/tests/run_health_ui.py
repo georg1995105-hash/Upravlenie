@@ -24,7 +24,7 @@ BRIDGE = r"""
     reason:'Проверка выявила ошибку', confidence:'confirmed', evidence:'Контейнер и обработчик'}
   const nodes = ['aa','bb'].map((uuid,i)=>({uuid, name:'Демо '+uuid, alias:'', cc:'', place:'',
     state:i?'Офлайн':'Онлайн',load:12,memory:30,service:'запуск не подтверждён', custom:'', url:''}))
-  nodes.push({...nodes[0],uuid:'cc',name:'Демо cc',service:'NEVER_RENDER',uptime:10},
+  nodes.push({...nodes[0],uuid:'cc',name:'Демо cc',source:true,due:'2020-04-03T00:00:00Z',service:'NEVER_RENDER',uptime:10},
     {...nodes[0],uuid:'dd',name:'Демо dd',service:'работает',uptime:10})
   window.calls = []
   window.reply = {schema:1,at:now,items:[bot]}
@@ -42,7 +42,7 @@ BRIDGE = r"""
       window.calls.push({op,method,body})
       let value = {error:'Тестовый ответ отсутствует'}
       if (op==='login') value={authorized:true}
-      if (op==='nodes') value={nodes,demo:true}
+      if (op==='nodes') value={nodes:nodes.map(n=>n.uuid==='dd'&&window.lostNode?{...n,state:'Офлайн',uptime:0}:n),demo:true}
       if (op==='healthSummary') value=window.reply
       if (op==='controlServerRoster') {
         const sample={registered:true,reachability:'unknown',observedStatus:'unknown',observedAt:null}
@@ -235,11 +235,23 @@ def exercise(browser, width):
         confirmed=page.locator('[data-node-id="dd"]')
         expect(unknown.locator('.signal')).to_have_text('Проверить')
         expect(confirmed.get_by_role('img',name='Нода доступна')).to_have_count(1)
+        expect(unknown.locator('.billing')).to_contain_text('Дата из названия')
+        expect(unknown.locator('.billing')).to_contain_text('03.04.2020')
+        expect(unknown).not_to_contain_text('Срок истёк')
         button(unknown,'Проверить').click()
         expect(unknown.locator('.result')).to_contain_text('Запуск Xray не подтверждён')
         expect(unknown).not_to_contain_text('NEVER_RENDER')
+        page.evaluate("window.lostNode=true")
+        button(confirmed,'Проверить').click()
+        expect(confirmed.locator('.signal')).to_have_text('Офлайн')
+        expect(confirmed.get_by_role('img',name='Нода доступна')).to_have_count(0)
+        page.evaluate("window.lostNode=false")
+        button(confirmed,'Проверить').click()
+        expect(confirmed.get_by_role('img',name='Нода доступна')).to_have_count(1)
         button(page,'Список').click()
         expect(page.locator('.nodePerf,.meters,.cpuStamp,.statLine')).to_have_count(0)
+        expect(unknown.locator('.nodeTerm')).to_have_text('Дата из названия · 03.04.2020')
+        expect(unknown).not_to_contain_text('Срок истёк')
         expect(unknown.locator('.nodeState')).to_have_text('Проверить')
         expect(unknown.locator('.nodeState')).to_have_attribute('aria-label','Проверить')
         expect(confirmed.locator('.nodeState')).to_have_text('В сети')

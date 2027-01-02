@@ -6,7 +6,7 @@ function read(){try{const p=JSON.parse((window.Device?.homeNodeViewPrefs?window.
 function ordered(nodes,ids){const left=new Map(nodes.map(n=>[n.uuid,n])), result=[];for(const id of ids){const n=left.get(id);if(n){result.push(n);left.delete(id)}}return result.concat(Array.from(left.values()))}
 function move(ids,id,to){const a=ids.indexOf(id);if(a<0||to<0||to>=ids.length||a===to)return ids;const result=ids.slice();result.splice(to,0,result.splice(a,1)[0]);return result}
 function scrollHost(el){for(let p=el.parentElement;p;p=p.parentElement){if(/auto|scroll/.test(getComputedStyle(p).overflowY)&&p.scrollHeight>p.clientHeight)return p}return document.scrollingElement}
-export function HomeNodes({nodes,error,loaded}){
+export function HomeNodes({nodes,error,loaded,refresh}){
  const [p,setP]=React.useState(read),[announcement,announce]=React.useState(''),host=React.useRef(null),live=React.useRef(null),suppress=React.useRef(0)
  const rows=ordered(nodes||[],p.ids)
  const pref=React.useRef(p),[storageError,setStorageError]=React.useState(false)
@@ -41,6 +41,6 @@ export function HomeNodes({nodes,error,loaded}){
  return <section className="records homeNodes" aria-label="Ноды"><div className="row listHeader"><h2 className="section-title">Серверы</h2><div className="nodeViewSwitch" data-view={p.mode} role="group" aria-label="Вид нод">{[['cards','Карточки',LayoutGrid],['list','Список',List]].map(([v,label,Icon])=><button type="button" key={v} title={label} aria-label={label} aria-pressed={p.mode===v} onClick={()=>update({mode:v})}><Icon aria-hidden="true" size={19}/></button>)}</div><a href="#servers" className="small serverEntry">+ Сервер</a></div>
  {storageError&&<p className="error" role="status">Не удалось сохранить вид и порядок нод на устройстве.</p>}
  {error&&<p role="alert" className="error">{error}{loaded?' Показаны последние данные.':''}</p>}
- <div className={'nodeDeck '+p.mode} ref={host}>{rows.map((n,i)=><div key={n.uuid} data-node-id={n.uuid} className="nodeSlot" tabIndex={0} aria-label={(n.alias||n.name)+'. Позиция '+(i+1)+' из '+rows.length} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" onKeyDown={e=>{if(e.target!==e.currentTarget||!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();finish(n.uuid,i+(e.key==='ArrowUp'?-1:1))}}><Panel n={n} compact={p.mode==='list'} outdated={!!error}/></div>)}</div>
+ <div className={'nodeDeck '+p.mode} ref={host}>{rows.map((n,i)=><div key={n.uuid} data-node-id={n.uuid} className="nodeSlot" tabIndex={0} aria-label={(n.alias||n.name)+'. Позиция '+(i+1)+' из '+rows.length} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" onKeyDown={e=>{if(e.target!==e.currentTarget||!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();finish(n.uuid,i+(e.key==='ArrowUp'?-1:1))}}><Panel n={n} refresh={refresh} compact={p.mode==='list'} outdated={!!error}/></div>)}</div>
  {!loaded&&!error&&<p className="hint" role="status">Загружаем серверы…</p>}{loaded&&!rows.length&&<p className="hint">В панели пока нет нод</p>}<span className="nodeSr" aria-live="polite">{announcement}</span></section>
 }

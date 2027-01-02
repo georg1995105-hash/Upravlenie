@@ -33,7 +33,10 @@ STUB = r"""
         JSONObject body = request.optJSONObject("body");
         switch (op) {
             case "login": return new JSONObject().put("authorized",true);
-            case "nodes": return new JSONObject().put("nodes",new JSONArray());
+            case "nodes":
+                if (!"GET".equals(request.getString("method")) || request.opt("body")!=JSONObject.NULL)
+                    throw new JSONException("invalid nodes request");
+                return new JSONObject().put("demo",true).put("nodes",new JSONArray("[{\"name\":\"Амстердам\",\"cc\":\"NL\",\"place\":\"Нидерланды\",\"provider\":\"Север\",\"price\":\"€ 8\",\"service\":\"работает\",\"state\":\"Онлайн\",\"uptime\":86405,\"due\":\"2020-04-03T00:00:00Z\",\"source\":true,\"uuid\":\"c781aa36-5888-4e8d-81ca-123456789ab0\",\"alias\":\"\",\"load\":15,\"memory\":42,\"online\":3,\"custom\":\"\",\"url\":\"\"},{\"name\":\"Варшава\",\"cc\":\"PL\",\"place\":\"Польша\",\"provider\":\"Запад\",\"price\":\"€ 6\",\"service\":\"остановлена\",\"state\":\"Офлайн\",\"uptime\":0,\"due\":null,\"source\":false,\"uuid\":\"c781aa36-5888-4e8d-81ca-123456789ab1\",\"alias\":\"\",\"load\":15,\"memory\":42,\"online\":3,\"custom\":\"\",\"url\":\"\"},{\"name\":\"Хельсинки\",\"cc\":\"FI\",\"place\":\"Финляндия\",\"provider\":\"Восток\",\"price\":\"€ 10\",\"service\":\"нет данных\",\"state\":\"Онлайн\",\"uptime\":0,\"due\":null,\"source\":false,\"uuid\":\"c781aa36-5888-4e8d-81ca-123456789ab2\",\"alias\":\"\",\"load\":15,\"memory\":42,\"online\":3,\"custom\":\"\",\"url\":\"\"}]"));
             case "serverPassports": {
                 if(!"GET".equals(request.getString("method")) || request.length()!=3 ||
                         request.opt("body")!=JSONObject.NULL)throw new JSONException("invalid passport request");
