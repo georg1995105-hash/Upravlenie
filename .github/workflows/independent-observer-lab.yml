@@ -2,6 +2,12 @@ name: Independent observer isolated verification
 on:
   push:
     branches: [candidate/t05-independent-observer-20270102]
+    paths:
+      - 'android/src/Independent*.java'
+      - 'android/tests/observer/StateCases.java'
+      - 'android/tests/observer/MutualTest.java'
+      - 'android/tests/observer/test_transport.py'
+      - 'android/tests/observer/make_identity.sh'
 permissions:
   contents: read
 jobs:
