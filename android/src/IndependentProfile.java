@@ -36,37 +36,43 @@ final class IndependentProfile {
                 new java.io.ByteArrayInputStream(read(c,cert,16384)));
             ca.checkValidity();if(ca.getBasicConstraints()<0)return null;
             KeyStore device=KeyStore.getInstance("AndroidKeyStore");device.load(null);
-            if(!device.isKeyEntry(ALIAS))return null;
-            PrivateKey key=(PrivateKey)device.getKey(ALIAS,null);Certificate[] raw=device.getCertificateChain(ALIAS);
+            String alias=IndependentEnrollment.activeAlias(c);
+            if(alias==null||!device.isKeyEntry(alias))return null;
+            PrivateKey key=(PrivateKey)device.getKey(alias,null);Certificate[] raw=device.getCertificateChain(alias);
             if(key==null||raw==null||raw.length<1||raw.length>8)return null;
             X509Certificate[] chain=new X509Certificate[raw.length];
             for(int i=0;i<raw.length;i++){chain[i]=(X509Certificate)raw[i];chain[i].checkValidity();}
             List<String> uses=chain[0].getExtendedKeyUsage();boolean[] bits=chain[0].getKeyUsage();
             if(uses==null||!uses.contains("1.3.6.1.5.5.7.3.2")||(bits!=null&&(bits.length==0||!bits[0])))return null;
-            KeyStore trusts=KeyStore.getInstance(KeyStore.getDefaultType());trusts.load(null,null);trusts.setCertificateEntry("approved-observer-ca",ca);
-            TrustManagerFactory t=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());t.init(trusts);
-            SSLContext tls=SSLContext.getInstance("TLS");tls.init(new KeyManager[]{new ReaderKey(key,chain)},t.getTrustManagers(),null);
-            return new IndependentObservation.Peer(uri,tls.getSocketFactory());
+            if(!IndependentEnrollment.verifyActive(c,alias,chain))return null;
+            return peer(uri,ca,key,chain,alias);
         } catch(Exception unavailable){return null;}
     }
+    static IndependentObservation.Peer peer(URI uri,X509Certificate ca,PrivateKey key,X509Certificate[] chain,String alias)throws Exception{
+        if(key==null||key.getEncoded()!=null||chain==null||chain.length<1)throw new java.io.IOException();
+        KeyStore trusts=KeyStore.getInstance(KeyStore.getDefaultType());trusts.load(null,null);trusts.setCertificateEntry("approved-observer-ca",ca);
+        TrustManagerFactory t=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());t.init(trusts);
+        SSLContext tls=SSLContext.getInstance("TLS");tls.init(new KeyManager[]{new ReaderKey(key,chain,alias)},t.getTrustManagers(),null);
+        return new IndependentObservation.Peer(uri,tls.getSocketFactory());
+    }
     private static final class ReaderKey extends X509ExtendedKeyManager{
-        final PrivateKey key; final X509Certificate[] chain;
-        ReaderKey(PrivateKey k,X509Certificate[] chain){key=k;this.chain=chain.clone();}
+        final PrivateKey key; final X509Certificate[] chain; final String alias;
+        ReaderKey(PrivateKey k,X509Certificate[] chain,String alias){key=k;this.chain=chain.clone();this.alias=alias;}
         String choose(String[] types,Principal[] issuers){
             if(types==null)return null;
             for(String type:types)if(key.getAlgorithm().equalsIgnoreCase(type)){
-                if(issuers==null||issuers.length==0)return ALIAS;
-                for(Principal issuer:issuers)for(X509Certificate tile:chain)if(tile.getIssuerX500Principal().equals(issuer))return ALIAS;
+                if(issuers==null||issuers.length==0)return alias;
+                for(Principal issuer:issuers)for(X509Certificate tile:chain)if(tile.getIssuerX500Principal().equals(issuer))return alias;
             }
             return null;
         }
-        public String[] getClientAliases(String type,Principal[] issuers){return choose(new String[]{type},issuers)==null?null:new String[]{ALIAS};}
+        public String[] getClientAliases(String type,Principal[] issuers){return choose(new String[]{type},issuers)==null?null:new String[]{alias};}
         public String chooseClientAlias(String[] t,Principal[] p,Socket s){return choose(t,p);}
         public String chooseEngineClientAlias(String[] t,Principal[] p,SSLEngine e){return choose(t,p);}
         public String[] getServerAliases(String t,Principal[] p){return null;}
         public String chooseServerAlias(String t,Principal[] p,Socket s){return null;}
         public String chooseEngineServerAlias(String t,Principal[] p,SSLEngine e){return null;}
-        public X509Certificate[] getCertificateChain(String a){return ALIAS.equals(a)?chain.clone():null;}
-        public PrivateKey getPrivateKey(String a){return ALIAS.equals(a)?key:null;}
+        public X509Certificate[] getCertificateChain(String a){return alias.equals(a)?chain.clone():null;}
+        public PrivateKey getPrivateKey(String a){return alias.equals(a)?key:null;}
     }
 }

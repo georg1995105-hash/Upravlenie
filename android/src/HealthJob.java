@@ -79,6 +79,7 @@ public final class HealthJob extends JobService {
                 if(observed.optLong("at")>0)state.put("observer",observed);
             }catch(RuntimeException ignored){} // The optional observer cannot break the ordinary event view.
             return state.put("permission",permission(c))
+                .put("observerEnrollment",IndependentEnrollment.available(c))
                 .put("scheduled",c.getSystemService(JobScheduler.class).getPendingJob(JOB)!=null)
                 .put("restricted",Build.VERSION.SDK_INT>=28&&activity.isBackgroundRestricted())
                 .put("saving",power.isPowerSaveMode()).put("idle",power.isDeviceIdleMode())
