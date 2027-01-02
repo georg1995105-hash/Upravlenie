@@ -149,7 +149,7 @@ def verify(apk,evidence,package,activity,adb,shell,unlock_fixture,confirm_system
         until(lambda:not posted(),'service notifications cancelled on revocation')
         assert not any(any(s in label(n) for s in ('События сервисов','Прочитано','Бот · Восстановление',
             'Обновить события','Отметить прочитанным')) for n in visible()[1])
-        capture('events-'+reason+'-closed',['Доступ к событиям закрыт','Бот · Неисправно'])
+        capture('events-'+reason+'-closed',['Доступ к событиям закрыт','Диагностика'])
         # Neither status should leave the job in the system's registered list.
         registered=shell('dumpsys','jobscheduler').split('Pending queue:')[0]
         assert not any(package in line and re.search(r'JOB #[^:]*?/24037:',line) for line in registered.splitlines())

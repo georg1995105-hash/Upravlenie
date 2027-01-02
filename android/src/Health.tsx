@@ -1,5 +1,5 @@
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react'
-import {ChevronDown, ChevronRight, X} from 'lucide-react'
+import {Bell, ChevronDown, ChevronLeft, ChevronRight, RefreshCw, X} from 'lucide-react'
 import {readFresh} from './request'
 import {age, confidence, draft, mergeSummary, present, states} from './healthSummary.mjs'
 import {functions, guideEdition, sections, versionName} from './helpGuide.mjs'
@@ -358,7 +358,7 @@ function Panel({section,component,facts,operation,read,label,disabled,close}) {
 }
 
 export function SectionHelp({section,component=sections[section][1],facts,operation,read,label,disabled=false}) {
-  const [opened,open] = useState(false)
+  const [opened,open] = useState(true)
   return <>
     <button className="small healthHelp" type="button" aria-label="Помощник" onClick={()=>open(true)}>
       <span aria-hidden="true" className="healthQuestion">?</span>Помощник</button>
@@ -478,35 +478,86 @@ function ServiceEvents({expanded,now}) {
   </div>
 }
 
-export function HealthSummary() {
+function EventShortcut({now}) {
+  const [unread,setUnread]=useState(0)
+  useEffect(()=>{
+    function refresh(){
+      const data=serviceEvents()
+      setUnread(data && data.problem!=='denied' && Array.isArray(data.events) ?
+        data.events.filter(row=>row && !row.read).length : 0)
+    }
+    function clear(){setUnread(0)}
+    refresh()
+    window.addEventListener('entryLockChanged',refresh)
+    window.addEventListener('serviceAccessLost',clear)
+    return ()=>{
+      window.removeEventListener('entryLockChanged',refresh)
+      window.removeEventListener('serviceAccessLost',clear)
+    }
+  },[now])
+  return <a className="summaryBell" href="#diagnostics/events" aria-label={'События сервисов'+(unread?' · '+unread:'')}>
+    <Bell size={19} aria-hidden="true"/>{unread>0&&<b aria-hidden="true">{unread>99?'99+':unread}</b>}
+  </a>
+}
+
+export function HealthSummary({detail=false}) {
   const context = useContext(Summary)
   const {rows,now,status,read,at,saved} = context
-  const [expanded,toggle] = useState(false)
   const [selected,select] = useState(null)
-  const top = rows[0], allPassed = rows.length===Object.keys(functions).length && rows.every(r=>r.state==='ok'&&!r.open)
+  const top = rows[0]
+  const passed=rows.filter(r=>r.state==='ok'&&!r.open).length
+  const allPassed=rows.length===Object.keys(functions).length && passed===rows.length
   const title = !at ? 'Состояние сервисов' : allPassed ? 'Все проверки пройдены' :
-    functions[top.key][0]+' · '+states[top.state]
+    functions[top.key][0]+' · '+(top.open?'Сбой не снят':states[top.state])
   const busy = status==='loading' || context.refreshing
   const base = {section:'home',read,label:'Обновить сводку',disabled:busy}
-  return <section className="card healthCard" aria-label="Сводка">
-    <div className="row">
-      <button className="healthToggle" type="button" aria-expanded={expanded} aria-controls="checks"
-          onClick={()=>toggle(!expanded)}><ChevronDown size={18}/><b data-check={top.state}>{title}</b></button>
-      <button type="button" className="small healthHelp healthCompact" aria-label="Помощник" onClick={()=>select(top.key)}><span aria-hidden="true" className="healthQuestion">?</span></button>
+  return <section className={'card healthCard '+(detail?'fullHealth':'summaryBar')} aria-label="Сводка">
+    <div className="row summaryTop">
+      {detail?<b data-check={top.state}>{title}</b>:
+        <button className="healthToggle" type="button" aria-label={title}
+           onClick={()=>{location.hash='diagnostics'}}>
+          <span>
+            <b data-check={top.state}>{title}</b>
+            <small>Диагностика{at&&!saved?' · В норме '+passed+' из '+rows.length:''}</small>
+          </span>
+          <ChevronRight size={17} aria-hidden="true"/>
+        </button>}
+      {!detail&&<EventShortcut now={now}/>}
+      <button type="button" className="small healthHelp healthCompact" aria-label="Помощник" onClick={()=>select(top.key)}>
+        <span aria-hidden="true" className="healthQuestion">?</span></button>
     </div>
-    <SnapshotNote {...context}/>
-    {at && !allPassed && <button type="button" className="healthIssue" onClick={()=>select(top.key)}>
-      <span>{top.note || top.item.reason || 'Измерение не получено.'} {functions[top.key][1]}
-      <small>{saved?'Измерение · ':''}{age(top.item.attemptAt,now)}</small></span><ChevronRight size={17}/></button>}
-    {at && allPassed && <small>Старейшая проверка · {age(Math.min(...rows.map(r=>r.item.attemptAt)),now)}</small>}
-    <div id="checks" hidden={!expanded}>
-      {rows.map(row=><button type="button" key={row.key} className="row healthRow" onClick={()=>select(row.key)}>
-        <span>{functions[row.key][0]}{row.open && <small>Сбой не снят</small>}</span>
-        <b data-check={row.state}>{states[row.state]}</b><ChevronRight size={16}/></button>)}
-    </div>
-    <ServiceEvents expanded={expanded} now={now}/>
-    {(expanded || !at || status !== 'ready') && <button type="button" className="small healthRead" disabled={busy || !online()} onClick={read}>
-      {busy?'Чтение…':'Обновить сводку'}</button>}
+    {(saved || status!=='ready' || !at) && <SnapshotNote {...context}/>}
+    {detail && <>
+      {at && !allPassed && <button type="button" className="healthIssue" onClick={()=>select(top.key)}>
+        <span>{top.note || top.item.reason || 'Измерение не получено.'} {functions[top.key][1]}
+        <small>{saved?'Измерение · ':''}{age(top.item.attemptAt,now)}</small></span><ChevronRight size={17}/></button>}
+      {at && allPassed && <small>Старейшая проверка · {age(Math.min(...rows.map(r=>r.item.attemptAt)),now)}</small>}
+      <div id="checks">
+        {rows.map(row=><button type="button" key={row.key} className="row healthRow" onClick={()=>select(row.key)}>
+          <span>{functions[row.key][0]}{row.open && <small>Сбой не снят</small>}</span>
+          <b data-check={row.state}>{states[row.state]}</b><ChevronRight size={16}/></button>)}
+      </div>
+    </>}
+    {(detail || !at || status !== 'ready') && <button type="button" className="small healthRead" disabled={busy || !online()} onClick={read}>
+      <RefreshCw size={15} aria-hidden="true"/>{busy?'Чтение…':'Обновить сводку'}</button>}
     {selected && <Panel {...base} key={selected} component={selected} close={()=>select(null)}/>}
   </section>
+}
+
+export function Diagnostics({page='',history}) {
+  const {now}=useContext(Summary)
+  return <>
+    <header className="diagHeading">
+      <a href="#home" aria-label="На главную"><ChevronLeft size={24}/></a>
+      <h1 className="page-title">Диагностика</h1>
+    </header>
+    <div className="diagPages" role="group" aria-label="Разделы диагностики">
+      {[['','Сервисы'],['events','События'],['history','История']].map(([key,title])=>
+        <a key={key} href={'#diagnostics'+(key?'/'+key:'')} aria-current={page===key?'page':undefined}>{title}</a>)}
+    </div>
+    {page==='history'?history:page==='events'?
+      <section className="card healthCard eventPage" aria-label="События">
+        <ServiceEvents expanded now={now}/>
+      </section>:<HealthSummary detail/>}
+  </>
 }

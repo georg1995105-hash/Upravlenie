@@ -424,3 +424,64 @@ dialog::backdrop{background:#060d1ba3}
 .readyRegistration .action,.readyRegistration .small{min-height:44px;white-space:normal}
 .preparedArchiveReason{flex-basis:100%;overflow-wrap:anywhere;line-height:1.35}
 
+
+/* Keep daily actions and service details on separate screens. */
+.hero.landscape.dashboardHero{padding:4px 50px 7px 3px;min-height:52px;display:flex;align-items:center}
+.dashboardHero.landscape h1.identity{margin:0;letter-spacing:-.04em;font-size:clamp(23px,6.6vw,29px);font-weight:680;line-height:1.16}
+.dashboardHero.landscape .art{height:94px;top:-25px;opacity:.72;pointer-events:none}
+main.screen .gear{width:44px;height:44px;top:17px}
+.healthCard.summaryBar{position:relative;margin:7px 0 0;padding:9px 10px 9px 15px;border-radius:20px}
+.healthCard .summaryTop{gap:4px}
+.summaryBar .healthToggle{flex:1;min-width:0;justify-content:space-between;color:var(--fg);line-height:1.25;min-height:50px;padding-right:3px}
+.summaryBar .healthToggle b{font-size:clamp(15px,4.2vw,18px);font-weight:650;letter-spacing:-.02em}
+.summaryBar .healthToggle small{display:block;color:var(--quiet);font-size:12px;line-height:1.35;margin-top:4px}
+.summaryBar>small{font-size:13px;line-height:1.35}
+.healthCard .healthCompact,.summaryBell,.diagHeading>a{display:grid;place-items:center;position:relative;width:44px;height:44px;flex-shrink:0;border-radius:15px;text-decoration:none}
+.summaryBell,.diagHeading>a{background:var(--wash);color:var(--accent)}
+.summaryBell b{position:absolute;right:-2px;top:-2px;min-width:18px;padding:3px 4px;line-height:1;border-radius:10px;font-size:11px;color:var(--bg);background:var(--accent)}
+.summaryBar .healthCompact{color:var(--fg);background:transparent;border:1px solid var(--line);padding:0}
+.quick.shortcuts{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 0}
+.shortcuts .quick-action{display:flex;flex-direction:column;justify-content:center;text-align:center;min-width:0;gap:7px;padding:12px 3px;font-size:clamp(12px,3.35vw,15px);line-height:1.22;letter-spacing:-.02em;overflow-wrap:anywhere}
+.shortcuts .quick-action svg{width:22px;height:22px}
+.shortcuts .quick-action:not(.primary) svg{color:var(--accent)}
+.homeNodes .listHeader{margin:1px 0 2px;gap:6px}
+.homeNodes .listHeader h2{font-size:clamp(18px,5vw,22px)}
+.homeNodes .serverEntry{padding:7px 11px;font-size:13px;white-space:nowrap}
+.homeNodes .nodeDeck.cards{gap:10px}
+.homeNodes .cards .panel{padding:13px 15px;border-radius:20px}
+.homeNodes .panelTop{min-height:44px;gap:10px}
+.homeNodes .panelTop .nodeInfo strong{font-size:17px}
+.homeNodes .panelTop .nodeInfo small{font-size:12px}
+.homeNodes .panelTop .country{width:31px}
+.homeNodes .panelTop .signal{font-size:12px;gap:4px}
+.homeNodes .panelTop .signal i{width:7px;height:7px}
+.homeNodes .billing{margin-top:9px;padding-top:9px;gap:8px;overflow-wrap:anywhere}
+.homeNodes .billing a{min-height:44px}
+.homeNodes .billing small{margin-bottom:2px}
+.homeNodes .panelActions{margin-top:9px}
+.homeNodes .panelActions>*{min-width:0;height:auto;min-height:44px;font-size:13px;overflow-wrap:anywhere}
+.homeNodes .nodeTerm{overflow-wrap:anywhere}
+.diagHeading{display:flex;align-items:center;gap:12px}
+main.diagnostics .diagHeading h1{font-size:clamp(23px,6vw,30px);margin:0;line-height:1.2}
+.diagPages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:4px;background:var(--panel);border-radius:18px;border:1px solid var(--line);margin:14px 0}
+.diagPages a{display:grid;place-items:center;min-height:44px;border-radius:14px;text-decoration:none;color:var(--quiet);font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.diagPages a[aria-current=page]{background:var(--accent);color:var(--bg)}
+.diagnostics .healthCard{padding:12px 15px;border-radius:20px}
+.fullHealth .summaryTop b{font-size:17px;line-height:1.2}
+.fullHealth .healthIssue{margin:0 0 8px;line-height:1.4;color:var(--quiet)}
+.fullHealth .healthRow{min-height:49px;gap:6px;font-size:14px}
+.fullHealth .healthRow b{max-width:45%;line-height:1.25}
+.fullHealth .healthRead{width:100%;margin-top:9px;min-height:44px}
+.eventPage .serviceEvents{border:none;margin-top:0}
+.eventPage .eventToggle{font-size:16px}
+.eventPage .eventItem{padding:14px 0 4px}
+.summaryBar :is(button,a):focus-visible,.diagPages a:focus-visible,.shortcuts a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:355px){
+ .homeNodes .nodeViewSwitch button{min-width:44px}
+ .homeNodes .listHeader .serverEntry{font-size:12px;padding:6px 9px}
+ .homeNodes .cards .panel{padding:12px}
+ .summaryBar .summaryTop{gap:3px}
+ .healthCard.summaryBar{padding-inline:10px 8px}
+ .quick.shortcuts{gap:6px}
+ .diagPages a{font-size:13px}
+}

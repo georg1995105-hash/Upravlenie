@@ -39,11 +39,10 @@ export function Panel({n,detail,compact=false,outdated=false}){
   }catch(e){showRenameStatus(e.message)}finally{saveBusy(false)}
  }
  const title=<a href={link} className="panelTop"><Flag cc={n.cc}/><div className="nodeInfo"><strong>{n.alias||n.name}</strong><small>{[n.place,n.provider].filter(Boolean).join(' · ')}</small></div>
- <div className="signal">{online?<i role="img" aria-label="Нода доступна"/>:<><i/>{status}</>}</div></a>
+ <div className="signal">{online?<><i role="img" aria-label="Нода доступна"/><span>В сети</span></>:<><i/>{status}</>}</div></a>
  if(compact&&!detail){
-  const pct=v=>Number.isFinite(v)?Math.round(v)+'%':'—'
   return <article className={'panel nodeLine '+(online?'':'down')}>
-   <div className="nodeLineMain"><a className="nodeLineLink" href={link}><Flag cc={n.cc}/><div className="nodeLineInfo"><strong>{n.alias||n.name}</strong><small><span className={'nodeState '+(online?'up':'')} aria-label={status}>{status}</span><span className="nodePerf">CPU {pct(n.load)} · RAM {pct(n.memory)}</span></small></div></a>
+   <div className="nodeLineMain"><a className="nodeLineLink" href={link}><Flag cc={n.cc}/><div className="nodeLineInfo"><strong>{n.alias||n.name}</strong><small><span className={'nodeState '+(online?'up':'')} aria-label={status}>{status}</span><span className="nodeTerm">{n.due?term(n.due):n.place||n.provider}</span></small></div></a>
    <button className="nodeMore" type="button" aria-label={'Действия: '+(n.alias||n.name)} aria-expanded={more} onClick={()=>setMore(!more)}><MoreHorizontal aria-hidden="true" size={20}/></button></div>
    {more&&<div className="nodeLineActions" data-skip-drag><div className="panelActions"><button disabled={busy} onClick={inspect}><ScanLine size={16}/>{busy?'Проверка…':'Проверить'}</button><a href={n.url||link} rel="noreferrer">Продлить<ArrowUpRight size={16}/></a></div>{report&&<small className="result">{report}</small>}</div>}
   </article>
@@ -56,10 +55,10 @@ export function Panel({n,detail,compact=false,outdated=false}){
   <button className="action main" disabled={saving}>Сохранить</button>
  </form>}
  {renameStatus&&<small className="result" role="status">{renameStatus}</small>}
- <a href={link} className="statLine"><Users size={16}/> <b aria-label={'Пользователей: '+(n.online??'нет данных')}>{n.online??'—'}</b><span/><Clock3 size={15}/> Xray <b>{n.uptime>0?(n.uptime>=86400?Math.floor(n.uptime/86400)+' д '+Math.floor(n.uptime/3600%24)+' ч':n.uptime>=3600?Math.floor(n.uptime/3600)+' ч':Math.floor(n.uptime/60)+' мин'):'—'}</b><ChevronRight size={16}/></a>
+ {detail&&<><a href={link} className="statLine"><Users size={16}/> <b aria-label={'Пользователей: '+(n.online??'нет данных')}>{n.online??'—'}</b><span/><Clock3 size={15}/> Xray <b>{n.uptime>0?(n.uptime>=86400?Math.floor(n.uptime/86400)+' д '+Math.floor(n.uptime/3600%24)+' ч':n.uptime>=3600?Math.floor(n.uptime/3600)+' ч':Math.floor(n.uptime/60)+' мин'):'—'}</b><ChevronRight size={16}/></a>
  <div className="meters"><Meter Icon={Activity} label="CPU" value={n.load}/><Meter Icon={MemoryStick} label="Память" value={n.memory}/></div>
  <small className="cpuStamp">{n.cpuAt?'CPU за '+n.cpuMinutes+' мин · замер в '+new Date(n.cpuAt*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):n.cpuReason==='systemd'?'Замер отклонён: системная проверка не пройдена':n.cpuReason==='collector'?'Замер отклонён проверкой состояния':'Нет свежего замера CPU'}</small>
- {detail&&<NodeHistory key={n.uuid} uuid={n.uuid}/>}
+ <NodeHistory key={n.uuid} uuid={n.uuid}/></>}
  <div className="billing"><a href={'#expenses/'+n.uuid}><small>Стоимость</small><b className="mint">{n.price||'Указать цену'}</b></a><a href={link}><small>{n.source?'Дата из названия':'Срок действия'}</small><b className={left!==null&&left<=3*86400000?'soon':''}>{term(n.due)}</b></a></div>
  {!detail&&<><div className="panelActions"><button disabled={busy} onClick={inspect}><ScanLine size={16}/>{busy?'Проверка…':'Проверить'}</button><a href={n.url||link} rel="noreferrer">Продлить<ArrowUpRight size={16}/></a></div>{report&&<small className="result">{report}</small>}</>}
  </article>

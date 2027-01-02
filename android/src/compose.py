@@ -27,13 +27,14 @@ s=s.replace('export default function Mobile() {',"""export default function Mobi
  const [from,back]=useState('search')""")
 s=s.replace('const hash = location.hash.slice(1);',"""const hash = location.hash.slice(1);
  if(hash.startsWith('edit/'))back(window.originTab||'search')
- if(['history','shop','search'].includes(hash))window.originTab=hash""").replace('create|search|edit',r'create|history|settings|expenses(?:\/[a-f0-9-]+)?|servers(?:\/[A-Za-z0-9._:-]{1,100})?|shop|search|edit')
+ if(['diagnostics/history','history','shop','search'].includes(hash))window.originTab=hash""").replace('create|search|edit',r'create|diagnostics(?:\/(?:events|history))?|history|settings|expenses(?:\/[a-f0-9-]+)?|servers(?:\/[A-Za-z0-9._:-]{1,100})?|shop|search|edit')
 s=s.replace('if (screen === "home")','''const chrome=<Chrome screen={screen} theme={theme}/>
+ if(screen==='diagnostics')return <main className="screen diagnostics">{chrome}<Diagnostics page={key} history={<Journal/>}/></main>
  if(screen==='servers')return <main className="screen">{chrome}<Servers route={key}/></main>
  const extra={settings:['Настройки',<Settings theme={theme} choose={choose}/>],history:['История действий',<Journal/>],shop:['Магазин',<Shop/>],expenses:['Расходы',<Expenses/>]}[screen]
  if(extra)return <main className="screen">{chrome}<div className="row heading"><h1 className="page-title">{extra[0]}</h1><a className="small" href={screen==='settings'?'#home':screen==='history'?'#search':'#settings'}>{screen==='settings'||screen==='history'?'Назад':'Настройки'}</a></div>{extra[1]}</main>
  if (screen === "home")''')
-s=s.replace('<Hero demo={data?.demo ?? null} />','{chrome}<Banner data={data} theme={theme}/><HealthSummary/>').replace('<div className="topbar">','{chrome}<div className="topbar">').replace('screen === "edit" ? "#search"','screen === "edit" ? "#"+from').replace(': "Изменить или продлить"',': screen==="search"?"Подписки":"Изменить или продлить"').replace('<Search q={q} change={change} />','<People q={q} change={change} filter={filter} select={select}/>')
+s=s.replace('<Hero demo={data?.demo ?? null} />','{chrome}<Banner theme={theme}><HealthSummary/></Banner>').replace('<div className="topbar">','{chrome}<div className="topbar">').replace('screen === "edit" ? "#search"','screen === "edit" ? "#"+from').replace(': "Изменить или продлить"',': screen==="search"?"Подписки":"Изменить или продлить"').replace('<Search q={q} change={change} />','<People q={q} change={change} filter={filter} select={select}/>')
 s='import {Panel} from "./Panel";\n'+s[:s.index('function Card(')]+'function Card({node,detail=false}){return <Panel n={node} detail={detail}/>}\n'+s[s.index('function Detail('):]
 start = s.index('<section className="records" aria-label="Ноды">')
 end = s.index('</section>', start) + len('</section>')
@@ -41,7 +42,7 @@ assert s.count('<section className="records" aria-label="Ноды">') == 1
 assert '<Card key={n.uuid} node={n} />' in s[start:end]
 s = 'import {HomeNodes} from "./HomeNodes";\n' + s[:start] + '<HomeNodes nodes={data?.nodes} error={error} loaded={Boolean(data)}/>' + s[end:]
 s=s.replace('className="topbar"','className="topbar brandbar"')
-s='import {SectionHelp, HealthSummary} from "./Health";\nimport {nodeFacts} from "./helpGuide.mjs";\n'+s
+s='import {SectionHelp, HealthSummary, Diagnostics} from "./Health";\nimport {nodeFacts} from "./helpGuide.mjs";\n'+s
 # Keep the detail readback consistent with the compact and full cards.
 report_status = '''(current.state === "Онлайн" ? "Нода доступна" : current.state) +
             " · Xray — " +

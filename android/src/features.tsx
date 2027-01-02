@@ -12,7 +12,7 @@ import {nextCopy,copyChosen} from './subscriptionCopy.mjs'
 import React,{useEffect,useState} from 'react'
 import {api,dateText} from './request'
 import {Art,styles} from './Art'
-import {Copy,House,Users,Store,Wallet,Settings2,ChevronLeft,Clock3,Smartphone,ChevronRight,Plus,PenLine,Check,ArrowDownToLine,Search,Activity,History,Monitor,RefreshCw} from 'lucide-react'
+import {Copy,House,Users,Store,Wallet,Settings2,ChevronLeft,Clock3,Smartphone,ChevronRight,Plus,PenLine,Server,Check,ArrowDownToLine,Search,Activity,History,Monitor,RefreshCw} from 'lucide-react'
 const day=86400000
 const tabs=[['home','Главная',House],['search','Подписки',Users],['shop','Магазин',Store],['expenses','Расходы',Wallet]]
 const states={ACTIVE:'Активна',EXPIRED:'Истекла',DISABLED:'Отключена',LIMITED:'Лимит исчерпан'}
@@ -40,14 +40,23 @@ export function useLoad(path,interval=0){
 }
 function Wait({error,retry}){return <div className="card">{error||'Загрузка…'}{error&&<button type="button" className="small" onClick={retry}>Повторить</button>}</div>}
 export function Chrome({screen,theme}){
- const active=['edit','create','history'].includes(screen)?'search':['settings','servers'].includes(screen)?'home':screen
+ const active=['edit','create','history'].includes(screen)?'search':['settings','servers','diagnostics'].includes(screen)?'home':screen
  return <><nav>{tabs.map(([id,text,Icon])=><a key={id} href={'#'+id} aria-current={active===id?'page':undefined}><Icon size={21}/>{text}</a>)}</nav>
  {screen==='home'&&<a href="#settings" className="gear" aria-label="Настройки"><Settings2 size={21}/></a>}</>
 }
-export function Banner({theme,data}){
- return <><header className="hero landscape"><Art theme={theme} id="hero"/><div className="identity"><Activity size={18}/> УПРАВЛЕНИЕ</div><h1>Серверы<br/>и подписки<span>.</span></h1>
- </header>
- <div className="quick"><a className="quick-action primary" href="#create"><Plus/>Создать<br/>подписку</a><a className="quick-action" href="#search"><PenLine/>Изменить<br/>или продлить</a></div></>
+export function Banner({theme,children}){
+ return <>
+  <header className="hero landscape dashboardHero">
+    <Art theme={theme} id="hero"/>
+    <h1 className="identity"><Activity aria-hidden="true" size={22}/>Управление</h1>
+  </header>
+  {children}
+  <section className="quick shortcuts" aria-label="Быстрые действия">
+    <a className="quick-action primary" href="#create"><Plus aria-hidden="true"/>Создать<br/>подписку</a>
+    <a className="quick-action" href="#search"><PenLine aria-hidden="true"/>Изменить<br/>или продлить</a>
+    <a className="quick-action" href="#servers"><Server aria-hidden="true"/>Управление<br/>серверами</a>
+  </section>
+ </>
 }
 export function Chips({list,value,set}){return <div className="chips">{list.map(([id,title])=><button type="button" key={id} aria-pressed={id===value} onClick={()=>set(id)}>{title}</button>)}</div>}
 export function Settings({theme,choose}){

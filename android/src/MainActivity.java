@@ -117,7 +117,7 @@ public final class MainActivity extends Activity {
                 u.getPath()!=null&&u.getPath().matches("/[1-9][0-9]{0,15}")){
             // Navigation only. Opening a link never marks an item as read.
             eventTarget=u.getPath().substring(1);
-            pending="#home";return;
+            pending="#diagnostics/events";return;
         }
         if(u!=null && BuildValues.LINK_SCHEME.equals(u.getScheme()) && "node".equals(u.getHost()) &&
            u.getPath()!=null && u.getPath().matches("/[a-f0-9-]{36}")) pending="#node"+u.getPath();
