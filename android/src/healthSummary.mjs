@@ -73,16 +73,21 @@ export function mergeSummary(previous, raw, now) {
     const last = history[0]
     const earlier = last && item.attemptAt !== null && item.attemptAt < last.attemptAt
     const repeated = last && item.attemptAt === last.attemptAt
-    if (earlier || (repeated && item.state !== 'stale' &&
-        (item.state !== last.state || item.successAt !== last.successAt || item.observed !== last.observed))) {
-      item.conflict = true
-    }
+    const contradicted = repeated && item.state !== 'stale' &&
+        (item.state !== last.state || item.successAt !== last.successAt || item.observed !== last.observed)
+    // Keep a contradiction attached to the observation, not the latest envelope.
+    // Missing/stale data, or replaying one already contradicted value, cannot
+    // restore confidence. Only a strictly newer confirmed observation can.
+    let conflictAt = contradicted ? item.attemptAt : old?.conflictAt
+    if (conflictAt !== undefined && item.attemptAt !== null && item.attemptAt > conflictAt &&
+        !earlier && ['ok','failed','unreachable'].includes(classify(item,now)[0])) conflictAt = undefined
+    if (earlier || conflictAt !== undefined) item.conflict = true
     const [status] = classify(item,now)
     let incident = old?.incident
     if (failure(status) && (!incident || item.attemptAt > incident.attemptAt)) incident = item
     if (status === 'ok' && incident && item.successAt > incident.attemptAt) incident = undefined
     const remember = item.attemptAt !== null && !earlier && !repeated
-    rows.set(key,{item,incident,history:remember ? [item,...history].slice(0,5) : history})
+    rows.set(key,{item,incident,conflictAt,history:remember ? [item,...history].slice(0,5) : history})
   }
   return {at:next.at,rows}
 }
