@@ -89,6 +89,7 @@ BRIDGE = r"""
           return
         }
       }
+      if(op==='paymentReview') value=window.sampleReview||{...{"schema":1,"windowDays":7,"complete":false,"panelChecked":true,"providerChecked":false,"methodAvailable":null,"total":5,"counts":{"withoutAccess":1,"period":1,"tariff":1,"uncertain":1,"historical":1,"other":0,"resolved":1}},checkedAt:now,validUntil:now+2100}
       if(op==='recoveryCatalog') value={
         schema:1,at:now,independent:false,restoreAllowed:false,
         sources:['control','db','standby','nodes','restored','panel-restored','heartbeat'].map(key=>
@@ -227,6 +228,23 @@ def exercise(browser, width):
         # modal, including the heading, to scroll out of reach.
         page.set_viewport_size({'width':width,'height':405})
         page.add_style_tag(content='dialog.healthSheet h2{font-size:25px} dialog.healthSheet .healthScroll{font-size:19px}')
+        summary.locator('.healthRow').filter(has_text='Оплаты').click()
+        button(sheet,'Сверка оплат').click()
+        expect(sheet).to_contain_text('Платёжный сервис не сверён')
+        expect(sheet).to_contain_text('Оплата без выдачи доступа')
+        expect(sheet).to_contain_text('Не совпал срок')
+        expect(sheet).to_contain_text('Давняя выдача без подтверждения')
+        page.screenshot(path=evidence/f'web-billing-{width}.png')
+        page.evaluate("window.sampleReview={invalid:'DO_NOT_SHOW'}")
+        button(sheet,'Обновить сверку').click()
+        expect(sheet).to_contain_text('Отчёт недоступен')
+        expect(sheet).not_to_contain_text('DO_NOT_SHOW')
+        expect(sheet).not_to_contain_text('Оплата без выдачи доступа')
+        page.evaluate("delete window.sampleReview")
+        button(sheet,'Обновить сверку').click()
+        expect(sheet).to_contain_text('Проверка неполная')
+        assert page.evaluate("calls.filter(r=>r.op==='paymentReview').length===3 && calls.filter(r=>r.op==='paymentReview').every(r=>r.method==='GET' && r.body===null)")
+        close()
         summary.locator('.healthRow').filter(has_text='Резервные копии').click()
         expect(sheet).to_be_visible()
         def visible_header():

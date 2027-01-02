@@ -467,7 +467,7 @@ public final class MainActivity extends Activity {
         HttpsURLConnection c=(HttpsURLConnection)new URL(ENDPOINT).openConnection();
         c.setRequestMethod("POST");c.setDoOutput(true);c.setInstanceFollowRedirects(false);
         boolean passport="serverPassports".equals(msg.optString("op")) || "serviceRepairAvailability".equals(msg.optString("op"));
-        boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op"));
+        boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op")) || "paymentReview".equals(msg.optString("op"));
         boolean nativeRepair=ServiceRepair.reserved(msg.optString("op"));
         if(ServiceRepair.EXECUTE.equals(msg.optString("op"))&&repairDispatch.get()==null)throw new NotSent();
         c.setConnectTimeout(summary?3500:8000);c.setReadTimeout(summary?6000:20000);
@@ -1202,8 +1202,8 @@ public final class MainActivity extends Activity {
                         operation.toLowerCase(java.util.Locale.ROOT).contains("healthevents"))throw new NotSent();
                 availability=ServiceRepair.AVAILABILITY.equals(operation);
                 passport="serverPassports".equals(operation) || "serviceRepairAvailability".equals(operation);
-                summary=passport || "healthSummary".equals(operation) || "recoveryCatalog".equals(operation);
-                if((operation.startsWith("serviceRepairAvailability") || operation.startsWith("serverPassports") || operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog")) && (!summary || !"GET".equals(msg.opt("method"))
+                summary=passport || "healthSummary".equals(operation) || "recoveryCatalog".equals(operation) || "paymentReview".equals(operation);
+                if((operation.startsWith("serviceRepairAvailability") || operation.startsWith("serverPassports") || operation.startsWith("healthSummary") || operation.startsWith("recoveryCatalog") || operation.startsWith("paymentReview")) && (!summary || !"GET".equals(msg.opt("method"))
                         || msg.length()!=3 || msg.opt("body")!=JSONObject.NULL))throw new NotSent();
                 if("vpsArchiveEnrollment".equals(operation)){
                     if(!"POST".equals(method) || msg.length()!=3)throw new NotSent();

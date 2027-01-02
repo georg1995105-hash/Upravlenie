@@ -176,6 +176,66 @@ function Catalog(){
  </section>
 }
 
+const paymentRows = {
+  withoutAccess:'Оплата без выдачи доступа', period:'Не совпал срок', tariff:'Не совпал тариф',
+  uncertain:'Требуется сверка', historical:'Давняя выдача без подтверждения',
+  other:'Другие отклонения', resolved:'Ранее урегулировано'
+}
+function checkPaymentWindow(v) {
+  const shape=(obj,keys)=>obj && !Array.isArray(obj) && typeof obj==='object' &&
+    Object.keys(obj).length===keys.length && keys.every(k=>Object.prototype.hasOwnProperty.call(obj,k))
+  const fields='schema checkedAt windowDays validUntil complete panelChecked providerChecked methodAvailable total counts'.split(' ')
+  if(!shape(v,fields)||v.schema!==1||!Number.isSafeInteger(v.checkedAt)||v.checkedAt<604801||
+     v.checkedAt>seconds()+60||v.windowDays!==7||v.validUntil!==v.checkedAt+2100||
+     v.methodAvailable!==null||!['complete','panelChecked','providerChecked'].every(k=>typeof v[k]==='boolean')||
+     !Number.isSafeInteger(v.total)||v.total<0||v.total>=1000000||!shape(v.counts,Object.keys(paymentRows))||
+     !Object.values(v.counts).every(n=>Number.isSafeInteger(n)&&n>=0&&n<=50)||
+     Object.keys(paymentRows).reduce((n,k)=>n+(k==='resolved'?0:v.counts[k]),0)!==Math.min(v.total,50)||
+     (v.complete&&(!v.panelChecked||!v.providerChecked||v.total>50)))throw Error('Не удалось сверить ответ')
+  return v
+}
+function PaymentReview() {
+  const {now}=useContext(Summary)
+  const [data,set]=useState(null)
+  const [phase,mark]=useState('loading')
+  const active=useRef(null)
+  const load=useCallback(async()=>{
+    if(!online()){mark('offline');return}
+    if(active.current)return
+    const id={}
+    active.current=id
+    mark('loading')
+    set(null)
+    try{
+      const answer=checkPaymentWindow(await readFresh('paymentReview',null,16000))
+      if(active.current===id&&online()){set(answer);mark('loaded')}
+    }catch{if(active.current===id)mark(online()?'unavailable':'offline')}
+    finally{if(active.current===id)active.current=null}
+  },[])
+  useEffect(()=>{
+    const lost=()=>{active.current=null;set(null);mark('offline')}
+    window.addEventListener('offline',lost)
+    void load()
+    return ()=>{active.current=null;window.removeEventListener('offline',lost)}
+  },[load])
+  const t=Math.max(now,seconds())
+  const fresh=online()&&data&&t>=data.checkedAt&&t<data.validUntil
+  return <section className="stack recoveryList" aria-label="Сверка оплат">
+    <b>Сверка за 7 суток</b>
+    <button className="small" type="button" onClick={load} disabled={!online()||phase==='loading'}>Обновить сверку</button>
+    {data?<><small>{stamp(data.checkedAt)} · {!fresh?'Данные устарели':data.complete?'Проверка полная':'Проверка неполная'}</small>
+      {!fresh&&<small>Показаны прежние сведения. Текущее состояние неизвестно.</small>}
+      {!data.providerChecked&&<small>Платёжный сервис не сверён</small>}
+      {!data.panelChecked&&<small>Выдача в панели не сверена</small>}
+      {data.total>50&&<small>Разобраны первые 50 из {data.total} отклонений.</small>}
+      {!data.total&&<small>{fresh&&data.complete?'Отклонений в окне не обнаружено.':'Отсутствие ошибок не подтверждено.'}</small>}
+      {Object.keys(paymentRows).map(k=>data.counts[k]>0&&<div className="row" key={k}><span>{paymentRows[k]}</span><b>{data.counts[k]}</b></div>)}
+      <small>Доступность способа оплаты отдельно не подтверждена.</small>
+    </>:<small role="status">{phase==='loading'?'Читаю последний отчёт…':phase==='offline'?'Нет сети.':'Отчёт недоступен. Повторите позже.'}</small>}
+    <small>Чтение отчёта не списывает деньги и не меняет доступ.</small>
+  </section>
+}
+
 function Facts({row}) {
   const context = useContext(Summary)
   const {item,state,note,blocked,open,result,history} = row
@@ -265,11 +325,13 @@ function Panel({section,component,facts,operation,read,label,disabled,close}) {
       {page===0 && <>
         {facts && <div className="healthStop"><b>Выбранная запись</b><p>{facts}</p></div>}
         {operation && <small>Операция · {operation}</small>}
+        {component==='payments'&&<button type="button" className="small" onClick={()=>{show(2);setList(true)}}>Сверка оплат</button>
         {component==='backups'&&<button type="button" className="small" onClick={()=>{show(2);setList(true)}}>Проверить копии</button>}
         <Facts row={row}/>
       </>}
       {page===1 && <Guide section={section} component={component} edition={context.edition}/>}
       {page===2 && <>
+        {component==='payments'&&(list?<PaymentReview/>:<button type="button" className="small" onClick={()=>setList(true)}>Сверка оплат</button>)}
         {component==='backups'&&(list?<Catalog/>:<button type="button" className="small" onClick={()=>setList(true)}>Проверить копии</button>)}
         {jump&&<button type="button" className="small" onClick={()=>{
           if(location.hash!==route.current)return
