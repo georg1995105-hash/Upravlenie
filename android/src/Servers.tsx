@@ -1491,7 +1491,7 @@ export function Servers({route}: {route?: string}) {
   if(pendingValue?.enrollmentId===row.id||nativeChoice?.operation==='add'&&nativeChoice.id===row.id)return 'Завершите действие с этой записью.'
   return 'CONTROL пока не подтвердил архивирование этой записи.'
  }
- const refreshAll=()=>{control.refresh();void refresh(true);if(!route&&!document.hidden)window.Device.discoverCollector?.()}
+ const refreshAll=()=>{control.refresh();void refresh(true);if(!route&&!document.hidden)(window.Device as unknown as {refreshCollectorOffer?:()=>void}).refreshCollectorOffer?.()}
  const helperPending=pendingValue&&(!route||
    (pendingValue.operation==='add'&&pendingValue.enrollmentId===route))?pendingValue:null
  return <section className="stack serverScreen" aria-label={heading}>

@@ -182,6 +182,11 @@ def stage_event_fixture(staged):
     job.write_text(source)
 
 if __name__ == "__main__":
+    collector_test=sys.argv[2:]==['--system-pin','--collector']
+    if collector_test:
+        if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('UPRAVLENIE_QA_ARCHIVE')!='1':
+            raise SystemExit('Only the disposable GitHub-hosted credential fixture can test collector consent')
+        sys.argv.pop()
     bridge_test=sys.argv[2:]==['--system-pin','--role','--bridge-epoch']
     if bridge_test:
         if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('UPRAVLENIE_QA_ARCHIVE')!='1':
@@ -282,6 +287,10 @@ if __name__ == "__main__":
         role_handlers='            case "roleOffer":\n            case "roleApprove":\n            case "roleStatus": return roleFixture(op,request,body);\n'
         assert STUB.count('            case "login":')==1
         STUB=(ROOT/'android/tests/synthetic_role.java.txt').read_text()+STUB.replace('            case "login":',role_handlers+'            case "login":')
+    if collector_test:
+        collector_handlers='            case "collectorPilotOffer":\n            case "collectorPilotExecute":\n            case "collectorPilotStatus": return collectorFixture(op,request,body);\n'
+        assert STUB.count('            case "login":')==1
+        STUB=(ROOT/'android/tests/synthetic_collector_pilot.java.txt').read_text()+STUB.replace('            case "login":',collector_handlers+'            case "login":')
     if bridge_test:
         bridge_handlers='            case "fixtureEpochRead":\n            case "fixtureEpochWrite": return fixtureEpochResponse(op,request,body);\n'
         assert STUB.count('            case "login":')==1

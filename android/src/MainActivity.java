@@ -485,7 +485,7 @@ public final class MainActivity extends Activity {
         boolean summary=passport || "healthSummary".equals(msg.optString("op")) || "recoveryCatalog".equals(msg.optString("op")) || "paymentReview".equals(msg.optString("op"));
         boolean nativeRepair=ServiceRepair.reserved(msg.optString("op"))||nativeRole||nativeCollector;
         if(ServiceRepair.EXECUTE.equals(msg.optString("op"))&&repairDispatch.get()==null)throw new NotSent();
-        c.setConnectTimeout(summary?3500:nativeObserver?5000:8000);c.setReadTimeout(summary?6000:nativeObserver?10000:20000);
+        c.setConnectTimeout(summary?3500:nativeObserver||nativeCollector?5000:8000);c.setReadTimeout(summary?6000:nativeObserver||nativeCollector?10000:20000);
         c.setRequestProperty("Content-Type","application/json");
         c.setFixedLengthStreamingMode(body.length);
         ScheduledFuture<?> deadline=null;
@@ -1084,7 +1084,8 @@ public final class MainActivity extends Activity {
         private volatile CollectorPilot.Card offer,showing,challengeCard,approved,last;
         private volatile long offerEpoch=-1L;
         private int credentialCode=-1;
-        private long approvalTime,lastDiscovery;
+        private long approvalTime;
+        private boolean discoveryAttempted;
         private ScrollView sheet;
         private volatile boolean busy;
         private volatile String notice="";
@@ -1101,7 +1102,7 @@ public final class MainActivity extends Activity {
         private void tick(){entryHandler.postDelayed(expire,500);}
         private boolean onTarget(){return (HOME+"#servers").equals(web.getUrl());}
         private boolean blocksOtherMutations(){
-            return busy||showing!=null||challengeCard!=null||approved!=null||prefs().contains(CollectorPilot.PENDING);
+            return showing!=null||challengeCard!=null||approved!=null||prefs().contains(CollectorPilot.PENDING);
         }
         private boolean mutationsClear(){
             try{
@@ -1134,14 +1135,12 @@ public final class MainActivity extends Activity {
                 return view.toString();
             }catch(Exception e){return "!";}
         }
-        private void discover(){
-            if(!onTarget()||busy||showing!=null||challengeCard!=null||approved!=null)return;
+        private void discover(boolean manual){
+            if(!onTarget()||busy||showing!=null||challengeCard!=null||approved!=null||(!manual&&discoveryAttempted))return;
             try{
-                long now=SystemClock.elapsedRealtime();
-                if(lastDiscovery!=0&&now-lastDiscovery<1000)return;
                 if(!hasCredential()||!mutationsClear()||CollectorPilot.Link.load(prefs())!=null)return;
                 if(offer!=null&&offerEpoch==publishedBridgeEpoch&&offer.fresh())return;
-                lastDiscovery=now;offer=null;last=null;busy=true;notice="";changed();
+                discoveryAttempted=true;offer=null;last=null;busy=true;notice="";changed();
                 final long epoch=publishedBridgeEpoch;
                 // The server alone can discover its one staged, admitted plan.
                 // This empty body is a read, not a request to create/queue an update.
@@ -1290,9 +1289,12 @@ public final class MainActivity extends Activity {
         private void post(CollectorPilot.Call call,RepairResponse callback)throws Exception{
             final long epoch=publishedBridgeEpoch;
             if(!bridgeAllowedOnMain(epoch))throw new IOException();
+            boolean read=!CollectorPilot.EXECUTE.equals(call.op);
             final RequestQueuePolicy.Ticket ticket=RequestQueuePolicy.capture(SystemClock.elapsedRealtime(),
-                    RequestQueuePolicy.DEFAULT_MS,epoch,false);
-            queue.execute(()->{
+                    RequestQueuePolicy.DEFAULT_MS,epoch,read);
+            // Discovery and history are optional reads. Keep the existing serial
+            // mutation queue clear; the one-slot reader may refuse them safely.
+            (read?summaryReader:queue).execute(()->{
                 String data=null;executionTicket.set(ticket);collectorDispatch.set(call);
                 try{guardBeforeSend();data=execute(call.payload).toString();}
                 catch(Exception ignored){}finally{collectorDispatch.remove();executionTicket.remove();}
@@ -1439,7 +1441,13 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void discoverCollector(){
             final long epoch=publishedBridgeEpoch;
             if(bridgeAllowed(epoch))runOnUiThread(()->{
-                if(bridgeAllowedOnMain(epoch))collector.discover();
+                if(bridgeAllowedOnMain(epoch))collector.discover(false);
+            });
+        }
+        @JavascriptInterface public void refreshCollectorOffer(){
+            final long epoch=publishedBridgeEpoch;
+            if(bridgeAllowed(epoch))runOnUiThread(()->{
+                if(bridgeAllowedOnMain(epoch))collector.discover(true);
             });
         }
         @JavascriptInterface public void inspectCollector(){

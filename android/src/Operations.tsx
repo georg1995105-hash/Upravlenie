@@ -114,11 +114,13 @@ export function OperationHistory(){
 const collectorStates={UNRESOLVED:'Результат не получен',OFFERED:'Согласие не подтверждено',
  APPROVED:'Согласие принято',STARTED:'Начало зафиксировано',HOLD:'Ожидает сверки',
  PILOT_VERIFIED:'Пилот проверен исторически',ROLLED_BACK:'Откат подтверждён',NOT_SWITCHED:'Переключение не выполнено'}
+type CollectorNativeBridge = {collectorPilotView:()=>string,discoverCollector:()=>void,inspectCollector:()=>void,
+ reconcileCollector:()=>void,closeCollector:()=>void}
 function collectorNative(){
- const d=window.Device
- return typeof d.collectorPilotView==='function'&&typeof d.discoverCollector==='function'&&
+ const d=window.Device as unknown as Partial<CollectorNativeBridge>|undefined
+ return d&&typeof d.collectorPilotView==='function'&&typeof d.discoverCollector==='function'&&
   typeof d.inspectCollector==='function'&&typeof d.reconcileCollector==='function'&&
-  typeof d.closeCollector==='function'?d:null
+  typeof d.closeCollector==='function'?d as CollectorNativeBridge:null
 }
 function collectorView(){
  const d=collectorNative()

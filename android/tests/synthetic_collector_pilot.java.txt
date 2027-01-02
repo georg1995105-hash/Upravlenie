@@ -1,0 +1,78 @@
+    private static final String PILOT_ID="1111111111111111111111111111111111111111111111111111111111111111";
+    private static final String PILOT_HASH="2222222222222222222222222222222222222222222222222222222222222222";
+    private static final String PILOT_EPOCH="owner-epoch-7";
+    private static final String PILOT_FROM="3333333333333333333333333333333333333333333333333333333333333333";
+    private static final String PILOT_TO="4444444444444444444444444444444444444444444444444444444444444444";
+    private static final String PILOT_SOURCE="5555555555555555555555555555555555555555";
+    private static final String PILOT_TARGET="6666666666666666666666666666666666666666666666666666666666666666";
+    private static final String PILOT_SNAPSHOT="7777777777777777777777777777777777777777777777777777777777777777";
+    private static final String PILOT_AUTHORITY="8888888888888888888888888888888888888888888888888888888888888888";
+    private static final String PILOT_RECEIPT="9999999999999999999999999999999999999999999999999999999999999999";
+    private boolean fixturePilotLostReply;
+    private JSONObject pilotCard(String state)throws Exception{
+        long until=prefs().getLong("fixture.pilotUntil",0);
+        if(until<=0)throw new JSONException("missing synthetic offer expiry");
+        boolean terminal="PILOT_VERIFIED".equals(state)||"ROLLED_BACK".equals(state)||"NOT_SWITCHED".equals(state);
+        return new JSONObject().put("operationId",PILOT_ID).put("planHash",PILOT_HASH).put("ownerEpoch",PILOT_EPOCH)
+            .put("authority",PILOT_AUTHORITY).put("sourceRevision",PILOT_SOURCE).put("artifactSha256",PILOT_TO)
+            .put("previousSha256",PILOT_FROM).put("snapshot",PILOT_SNAPSHOT).put("target",PILOT_TARGET)
+            .put("confirmAction",CollectorPilot.ACTION).put("until",until).put("state",state)
+            .put("resultAt",terminal?(Object)CollectorPilot.now():JSONObject.NULL)
+            .put("pilotReceiptSha256",terminal?(Object)PILOT_RECEIPT:JSONObject.NULL)
+            .put("currentHealth",JSONObject.NULL).put("continueAllowed",false);
+    }
+    private JSONObject collectorFixture(String op,JSONObject request,JSONObject body)throws Exception{
+        CollectorPilot.Call call=collectorDispatch.get();
+        if(call==null||!call.matches(request)||!"POST".equals(request.getString("method"))||body==null)
+            throw new JSONException("native collector dispatch only");
+        if(CollectorPilot.OFFER.equals(op)){
+            int n=prefs().getInt("fixture.pilotOffers",0)+1;
+            if(body.length()!=0||CollectorPilot.Link.load(prefs())!=null||
+               !prefs().edit().putInt("fixture.pilotOffers",n).commit()||n>2)
+                throw new JSONException("server-selected offer only");
+            if(n==1){android.util.Log.i("CollectorPilotFixture","OFFER_UNAVAILABLE");throw new IOException("collector route absent");}
+            if(!prefs().edit().putLong("fixture.pilotUntil",CollectorPilot.now()+180).commit())
+                throw new JSONException("fixture expiry");
+            JSONObject card=pilotCard("OFFERED");
+            String raw=card.toString();
+            String[] invalid={raw.substring(0,raw.length()-1)+",\"operationId\":\""+PILOT_ID+"\"}",
+                new JSONObject(raw).put("currentHealth","healthy").toString(),
+                new JSONObject(raw).put("continueAllowed",true).toString(),
+                new JSONObject(raw).put("target","/arbitrary/path").toString(),
+                new JSONObject(raw).put("ownerEpoch","owner-epoch-0").toString(),
+                new JSONObject(raw).put("confirmAction","UPDATE_ALL_SERVERS").toString(),
+                new JSONObject(raw).put("pilotReceiptSha256",PILOT_RECEIPT).toString(),
+                new JSONObject(raw).put("state","PILOT_VERIFIED").toString()};
+            for(String rejected:invalid){
+                boolean passed=false;
+                try{new CollectorPilot.Card(rejected);passed=true;}catch(Exception expected){}
+                if(passed)throw new AssertionError("invalid pilot card accepted");
+            }
+            if(new CollectorPilot.Card(new JSONObject(raw).put("until",CollectorPilot.now()-1).toString()).fresh()||
+               new CollectorPilot.Card(pilotCard("APPROVED").toString()).fresh()||
+               !CollectorPilot.reserved("collectorPilotExecute&retry"))throw new AssertionError("pilot consent bypass");
+            return card;
+        }
+        CollectorPilot.Link link=CollectorPilot.Link.load(prefs());
+        if(link==null||!PILOT_ID.equals(body.getString("operationId"))||!PILOT_HASH.equals(body.getString("planHash"))||
+           !PILOT_EPOCH.equals(body.getString("ownerEpoch"))||!link.matches(new CollectorPilot.Card(pilotCard("OFFERED").toString())))
+            throw new JSONException("exact retained collector identity");
+        if(CollectorPilot.EXECUTE.equals(op)){
+            int n=prefs().getInt("fixture.pilotAttempts",0)+1;
+            if(!prefs().edit().putInt("fixture.pilotAttempts",n).commit()||n!=1||body.length()!=7||
+               !PILOT_AUTHORITY.equals(body.getString("authority"))||!PILOT_SOURCE.equals(body.getString("sourceRevision"))||
+               !PILOT_TO.equals(body.getString("artifactSha256"))||!CollectorPilot.ACTION.equals(body.getString("confirmAction"))||
+               call.card==null||!call.card.fresh())throw new JSONException("single approved pilot");
+            fixturePilotLostReply=true;
+            throw new IOException("intentionally lost collector consent reply");
+        }
+        if(!CollectorPilot.STATUS.equals(op)||body.length()!=3||prefs().getInt("fixture.pilotAttempts",0)!=1||
+           prefs().getInt("fixture.pilotOffers",0)!=2)throw new JSONException("same ID readback only");
+        int queries=prefs().getInt("fixture.pilotQueries",0)+1;
+        if(!prefs().edit().putInt("fixture.pilotQueries",queries).commit())throw new JSONException("fixture query");
+        if(fixturePilotLostReply||queries<2)throw new IOException("collector result not yet available");
+        JSONObject verified=pilotCard("PILOT_VERIFIED");
+        CollectorPilot.Card changed=new CollectorPilot.Card(new JSONObject(verified.toString()).put("target",PILOT_SNAPSHOT).toString());
+        if(link.matches(changed))throw new AssertionError("changed placement accepted");
+        return verified;
+    }
