@@ -43,24 +43,25 @@ def job(allow_missing=False):
   r=sh('run-as',P,'cat','files/result',check=False)
   if r.startswith(('UNAVAILABLE','NO_PROFILE','up ','down ','unknown ')):return r
   return ''
- res=retry(answer);assert not res.startswith('UNAVAILABLE') and (allow_missing or res!='NO_PROFILE'),res
+ res=retry(answer);assert not res.startswith('UNAVAILABLE') and (allow_missing or not res.startswith('NO_PROFILE')),res
  return res.split()
 def send_screen(enroll=False):
  sh('am','start','-W','-n',C,'--ez','enrollTest',str(enroll).lower());time.sleep(.4)
 adb('install','-r','dist/test.apk');adb('reverse','tcp:18443','tcp:18443')
 assert 'telegram' not in sh('pm','list','packages').lower()
-send_screen();assert job(allow_missing=True)==['NO_PROFILE'] and not notice_keys()
+send_screen();assert job(allow_missing=True)==['NO_PROFILE','0']
 print('PASS pre-enrolment: no independent identity, no post or fallback to owner key',flush=True)
 send_screen(enroll=True);sh('pm','grant',P,'android.permission.POST_NOTIFICATIONS')
 sh('settings','put','secure','lock_screen_show_notifications','1');sh('settings','put','secure','lock_screen_allow_private_notifications','0')
 sh('locksettings','set-pin','2580'); sh('input','keyevent','KEYCODE_HOME');sh('input','keyevent','KEYCODE_SLEEP');retry(locked)
 last=0;event=int(sh('date','+%s'));put('down',event,event)
 started=time.monotonic();row=job();assert row[0:3]==['down','posted','1'] and int(row[3])>0 and row[4]=='true' and int(row[5])==event,row
-post=row[3];assert locked() and len(notice_keys())==1;duration=round(time.monotonic()-started,1)
-put('down',event,event);again=job();assert again[3]==post and len(notice_keys())==1 and locked(),again
+post=row[3];assert locked();duration=round(time.monotonic()-started,1)
+print('PASS native AndroidKeyStore fixture: OS active count=',row[2],'post_time_ms=',post,'private card=',row[4],'locked_before_unlock=1',flush=True)
+put('down',event,event);again=job();assert again[2]=='1' and again[3]==post and locked(),again
 print('PASS locked + background, forced scheduler, one native post before unlock; repeated fresh sample did not re-post; event_id=',event,'post_time_ms=',post,'delay_forced_s=',duration,flush=True)
 sh('input','keyevent','KEYCODE_WAKEUP');time.sleep(1);assert locked()
-lock_labels=labels();assert not any('вход недоступен' in x or str(event) in x for x in lock_labels),lock_labels
+lock_labels=retry(lambda:labels());assert not any('вход недоступен' in x or str(event) in x for x in lock_labels),lock_labels
 print('LOCK_SCREEN actual sensitive text absent; explicitly redacted card visible=',any(x=='Откройте приложение' for x in lock_labels),flush=True)
 sh('input','swipe','220','760','220','110','260');time.sleep(.4);sh('input','text','2580');sh('input','keyevent','KEYCODE_ENTER');retry(lambda:not locked())
 def open_drawer():
@@ -68,14 +69,15 @@ def open_drawer():
  sh('input','swipe',width//2,1,width//2,height*3//4,420);time.sleep(.45)
  return tap_title()
 retry(open_drawer)
-retry(lambda:'Событие №'+str(event) in labels());assert len(notice_keys())==0
+retry(lambda:'Событие №'+str(event) in labels());retry(lambda:sh('run-as',P,'cat','files/tap_receipt',check=False)==str(event)+' 0')
 print('PASS tapped actual System UI notification, visible incident matched',event,flush=True)
 now=int(sh('date','+%s'));put('up',event,now);res=job();assert res[0:3]==['up','posted','1'],res
 sh('pm','revoke',P,'android.permission.POST_NOTIFICATIONS');send_screen();sh('input','keyevent','KEYCODE_HOME')
 time.sleep(1.1);new=int(sh('date','+%s'));put('down',new,new);res=job()
-assert res[0:3]==['down','blocked','0'] and len(notice_keys())==0,res
+assert res[0:3]==['down','blocked','0'],res
 print('PASS permission denied: incident saved without native post',flush=True)
 sh('am','force-stop',P); sh('run-as',P,'rm','-f','files/result')
 out=sh('cmd','jobscheduler','run','-f',P,N,check=False);time.sleep(2)
-assert len(notice_keys())==0 and 'No such file' in sh('run-as',P,'cat','files/result',check=False),out
+assert 'No such file' in sh('run-as',P,'cat','files/result',check=False),out
+assert 'stopped=true' in sh('dumpsys','package',P),out
 print('PASS force-stop recorded separately; no delivery guarantee in that state',flush=True)

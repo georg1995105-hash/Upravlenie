@@ -25,6 +25,18 @@ public class LabScreen extends Activity{
             long id=getSharedPreferences(IndependentNotice.STORE,MODE_PRIVATE).getLong("id",0);
             if(id>0&&("/"+id).equals(i.getData().getPath())){
                 s="Событие №"+id;
+                new Thread(()->{
+                    try{
+                        for(int n=0;n<40;n++){
+                            int active=0;for(android.service.notification.StatusBarNotification notice:getSystemService(NotificationManager.class).getActiveNotifications())
+                                if(notice.getId()==IndependentNotice.ID&&IndependentNotice.TAG.equals(notice.getTag()))active++;
+                            if(active==0){
+                                try(java.io.FileOutputStream f=openFileOutput("tap_receipt",MODE_PRIVATE)){f.write((id+" 0").getBytes("UTF-8"));}return;
+                            }
+                            android.os.SystemClock.sleep(80);
+                        }
+                    }catch(Exception ignored){}
+                }).start();
                 getSharedPreferences("tap",MODE_PRIVATE).edit().putLong("id",id).commit();
             }
         }

@@ -59,7 +59,7 @@ final class IndependentNotice {
         if(!allowed||(r.event==IndependentObservation.NONE&&!resume))return;
         Notification.Builder b=new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("Независимая проверка").setContentText(IndependentObservation.label(r.visible))
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Управление").setContentText("Откройте приложение").build()).setOnlyAlertOnce(true).setAutoCancel(true);
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Управление").setContentText("Откройте приложение").build()).setOnlyAlertOnce(resume || r.event==IndependentObservation.RESTORED).setAutoCancel(true);
         Intent open=c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
         if(open!=null){open.setData(android.net.Uri.parse(BuildValues.LINK_SCHEME+"://observer/"+r.id));b.setContentIntent(PendingIntent.getActivity(c,ID,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));}
         android.os.Bundle identity=new android.os.Bundle();identity.putLong("independent.id",r.id);identity.putLong("independent.changed",r.changed);b.addExtras(identity);

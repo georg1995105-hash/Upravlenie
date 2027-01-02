@@ -22,7 +22,7 @@ public final class Lab extends android.app.job.JobService {
                     if(primary.isConnected())throw new AssertionError("primary unexpectedly reachable");
                 }
                 IndependentObservation.Peer p=IndependentProfile.approved(this);
-                if(p==null){record("NO_PROFILE");return;}
+                if(p==null){record("NO_PROFILE "+getSystemService(NotificationManager.class).getActiveNotifications().length);return;}
                 String body=IndependentObservation.read(p);
                 IndependentNotice.apply(this,body,System.currentTimeMillis()/1000);
                 String state=getSharedPreferences(IndependentNotice.STORE,MODE_PRIVATE).getString("visible","unknown");

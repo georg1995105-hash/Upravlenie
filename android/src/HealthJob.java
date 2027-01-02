@@ -74,7 +74,11 @@ public final class HealthJob extends JobService {
             }
             ActivityManager activity=c.getSystemService(ActivityManager.class);
             PowerManager power=c.getSystemService(PowerManager.class);
-            return state.put("observer",IndependentNotice.view(c)).put("permission",permission(c))
+            try{
+                JSONObject observed=IndependentNotice.view(c);
+                if(observed.optLong("at")>0)state.put("observer",observed);
+            }catch(RuntimeException ignored){} // The optional observer cannot break the ordinary event view.
+            return state.put("permission",permission(c))
                 .put("scheduled",c.getSystemService(JobScheduler.class).getPendingJob(JOB)!=null)
                 .put("restricted",Build.VERSION.SDK_INT>=28&&activity.isBackgroundRestricted())
                 .put("saving",power.isPowerSaveMode()).put("idle",power.isDeviceIdleMode())
@@ -192,10 +196,7 @@ public final class HealthJob extends JobService {
             if(!current())return;
             try {
                 IndependentObservation.Peer p=IndependentProfile.approved(app);
-                if(p==null){
-                    synchronized(LOCK){if(current()&&app.getSharedPreferences(IndependentNotice.STORE,Context.MODE_PRIVATE).contains("at"))IndependentNotice.clear(app);}
-                    return;
-                }
+                if(p==null)return; // A temporarily unavailable keystore is not an authoritative revocation.
                 String body;
                 try{body=IndependentObservation.read(p);}
                 catch(IndependentObservation.AccessGone removed){
