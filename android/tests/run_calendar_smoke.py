@@ -65,7 +65,15 @@ def main():
     need(adb('get-state')=='device' and adb('shell','getprop','ro.kernel.qemu')=='1'
          and adb('shell','getprop','sys.boot_completed')=='1','existing booted disposable emulator')
     need(int(adb('shell','getprop','ro.build.version.sdk'))>=33,'notification permission API 33+ required')
-    need(adb('shell','cmd','user','is-user-unlocked','0')=='true','unlocked user 0 required')
+    # Same authoritative AOSP user0 formats used by the earlier reminder
+    # boot harness; never confuse another unlocked Android user with user0.
+    try:user_state=adb('shell','cmd','user','is-user-unlocked','0').strip().lower()
+    except sp.CalledProcessError:user_state=''
+    unlocked=user_state=='true' or re.fullmatch(r'user (?:#)?0 (?:is )?unlocked',user_state) is not None
+    if not unlocked and user_state!='false' and 'not unlocked' not in user_state:
+        dump=adb('shell','dumpsys','user',timeout=10)
+        unlocked=bool(re.search(r'(?:\b0\s*=\s*RUNNING_UNLOCKED\b|\bUser #0[^\n]*RUNNING_UNLOCKED\b|UserState\{0[^\n]*RUNNING_UNLOCKED\b|UserInfo\{0:[^\n]*\n(?:[^\n]*\n){0,18}?\s*State\s*[:=]\s*RUNNING_UNLOCKED\b)',dump,re.I))
+    need(unlocked,'unlocked user 0 required')
     def installed():
         p=sp.run([str(sdk/'platform-tools'/'adb'),'-s',serial,'shell','pm','path',PACKAGE],
                  capture_output=True,text=True,timeout=10)
