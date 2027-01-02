@@ -1,135 +1,133 @@
-name: Servers reconnect UI (manual candidate)
+name: Exact Management 1.1.27 public acceptance
 on:
-  pull_request:
-    branches: [android]
-    paths:
-      - 'android/AndroidManifest.xml'
-      - 'android/src/Servers.tsx'
-      - 'android/src/request.ts'
-      - 'android/src/MainActivity.java'
-      - 'android/tests/*network*.py'
-      - 'android/tests/run_reconnect_ui.py'
-      - 'android/tests/run_browser_repair.py'
-      - '.github/workflows/reconnect-ui.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  offline-reconnect:
+  health:
+    if: github.repository == 'georg1995105-hash/Upravlenie' && github.event.repository.private == false && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 27
+    env:
+      UPRAVLENIE_QA_ARCHIVE: '1'
+      SOURCE_SHA: f947a5469e8a09b52ff546534d6396c15459c2c6
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Build shipped UI with locked project dependencies
+      - name: Confirm exact product and QA-only additions
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          npm --prefix management ci --ignore-scripts --no-audit --no-fund
-          python3 -IB android/tests/test_build_profiles.py
-          bash android/build.sh --bundle-only
-      - name: Exercise screen using a local native-bridge fixture (no production access)
+          test "$GITHUB_REF" = 'refs/heads/candidate/dot-127-final-qa2-20270102'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/reconnect-ui.yml android/tests/run_network_topology_ui.py)"
+          sha256sum -- android/tests/run_network_topology_ui.py
+          cp android/tests/run_network_topology_ui.py "$RUNNER_TEMP/network-ui.py"
+          git switch --detach "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = '6abe6be51e81c13dd79ed5683abba8657d2707f6'
+          git cat-file -e a2090b12a8998fbcb0ed00abd75ba218b2d3097f^{commit}
+          git cat-file -e c39d0c544188cb56a95e37c535e9429cde40dfe5^{commit}
+          mkdir -p "$RUNNER_TEMP/health-proof/bundle"
+          printf '%s\n' "$SOURCE_SHA" > "$RUNNER_TEMP/health-proof/source.txt"
+      - name: Check client contracts and changed native boundaries
         run: |
           set -euo pipefail
+          proof="$RUNNER_TEMP/health-proof"
+          python3 -IB android/tests/test_build_profiles.py 2>&1 | tee "$proof/profile-tests.txt"
+          node --test android/tests/*.test.mjs | tee "$proof/source-tests.txt"
+          classes="$RUNNER_TEMP/policy"
+          mkdir -p "$classes"
+          javac --release 8 -encoding UTF-8 -d "$classes" android/src/{EntryVisibilityPolicy,RequestQueuePolicy,RentalDates}.java android/tests/{EntryVisibilityPolicyTest,RequestQueuePolicyTest,RentalDatesTest}.java
+          for name in EntryVisibilityPolicyTest RequestQueuePolicyTest RentalDatesTest; do
+            java -cp "$classes" "pro.veor.upravlenie.$name"
+          done | tee "$proof/policy-tests.txt"
+          for test in test_bridge_delivery_source.py test_collector_admission_source.py test_collector_bounded_read_source.py; do
+            python3 -IB "android/tests/$test"
+          done | tee "$proof/native-source-tests.txt"
+      - name: Prove deterministic exact product bundle and topology UI
+        run: |
+          set -euo pipefail
+          npm --prefix management ci --ignore-scripts --no-audit --no-fund
+          bash android/build.sh --bundle-only
+          proof="$RUNNER_TEMP/health-proof/bundle"
+          source_tree="$(git write-tree)"
+          test "$source_tree" = "$(git rev-parse "$SOURCE_SHA^{tree}")"
+          git diff --quiet "$SOURCE_SHA" --
+          printf '%s\n' "$SOURCE_SHA" > "$proof/source.txt"
+          printf '%s\n' "$source_tree" > "$proof/tree.txt"
+          sha256sum -- android/build.sh android/src/build_profile.py management/package-lock.json android/AndroidManifest.xml | tee "$proof/source-inputs.sha256"
+          find android/src -maxdepth 1 -name '*.java' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum -- > "$proof/native-inputs.sha256"
+          (
+            cd dist/assets
+            test -z "$(find . -type l -print -quit)"
+            for file in app.js app.css index.html Onest-LICENSE.txt; do test -s "$file"; done
+            sha256sum -- app.js app.css index.html Onest-LICENSE.txt | tee "$proof/required.sha256"
+            find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum -- | tee "$proof/all.sha256"
+            sha256sum --check --strict "$proof/required.sha256"
+            sha256sum --check --strict "$proof/all.sha256"
+          )
+          printf 'EXACT_PUBLIC_CANDIDATE_TREE_PASS %s %s\n' "$SOURCE_SHA" "$source_tree"
           python3 -m venv "$RUNNER_TEMP/qa-python"
           "$RUNNER_TEMP/qa-python/bin/pip" -q install playwright==1.56.0
-          export CHROME_BIN="$(command -v google-chrome)"
-          test -x "$CHROME_BIN"
-          "$RUNNER_TEMP/qa-python/bin/python" android/tests/run_reconnect_ui.py dist/assets
-          "$RUNNER_TEMP/qa-python/bin/python" android/tests/run_browser_repair.py dist/assets "$CHROME_BIN"
-      - name: Record redistributable UI component (not an APK)
-        shell: bash
+          "$RUNNER_TEMP/qa-python/bin/python" -IB "$RUNNER_TEMP/network-ui.py" --js dist/assets/app.js --css dist/assets/app.css --chrome "$(command -v google-chrome)" --screenshot "$RUNNER_TEMP/health-proof/topology.png" | tee "$RUNNER_TEMP/health-proof/topology-ui.txt"
+      - name: Build once and verify isolated Android 1.1.27 fixture
         run: |
           set -euo pipefail
-          cd dist/assets
-          git rev-parse HEAD > SOURCE_COMMIT.txt
-          sha256sum index.html app.js app.css Onest-LICENSE.txt > SHA256SUMS
-          printf '%s\n' 'Public UI only, without private configuration or signature. Not an APK or an installable update.' > CONTENTS.txt
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Upravlenie-1.1.17-public-ui-only
-          path: dist/assets
-          if-no-files-found: error
-          retention-days: 30
-  android-real-network:
-    if: github.repository == 'georg1995105-hash/Upravlenie'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Install Android 17 emulator inputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$sdkmanager"
-          "$sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
-          npm --prefix management ci --ignore-scripts --no-audit --no-fund
-      - name: Build and verify offline fixture identity
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -IB android/tests/test_build_profiles.py
-          python3 -IB android/tests/build_network_fixture.py "$RUNNER_TEMP/upravlenie-fixture"
-          apk="$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk"
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/upravlenie-badging"
-          grep -q "^package: name='pro.veor.upravlenie.fixture'" "$RUNNER_TEMP/upravlenie-badging"
-          "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/upravlenie-permissions"
-          python3 - "$RUNNER_TEMP/upravlenie-permissions" <<'PY'
-          from pathlib import Path
-          import re, sys
-          perms=set(re.findall(r"^uses-permission: name='([^']+)'",Path(sys.argv[1]).read_text(),re.M))
-          assert perms=={'android.permission.INTERNET','android.permission.ACCESS_NETWORK_STATE'},perms
-          PY
-          "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/upravlenie-signer"
-          grep -qx 'Signer #1 certificate DN: CN=Upravlenie offline fixture' "$RUNNER_TEMP/upravlenie-signer"
-      - name: Toggle the actual Android 17 default network on the shipped Servers screen
-        shell: bash
-        run: |
-          set -euo pipefail
-          proof="$RUNNER_TEMP/upravlenie-proof"
-          mkdir -p "$proof"
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/upravlenie-avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
-          printf 'no\n' | "$avdmanager" create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;default;x86_64' --device pixel_6
           test -c /dev/kvm
-          sudo chmod a+rw /dev/kvm
-          mkdir -p "$HOME/.android"
-          chmod 700 "$HOME/.android"
-          export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          adb="$ANDROID_HOME/platform-tools/adb"
-          "$adb" keygen "$HOME/.android/adbkey"
-          "$adb" start-server
-          export ANDROID_SERIAL=emulator-5554
-          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -memory 3072 -no-snapshot -no-boot-anim \
-            -no-window -no-audio -no-metrics -gpu software > "$proof/emulator.log" 2>&1 &
-          emulator_pid=$!
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
-          if ! timeout 180 "$adb" wait-for-device; then
-            "$adb" devices -l >&2
-            exit 1
-          fi
-          export QA_ADB="$adb"
-          timeout 240 bash -c 'until "$QA_ADB" shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 3; done'
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          echo HOSTED_KVM_READY
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          timeout 420 "$sdk/sdkmanager" emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64'
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          python3 -IB android/tests/build_emulator_fixture.py "$RUNNER_TEMP/qa-apk" --system-pin --collector
+          apk="$RUNNER_TEMP/qa-apk/Upravlenie-fixture.apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep -Fq "package: name='pro.veor.upravlenie.fixture' versionCode='31' versionName='1.1.27'" "$RUNNER_TEMP/badging"
+          grep -Fq "launchable-activity: name='pro.veor.upravlenie.MainActivity'" "$RUNNER_TEMP/badging"
+          "$tools/aapt" dump permissions "$apk" > "$RUNNER_TEMP/permissions"
+          if grep -q '^uses-permission' "$RUNNER_TEMP/permissions"; then exit 1; fi
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/signer"
+          grep -qx 'Number of signers: 1' "$RUNNER_TEMP/signer"
+          grep -qx 'Signer #1 certificate DN: CN=Upravlenie offline fixture' "$RUNNER_TEMP/signer"
+          sha256sum "$apk" | tee "$RUNNER_TEMP/health-proof/fixture.sha256"
+          python3 -IB - "$apk" dist/assets <<'PY'
+          from pathlib import Path
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for name in ('app.js','app.css','index.html','Onest-LICENSE.txt'):
+                  assert z.read('assets/'+name)==(Path(sys.argv[2])/name).read_bytes(),name
+          print('FIXTURE_EXACT_PRODUCT_BUNDLE_PASS')
+          PY
+      - name: Actual Android 17 fixed collector consent and cold readback
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/health-avd"
+          mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name HealthPhone --package 'system-images;android-37.0;default;x86_64' --device pixel_6
+          export PATH="$ANDROID_HOME/platform-tools:$PATH" ANDROID_SERIAL=emulator-5554
+          "$ANDROID_HOME/emulator/emulator" -avd HealthPhone -port 5554 -accel on -memory 3072 -no-snapshot -no-boot-anim -no-window -no-audio -no-metrics -gpu software > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          guest=$!
+          trap 'kill "$guest" 2>/dev/null || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 3; done'
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
-          adb shell settings put secure show_ime_with_hard_keyboard 1
-          adb shell settings put global window_animation_scale 0
-          adb shell settings put global transition_animation_scale 0
-          adb shell settings put global animator_duration_scale 0
-          python3 -IB android/tests/run_real_network.py "$RUNNER_TEMP/upravlenie-fixture/Upravlenie-fixture.apk" "$proof"
-      - name: Preserve emulator evidence
-        if: always()
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb shell settings put global "$setting" 0
+          done
+          python3 -IB -u android/tests/run_collector_android.py "$RUNNER_TEMP/qa-apk/Upravlenie-fixture.apk" | tee "$RUNNER_TEMP/health-proof/collector-android.txt"
+          adb exec-out screencap -p > "$RUNNER_TEMP/health-proof/collector-final.png"
+      - name: Keep only compact synthetic evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Upravlenie-Android17-network-evidence
-          path: ${{ runner.temp }}/upravlenie-proof
-          if-no-files-found: ignore
+          name: Android-health-proof
+          path: ${{ runner.temp }}/health-proof
+          if-no-files-found: error
+          retention-days: 1
