@@ -16,6 +16,7 @@ new=(root/path).read_text()
 assert '                    }else answer(id,reply);' in old
 assert '                    answerReceived(id,reply,ticket,boundedRead,passport,availability,knownNotSent);' in new
 assert '                    }else answer(id,reply);' not in new
+assert new.index('if(nativeRole||nativeCollector||topology)throw new NotSent();') < new.index('KeyPairGenerator gen=KeyPairGenerator.getInstance')
 def methods(source):
     start=source.index('        private void answer(int id,String reply) {')
     end=source.index('        @JavascriptInterface public void request(int id,String value){',start)

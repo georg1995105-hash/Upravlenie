@@ -1,0 +1,37 @@
+.networkTopology.card{min-width:0;gap:12px;overflow-wrap:anywhere}
+.ntHeading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.ntHeading h2{margin:0;font-size:17px;line-height:1.3;color:var(--fg)}
+.ntHeading .ntRefresh{min-height:44px;min-width:44px;white-space:normal;flex-shrink:0}
+.ntNotice{display:grid;gap:4px;padding:10px 11px;background:var(--wash);border:1px solid var(--line);border-radius:14px;color:var(--fg)}
+.ntNotice b{font-size:14px;line-height:1.35}.ntNotice small,.ntEmpty{margin:0;color:var(--quiet);font-size:12px;line-height:1.4}
+.ntSources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;min-width:0}
+.ntSource{display:grid;gap:4px;align-content:start;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+.ntSource strong{font-size:13px;font-weight:650;line-height:1.35;color:var(--fg)}
+.ntSource small,.ntSource span{font-size:11px;line-height:1.35;color:var(--quiet)}
+.ntRoles,.ntSshList{list-style:none;padding:0;margin:0;min-width:0;display:grid;gap:0}
+.ntRole{display:grid;gap:6px;padding:9px 0;border-top:1px solid var(--line);min-width:0}
+.ntRoleHead,.ntRoleName{display:flex;align-items:baseline;gap:7px;min-width:0;flex-wrap:wrap}
+.ntRoleHead{justify-content:space-between}
+.ntRoleName b{min-width:26px;font-size:14px;color:var(--fg)}
+.ntRoleName small,.ntPhase{color:var(--quiet);font-size:11px;line-height:1.3}
+.ntConflict{font-size:11px;font-weight:650;color:#ffbdb2;border:1px solid currentColor;border-radius:8px;padding:2px 6px}
+.ntChecks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+.ntCheck{display:grid;align-content:start;gap:3px;min-width:0;border-left:2px solid var(--line);padding-left:8px}
+.ntCheck small,.ntSites{font-size:11px;line-height:1.35;color:var(--quiet)}
+.ntState{font-size:12px;line-height:1.35;font-weight:650;color:var(--quiet)}
+.ntState.ok{color:var(--accent)}.ntState.conflict{color:#ffbdb2}
+.ntSites{display:grid;gap:2px}
+.ntSsh{border:1px solid var(--line);border-radius:14px;padding:0 10px 6px;min-width:0;background:var(--panel)}
+.ntSsh summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;font-size:13px;font-weight:650;color:var(--fg);list-style:none}
+.ntSsh summary::-webkit-details-marker{display:none}
+.ntSsh summary::before{content:'›';color:var(--accent);font-size:18px;line-height:1}
+.ntSsh[open] summary::before{content:'⌄'}
+.ntSsh summary span{flex:1;min-width:0}
+.ntSsh summary small,.ntSsh small,.ntSsh p{color:var(--quiet);font-size:11px;line-height:1.35}
+.ntSsh p{margin:0 0 6px}
+.ntSshList li{border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;min-width:0;padding:8px 0}
+.ntSshList li>div{display:grid;gap:3px;min-width:0}
+.ntSshList li b{font-size:13px;color:var(--fg)}
+.ntSshMeta{text-align:right}
+.ntSsh summary:focus-visible,.ntHeading button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:355px){.ntSources{gap:5px}.ntSource{padding:7px}.ntChecks{gap:5px}.ntCheck{padding-left:5px}.ntSshList li{flex-wrap:wrap}.ntSshMeta{text-align:left}}

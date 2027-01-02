@@ -29,8 +29,8 @@ class BuildProfiles(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(),(self.out/"AndroidManifest.xml").read_bytes())
         m=ET.fromstring(self.read("AndroidManifest.xml"))
         self.assertEqual(m.get("package"),build.RELEASE_ID)
-        self.assertEqual(m.get(A+"versionName"),"1.1.26")
-        self.assertEqual(m.get(A+"versionCode"),"30")
+        self.assertEqual(m.get(A+"versionName"),"1.1.27")
+        self.assertEqual(m.get(A+"versionCode"),"31")
         names={el.get(A+"name") for el in m.findall("uses-permission")}
         self.assertIn("android.permission.ACCESS_NETWORK_STATE",names)
         self.assertEqual(names,{"android.permission."+n for n in ("USE_BIOMETRIC","INTERNET",

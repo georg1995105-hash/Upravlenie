@@ -1,6 +1,7 @@
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react'
 import {Bell, ChevronDown, ChevronLeft, ChevronRight, RefreshCw, X} from 'lucide-react'
 import {readFresh} from './request'
+import {NetworkTopology} from './NetworkTopology'
 import {age, confidence, draft, mergeSummary, present, states} from './healthSummary.mjs'
 import {functions, guideEdition, sections, versionName} from './helpGuide.mjs'
 import {catalog, grade, gaps, roles, sites, sources} from './catalog.mjs'
@@ -551,6 +552,51 @@ export function HealthSummary({detail=false}) {
   </section>
 }
 
+// Network evidence belongs to an explicitly opened diagnostics section. No
+ // requests on mount, timer, foreground return or owner-session change.
+function NetworkEvidence() {
+  const [opened,open]=useState(false), [busy,mark]=useState(false), [value,setValue]=useState(null)
+  const ticket=useRef(null), visible=useRef(false)
+  const reset=useCallback(()=>{
+    ticket.current=null; visible.current=false; mark(false); setValue(null); open(false)
+  },[])
+  useEffect(()=>{
+    const events=['offline','pagehide','entryLockChanged','serviceAccessLost','hashchange']
+    for(const ev of events)window.addEventListener(ev,reset)
+    const hide=()=>{if(document.hidden)reset()}
+    document.addEventListener('visibilitychange',hide)
+    return ()=>{
+      ticket.current=null; visible.current=false
+      for(const ev of events)window.removeEventListener(ev,reset)
+      document.removeEventListener('visibilitychange',hide)
+    }
+  },[reset])
+  const read=async()=>{
+    if(!visible.current||ticket.current||!online())return
+    const id={route:location.hash}
+    const current=()=>ticket.current===id&&visible.current&&online()&&location.hash===id.route
+    ticket.current=id; mark(true); setValue(null)
+    try{
+      const answer=await readFresh('networkTopology',null,18000,current)
+      if(current())setValue(answer)
+    }catch{if(current())setValue(null)}
+    finally{if(ticket.current===id){ticket.current=null;mark(false)}}
+  }
+  const toggle=()=>{
+    if(visible.current){reset();return}
+    if(!online())return
+    visible.current=true;open(true);void read()
+  }
+  return <>
+    <section className="card healthCard summaryBar">
+      <button className="healthToggle" type="button" aria-expanded={opened} disabled={!opened&&!online()} onClick={toggle}>
+        <b>{opened?'Свернуть сведения о сети':'Сеть и DNS'}</b><ChevronDown size={17} aria-hidden="true"/>
+      </button>
+    </section>
+    {opened&&<NetworkTopology active value={value} busy={busy} disabled={!online()} onRefresh={read}/>}
+  </>
+}
+
 export function Diagnostics({page='',history}) {
   const {now}=useContext(Summary)
   return <>
@@ -565,6 +611,6 @@ export function Diagnostics({page='',history}) {
     {page==='history'?history:page==='events'?
       <section className="card healthCard eventPage" aria-label="События">
         <ServiceEvents expanded now={now}/>
-      </section>:<HealthSummary detail/>}
+      </section>:<><HealthSummary detail/><NetworkEvidence/></>}
   </>
 }

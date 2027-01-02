@@ -483,7 +483,7 @@ public final class MainActivity extends Activity {
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         if(nativeObserver&&(!IndependentEnrollment.exact(msg.optString("op"))||!Boolean.TRUE.equals(observerEnrollmentDispatch.get())||!ks.isKeyEntry(ALIAS)))throw new NotSent();
         if(!ks.containsAlias(ALIAS)){
-            if(nativeRole||nativeCollector)throw new NotSent();
+            if(nativeRole||nativeCollector||topology)throw new NotSent();
             KeyPairGenerator gen=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
             gen.initialize(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_SIGN).setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256).build());
             gen.generateKeyPair();
