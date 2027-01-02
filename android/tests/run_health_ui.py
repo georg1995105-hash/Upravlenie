@@ -6,7 +6,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
-assets, chrome, evidence = map(Path, sys.argv[1:])
+assets, chrome, evidence = map(Path, sys.argv[1:4])
+assert sys.argv[4:] in ([], ['--pending-help-only'])
 evidence.mkdir(parents=True, exist_ok=True)
 def forecast_sample():
     today=datetime.now(timezone(timedelta(hours=3))).date()
@@ -577,9 +578,94 @@ def exercise(browser, width):
             print('Page errors',errors)
         page.close()
 
+
+def pending_exercise(browser):
+    page = browser.new_page(viewport={'width': 360, 'height': 850})
+    page.set_default_timeout(10000)
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.route('**/*', lambda route: route.abort())
+    page.set_content('<meta charset="utf-8"><div id="root"></div>')
+    page.add_style_tag(path=assets/'app.css')
+    page.evaluate(BRIDGE)
+    page.evaluate(r"""
+() => {
+  const pending = {schema:1, operation:'detach', confirmAction:'DETACH_CONTROL_REGISTRATION_ONLY',
+    planHash:'a'.repeat(64), nonce:'d'.repeat(32), alias:'sample-test', address:'192.0.2.33', port:22,
+    rosterRevision:'c'.repeat(64), enrollmentId:'', serverId:'b'.repeat(64), outcome:'UNKNOWN'}
+  let saved=JSON.stringify(pending)
+  window.Device.controlRegistryPending=()=>saved
+  window.Device.saveControlRegistryPending=v=>{saved=v;return true}
+  window.Device.clearControlRegistryPending=()=>{throw Error('unexpected clear of an unresolved receipt')}
+  const original=window.Device.request
+  window.Device.request=function(id,raw){
+    const value=JSON.parse(raw)
+    if(value.op!=='controlServerStatus'){
+      if(value.op==='controlServerCommit')throw Error('unexpected repeat of registration')
+      return original.call(this,id,raw)
+    }
+    window.calls.push({op:value.op,method:value.method,body:value.body})
+    setTimeout(()=>window.answer(id,JSON.stringify({status:'HOLD'})),0)
+  }
+  location.hash='servers'
+}
+""")
+    page.add_script_tag(path=assets/'app.js')
+    sheet = page.get_by_role('dialog', name='Помощник')
+    pending = page.get_by_role('region',name='Незавершённая проверка операции CONTROL')
+    status_calls = lambda: page.evaluate("calls.filter(r=>r.op==='controlServerStatus')")
+    expected={'op':'controlServerStatus','method':'POST','body':{'planHash':'a'*64,'nonce':'d'*32}}
+    def open_help():
+        button(page,'Помощник').click()
+        expect(sheet).to_be_visible()
+        button(sheet,'Выполнить').click()
+    def close_help():
+        button(sheet,'Закрыть помощника').click()
+        expect(sheet).to_have_count(0)
+    try:
+        # Wait for the existing one-time mount reconciliation. It stays HOLD.
+        expect(pending).to_contain_text('CONTROL остановил операцию')
+        expect(button(pending,'Проверить состояние')).to_be_enabled()
+        assert status_calls()==[expected],status_calls()
+        open_help()
+        button(sheet,'Сверить сохранённую операцию').click()
+        expect(sheet).to_have_count(0)
+        page.wait_for_function("calls.filter(r=>r.op==='controlServerStatus').length===2")
+        expect(button(pending,'Проверить состояние')).to_be_enabled()
+        expect(pending).to_contain_text('Повтор записи не выполняется')
+        assert status_calls()==[expected,expected],status_calls()
+        # The same operation must not be inferred for a different server.
+        open_help()
+        page.evaluate("location.hash='servers/sample'")
+        expect(sheet).to_have_count(0)
+        expect(page.get_by_text('Демо',exact=False).first).to_be_visible()
+        open_help()
+        expect(button(sheet,'Сверить сохранённую операцию')).to_have_count(0)
+        expect(button(sheet,'Обновить статус')).to_be_visible()
+        close_help()
+        # Offline, no action is deferred, even when the saved receipt is selected.
+        before_offline=status_calls()
+        page.context.set_offline(True)
+        page.evaluate("location.hash='servers'")
+        open_help()
+        expect(sheet).to_contain_text('Нет сети. Действие не будет отложено.')
+        expect(button(sheet,'Сверить сохранённую операцию')).to_be_disabled()
+        close_help()
+        assert status_calls()==before_offline,status_calls()
+        assert not page.evaluate("calls.some(x=>x.op==='controlServerCommit')")
+        assert not errors, errors
+    finally:
+        if sys.exc_info()[0]:
+            page.screenshot(path=evidence/'web-helper-pending-failed.png')
+            print('Page errors',errors)
+        page.close()
+    print('Contextual helper: exact saved status, HOLD receipt, no commit, route and offline fencing passed')
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=str(chrome))
-    for width in (320, 412):
-        exercise(browser,width)
+    if not sys.argv[4:]:
+        for width in (320, 412):
+            exercise(browser,width)
+        print('Synthetic summary, offline guide, draft, selected object and read-only action passed')
+    pending_exercise(browser)
     browser.close()
-    print('Synthetic summary, offline guide, draft, selected object and read-only action passed')

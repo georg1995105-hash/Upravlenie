@@ -1379,9 +1379,12 @@ export function Servers({route}: {route?: string}) {
    if(mounted.current)setBusy(false)
   }
  }
- async function checkNativePending(){
+ async function checkNativePending(expected?:ControlPending){
   const pending=pendingControl.current
-  if(!pending||mutation.current||navigator.onLine===false||document.hidden)return
+  // The dialog delegates only the exact receipt selected in this render,
+  // never whichever operation happens to be present when an old handler runs.
+  if(!mounted.current||!pending||(expected!==undefined&&pending!==expected)||
+     mutation.current||navigator.onLine===false||document.hidden)return
   mutation.current=true;interruptedMutation.current=false;setBusy(true);setRegistryNotice('')
   try{
    if(pending.outcome==='COMMITTED'||pending.outcome==='ROLLED_BACK')await verifyNativeReadback(pending)
@@ -1441,22 +1444,26 @@ export function Servers({route}: {route?: string}) {
   return 'CONTROL пока не подтвердил архивирование этой записи.'
  }
  const refreshAll=()=>{control.refresh();void refresh(true)}
+ const helperPending=pendingValue&&(!route||
+   (pendingValue.operation==='add'&&pendingValue.enrollmentId===route))?pendingValue:null
  return <section className="stack serverScreen" aria-label={heading}>
   <header className={'serverHeader'+(!route&&canAdd?' hasAdd':'')}>
    <a className="small serverBack" href={route?'#servers':'#home'} aria-label="Назад"><ChevronLeft size={22}/></a>
    <h1 className="page-title">{heading}</h1>
    {!route&&canAdd&&<a className="small serverEntry" href="#servers/new" aria-label="Подготовить VPS"><Plus size={16} aria-hidden="true"/><span className="serverAddLong">Подготовить</span><span className="serverAddShort">VPS</span></a>}
   </header>
-  <SectionHelp key={JSON.stringify([route,nativeChoice?.id,pendingValue?.enrollmentId])}
+  <SectionHelp key={JSON.stringify([route,nativeChoice?.id,helperPending?.planHash,helperPending?.nonce,helperPending?.outcome])}
     section={route==='new'?'newServer':'servers'}
     facts={item ? ((stale||offline?'Сохранённая запись. ':'Запись подготовки. ')+
       (Object.prototype.hasOwnProperty.call(labels,item.state)||blocked(item)?statusLabel(item):'Состояние неизвестно')+
       (recordPresentation(item,nowSec).at?' · '+age(item.updatedAt):' · время неизвестно')) :
       route==='new'?'Форма подготовки сервера.':route?'Выбранная запись недоступна.':'Реестр и история подготовки проверяются отдельно.'}
-    operation={pendingState.invalid?'Нет подтверждения предыдущего действия.':pendingValue?'Сверьте незавершённое действие с регистрацией.':
+    operation={pendingState.invalid?'Нет подтверждения предыдущего действия.':helperPending?'Сверьте незавершённое действие с регистрацией.':
+      pendingValue?'Другая запись имеет незавершённую операцию. Откройте список серверов для её сверки.':
       busy?'Выполняется действие.':item&&archivePending.has(item.id)?'Архивирование пока не подтверждено.':
       nativeChoice?'Открыта проверка регистрации.':stale||offline?'Свежий статус не получен.':loading?'Обновление статуса.':'Последний ответ получен.'}
-    read={refreshAll} label="Обновить статус" disabled={busy||loading||control.loading||offline}/>
+    read={helperPending?()=>void checkNativePending(helperPending):refreshAll}
+    label={helperPending?'Сверить сохранённую операцию':'Обновить статус'} disabled={busy||loading||control.loading||offline}/>
   {!route&&<RepairSummary/>}
   <ControlSummary control={control} disabled={busy||loading||control.loading||offline} refresh={refreshAll} showPassport={!route}/>
   {unavailable&&<p className="error" role="alert">Подготовка VPS: {unavailable} {currentSnapshot&&'Показаны сохранённые записи подготовки.'}</p>}
