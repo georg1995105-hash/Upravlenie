@@ -384,7 +384,7 @@ function ServiceEvents({expanded,now}) {
   }
   return <div className="serviceEvents" ref={panel}>
     <button className="row eventToggle" type="button" aria-expanded={opened} onClick={()=>{select('');open(!opened)}}>
-      <b>События сервисов{unread?' · '+unread:''}</b><ChevronDown size={16}/>
+      <b>{'События сервисов'+(unread?' · '+unread:'')}</b><ChevronDown size={16}/>
     </button>
     <small role="status">{[note,deliveryHint,'Доступно при открытии.'].filter(Boolean).join(' ')}</small>
     {opened && <div className="eventList">
@@ -404,7 +404,7 @@ function ServiceEvents({expanded,now}) {
       {target && !rows.some(row=>String(row.seq)===target) && <small>Событие отсутствует в последних записях.</small>}
       {!rows.length && <small>Сохранённых событий нет.</small>}
       {rows.map(row=><div key={row.seq} className="eventItem" aria-current={String(row.seq)===target?'true':undefined}>
-        <b>{functions[row.key][0]} · {eventKinds[row.kind]}</b>
+        <b>{functions[row.key][0]+' · '+eventKinds[row.kind]}</b>
         <small>Подтверждено · {stamp(row.confirmedAt)}</small>
         <small>{row.background?'В фоне':'При открытии'} · {stamp(row.receivedAt)}</small>
         <small>{deliveries[row.delivery]}{row.postedAt && row.postedAt>=row.confirmedAt ?
