@@ -23,6 +23,8 @@ const count = v => Number.isSafeInteger(v) && v >= 0 && v <= 1000
 const time = v => Number.isSafeInteger(v) && v > 0
 const timestamp = (v, at) => v === null || (time(v) && v <= at)
 const recent = (v, at, max) => time(v) && v <= at && at - v <= max
+// Existing roster expiresAt is exclusive; individual monitor age is inclusive.
+const rosterCurrent = (v, at) => time(v) && v <= at && at-v < ROSTER_MAX
 const oneOf = (v, xs) => xs.includes(v)
 const knownSites = s => exact(s,SITES) && SITES.every(k => SITE.has(s[k]))
 const neutralSites = () => ({PANEL:'unknown',BEGET:'unknown'})
@@ -81,7 +83,7 @@ function managementValid(m,at) {
       m.source !== 'control-roster-cache' || !oneOf(m.state,['unknown','configured']) ||
       !timestamp(m.observedAt,at) || !Array.isArray(m.items) || m.items.length>128) return false
   if (m.state==='unknown') return m.observedAt===null && m.items.length===0
-  if (!recent(m.observedAt,at,ROSTER_MAX)) return false
+  if (!rosterCurrent(m.observedAt,at)) return false
   const ids=new Set(), aliases=new Set()
   for (const r of m.items) {
     if (!exact(r,['id','alias','declaredSshRoute','monitorObservation','observedAt','routeVerified']) ||
@@ -133,7 +135,7 @@ export function parseNetworkTopology(input,now=Math.floor(Date.now()/1000)) {
     })
   }
   const m=input.management
-  const mCurrent=m.state==='configured' && recent(m.observedAt,at,ROSTER_MAX)
+  const mCurrent=m.state==='configured' && rosterCurrent(m.observedAt,at)
   const management={state:mCurrent?'configured':'unknown',source:m.source,
     observedAt:mCurrent?m.observedAt:null,items:mCurrent?m.items.map(r=>({
       id:r.id,alias:r.alias,declaredSshRoute:r.declaredSshRoute,routeVerified:false,observedAt:r.observedAt,
@@ -141,6 +143,34 @@ export function parseNetworkTopology(input,now=Math.floor(Date.now()/1000)) {
     })):[]}
   return {schema:1,at:input.at,complete:false,trafficState:'not_verified',trafficEdges:[],actionsAllowed:false,
     dns,management}
+}
+
+/**
+ * Display time is a monotonic floor, not another freshness source. Keep
+ * elapsed monotonic time through a wall rollback and while hidden/reopened.
+ * timeOrigin projects elapsed WebView time even on a component remount.
+ * authenticatedAt may come ONLY from a successfully parsed authenticated DTO.
+ * A later genuine observation can be fresh; an older observation cannot
+ * become fresh because the phone clock or component lifetime changed.
+ */
+export function advanceTopologyDisplayClock(previous,wallMs,monotonicMs,timeOriginMs,authenticatedAt=null) {
+  const validMs = v => typeof v==='number' && Number.isFinite(v) && v>0
+  const validMono = v => typeof v==='number' && Number.isFinite(v) && v>=0
+  const mono=validMono(monotonicMs)?monotonicMs:null
+  const prior=previous&&validMs(previous.displayMs)?previous:null
+  const priorMono=prior&&validMono(prior.monotonicMs)?prior.monotonicMs:null
+  const elapsed=priorMono!==null&&mono!==null?Math.max(0,mono-priorMono):0
+  const page=mono!==null&&validMs(timeOriginMs)?timeOriginMs+mono:0
+  let displayMs=Math.max(validMs(wallMs)?wallMs:0,validMs(page)?page:0,prior?prior.displayMs+elapsed:0)
+  if (time(authenticatedAt) && displayMs>0 &&
+      authenticatedAt*1000 <= displayMs+MAX_CLOCK_SKEW*1000+999) {
+    displayMs=Math.max(displayMs,authenticatedAt*1000)
+  }
+  if (!validMs(displayMs))return null
+  return {displayMs,monotonicMs:priorMono===null?mono:mono===null?priorMono:Math.max(priorMono,mono)}
+}
+export function displayClockSeconds(clock) {
+  return clock&&Number.isFinite(clock.displayMs)&&clock.displayMs>0?Math.floor(clock.displayMs/1000):0
 }
 
 export function evidenceAge(at,now=Math.floor(Date.now()/1000)) {

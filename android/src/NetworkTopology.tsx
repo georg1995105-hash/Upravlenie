@@ -1,5 +1,5 @@
-import React, {useEffect,useMemo,useState} from 'react'
-import {parseNetworkTopology,evidenceAge} from './networkTopology.mjs'
+import React, {useCallback,useEffect,useMemo,useRef,useState} from 'react'
+import {parseNetworkTopology,evidenceAge,advanceTopologyDisplayClock,displayClockSeconds} from './networkTopology.mjs'
 import './network-topology.css'
 
 export type NetworkTopologyProps = {
@@ -36,24 +36,48 @@ const sourceText:Record<string,string> = {
 const monitorText:Record<string,string> = {ok:'Монитор: OK',failed:'Монитор: сбой',stale:'Проверка устарела',unknown:'Нет проверки'}
 const purposeText:Record<string,string> = {ingress:'DNS-вход',cdn_alias:'CDN-псевдоним'}
 const tone = (state:string) => state==='match'||state==='ok'?'ok':state==='diff'||state==='conflict'||state==='failed'||state==='missing'?'conflict':'muted'
-const seconds=()=>Math.floor(Date.now()/1000)
+type DisplayClock = {displayMs:number;monotonicMs:number|null}
+// The page floor retains ONLY time across local component remounts. No
+// topology payload, owner identity, request, or storage is retained here.
+let pageClock:DisplayClock|null=null
+function sampleClock(previous:DisplayClock|null,authenticatedAt:number|null=null):DisplayClock|null {
+  const wall=Date.now()
+  const mono=typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():null
+  const origin=typeof performance!=='undefined'?performance.timeOrigin:null
+  const local=advanceTopologyDisplayClock(previous,wall,mono,origin,authenticatedAt)
+  const shared=advanceTopologyDisplayClock(pageClock,wall,mono,origin,authenticatedAt)
+  pageClock=local&&(!shared||local.displayMs>=shared.displayMs)?local:shared
+  return pageClock
+}
 
 export function NetworkTopology({value,busy=false,disabled=false,active=true,onRefresh}:NetworkTopologyProps){
-  const [now,setNow]=useState(seconds)
+  const clock=useRef<DisplayClock|null>(null)
+  const [now,setNow]=useState(()=>{
+    clock.current=sampleClock(null)
+    return displayClockSeconds(clock.current)
+  })
+  const advance=useCallback((authenticatedAt:number|null=null)=>{
+    clock.current=sampleClock(clock.current,authenticatedAt)
+    setNow(displayClockSeconds(clock.current))
+  },[])
   // Local freshness text only; no request, listener or fetch on mount/timer.
   useEffect(()=>{
     if(!active)return
-    setNow(seconds())
-    const handle=window.setInterval(()=>setNow(seconds()),30000)
+    advance()
+    const handle=window.setInterval(()=>advance(),30000)
     return ()=>window.clearInterval(handle)
-  },[active])
+  },[active,advance])
   const data=useMemo(()=>parseNetworkTopology(value,now),[value,now])
+  const authenticatedAt=data?.at
+  useEffect(()=>{
+    if(active&&typeof authenticatedAt==='number')advance(authenticatedAt)
+  },[active,authenticatedAt,advance])
   if(!active)return null
   return <section className="card stack networkTopology" aria-labelledby="networkTopologyTitle" aria-busy={busy}>
     <div className="ntHeading">
       <h2 id="networkTopologyTitle">Сеть и DNS</h2>
       {onRefresh&&<button type="button" className="small ntRefresh" disabled={disabled||busy}
-        onClick={()=>{if(!disabled&&!busy)onRefresh()}}>{busy?'Проверяем…':'Обновить'}</button>}
+        onClick={()=>{if(!disabled&&!busy)onRefresh?.()}}>{busy?'Проверяем…':'Обновить'}</button>}
     </div>
     <div className="ntNotice" role="status">
       <b>Публичные маршруты не подтверждены</b>

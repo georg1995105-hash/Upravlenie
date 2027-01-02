@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseNetworkTopology,evidenceAge} from '../src/networkTopology.mjs'
+import {parseNetworkTopology,evidenceAge,advanceTopologyDisplayClock,displayClockSeconds} from '../src/networkTopology.mjs'
 
 const AT=1_800_000_000
 const ROLES=['FI','NL','PL','DE','RU','CDN']
@@ -146,4 +146,55 @@ test('bounded local clock skew never makes evidence younger than authenticated r
   assert.equal(evidenceAge(AT,AT-60),'Менее минуты назад')
   assert.equal(evidenceAge(AT,AT+120),'2 мин назад')
   assert.equal(evidenceAge(null,AT),'Нет времени проверки')
+})
+
+test('wall rollback and reopen retain elapsed monotonic age; newer evidence alone may be fresh',()=>{
+  const origin=AT*1000-1000
+  let clock=advanceTopologyDisplayClock(null,AT*1000,1000,origin)
+  clock=advanceTopologyDisplayClock(clock,(AT+601)*1000,602000,origin)
+  assert.equal(parseNetworkTopology(fixture(),displayClockSeconds(clock)).dns.state,'stale')
+  // Owner clock moves backwards, then the section is hidden without ticks.
+  clock=advanceTopologyDisplayClock(clock,(AT-300)*1000,603000,origin)
+  const staleAt=displayClockSeconds(clock)
+  assert.ok(staleAt>=AT+602)
+  clock=advanceTopologyDisplayClock(clock,(AT-299)*1000,903000,origin)
+  assert.ok(displayClockSeconds(clock)>=staleAt+300)
+  assert.equal(parseNetworkTopology(fixture(),displayClockSeconds(clock)).dns.state,'stale')
+  // An ordinary remount uses the same WebView origin; the component also
+  // retains the page time floor to cover a prior forward wall jump.
+  const remount=advanceTopologyDisplayClock(null,(AT-299)*1000,903000,origin)
+  assert.equal(parseNetworkTopology(fixture(),displayClockSeconds(remount)).dns.state,'stale')
+  const later=displayClockSeconds(clock)
+  const next=fixture()
+  next.at=later;next.dns.providerAt=later;next.dns.resolverAt=later;next.management.observedAt=later
+  for(const item of next.management.items)if(item.observedAt!==null)item.observedAt=later
+  for(const item of next.services)item.observedAt=later
+  const anchored=advanceTopologyDisplayClock(clock,(AT-299)*1000,903000,origin,next.at)
+  assert.ok(displayClockSeconds(anchored)>=later)
+  assert.equal(parseNetworkTopology(next,displayClockSeconds(anchored)).dns.state,'partial')
+  assert.equal(parseNetworkTopology(fixture(),displayClockSeconds(anchored)).dns.state,'stale')
+})
+
+test('page floor also survives forward-wall jump then rollback on section remount',()=>{
+  const origin=AT*1000
+  const before=advanceTopologyDisplayClock(null,AT*1000,0,origin)
+  const forward=advanceTopologyDisplayClock(before,(AT+700)*1000,1000,origin)
+  const pageRetained=advanceTopologyDisplayClock(forward,(AT+2)*1000,2000,origin)
+  assert.ok(displayClockSeconds(pageRetained)>=AT+701)
+  assert.equal(parseNetworkTopology(fixture(),displayClockSeconds(pageRetained)).dns.state,'stale')
+})
+
+test('legitimate empty partial page and exclusive configured roster expiry are accepted honestly',()=>{
+  const input=fixture()
+  input.dns.listed=0;input.dns.total=0
+  for(const row of input.dns.roles)Object.assign(row,{visibleCount:0,visibleTarget:'unknown',proxied:null,evidenceConflict:false})
+  const partial=parseNetworkTopology(input,AT)
+  assert.ok(partial)
+  assert.equal(partial.dns.state,'partial')
+  assert.equal(partial.dns.roles[0].visibleCount,0)
+  assert.equal(partial.dns.roles[0].provider,'partial')
+  const unclassified=clone(input);unclassified.dns.listed=21;unclassified.dns.total=21
+  assert.equal(parseNetworkTopology(unclassified,AT).dns.state,'partial')
+  assert.equal(parseNetworkTopology(input,AT+1199).management.state,'configured')
+  assert.equal(parseNetworkTopology(input,AT+1200).management.state,'unknown')
 })
