@@ -26,6 +26,18 @@ final class IndependentEnrollment {
     private IndependentEnrollment(){}
     interface Exchange {JSONObject call(String op,JSONObject body)throws Exception;}
     interface Gate {void check()throws Exception;}
+    interface ReadEffect {void run()throws Exception;}
+    static final Object IDENTITY_LOCK=new Object();
+    private static long readerRevision=1;
+    static long revision(){synchronized(IDENTITY_LOCK){return readerRevision;}}
+    // No network is performed under this lock. It couples a completed read to the
+    // exact active identity at capture; old revoked leaves cannot erase a new incident.
+    static boolean applyIfCurrent(IndependentObservation.Peer peer,ReadEffect effect)throws Exception{
+        synchronized(IDENTITY_LOCK){
+            if(peer==null||peer.readerRevision<=0||peer.readerRevision!=readerRevision)return false;
+            effect.run();return true;
+        }
+    }
     static final class Result {final boolean retired;Result(boolean retired){this.retired=retired;}}
     static boolean reserved(String op){
         return op!=null&&op.toLowerCase(Locale.ROOT).contains("observerenrollment");
@@ -248,6 +260,7 @@ final class IndependentEnrollment {
         return new Result(retired);
     }
     static void activate(Context c,Profile p,Stage st,String leaf)throws Exception{
+        synchronized(IDENTITY_LOCK){
         if(st.alias.equals(activeAlias(c)))throw new IOException();
         X509Certificate[] actual=chain(keys(),st.alias);validateChain(p,actual,st.spki);
         if(!sha(actual[0].getEncoded()).equals(leaf))throw new IOException();
@@ -259,6 +272,8 @@ final class IndependentEnrollment {
             if(oldProfile==null)restore.remove("profile");else restore.putString("profile",oldProfile);
             if(oldLeaf==null)restore.remove("leaf");else restore.putString("leaf",oldLeaf);
             restore.commit();throw new IOException();
+        }
+        readerRevision++;
         }
     }
 }

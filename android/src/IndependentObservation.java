@@ -14,8 +14,10 @@ import javax.net.ssl.SSLSocketFactory;
 final class IndependentObservation {
     private IndependentObservation() {}
     static final class Peer {
-        final URL url; final SSLSocketFactory dedicated;
-        Peer(URI origin, SSLSocketFactory dedicated) throws Exception {
+        final URL url; final SSLSocketFactory dedicated; final long readerRevision;
+        Peer(URI origin,SSLSocketFactory dedicated)throws Exception{this(origin,dedicated,0);}
+        Peer(URI origin, SSLSocketFactory dedicated,long readerRevision) throws Exception {
+            this.readerRevision=readerRevision;
             if (!"https".equals(origin.getScheme()) || origin.getHost()==null ||
                 origin.getUserInfo()!=null || origin.getQuery()!=null || origin.getFragment()!=null ||
                 !(origin.getRawPath().isEmpty() || "/".equals(origin.getRawPath())) ||
