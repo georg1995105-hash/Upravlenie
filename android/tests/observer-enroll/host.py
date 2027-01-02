@@ -3,17 +3,30 @@ import base64,hashlib,http.server,json,os,pathlib,re,secrets,ssl,subprocess as s
 P=pathlib.Path('.')
 def exe(*cmd,inp=None):
     return sp.check_output(['openssl',*map(str,cmd)],input=inp,stderr=sp.DEVNULL,timeout=12)
-def prepare():
+def stamp(seconds):
+    from datetime import datetime,timezone
+    return datetime.fromtimestamp(seconds,tz=timezone.utc).strftime('%Y%m%d%H%M%SZ')
+def prepare(avd_seconds):
+    avd=int(avd_seconds);host=int(time.time())
+    assert abs(host-avd)<=900,'synthetic AVD clock skew exceeded bounded fixture window'
+    start=min(host,avd)-120;end=max(host,avd)+1800
+    print('SYNTHETIC_CLOCK host=',host,'avd=',avd,'skew_seconds=',host-avd,'cert_not_before=',start,'ca_not_after=',end,flush=True)
+    (P/'validity.json').write_text(json.dumps(dict(start=stamp(start),end=stamp(end-60))))
     for name in ('server-ca','client-ca'):
-        exe('req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes',
-            '-keyout',name+'.key','-out',name+'.pem','-subj','/CN=Disposable '+name,'-days','2',
-            '-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign')
+        d=P/(name+'-db');d.mkdir();(d/'index').write_text('');(d/'serial').write_text('1000\n');(d/'new').mkdir()
+        cfg=P/(name+'.cnf')
+        cfg.write_text(f'[ca]\ndefault_ca=issuer\n[issuer]\ndatabase={d}/index\nserial={d}/serial\nnew_certs_dir={d}/new\nprivate_key={name}.key\ncertificate={name}.pem\ndefault_md=sha256\npolicy=policy\nunique_subject=no\ndefault_days=1\n[policy]\ncommonName=supplied\n[ca_ext]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n')
+        exe('req','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes',
+            '-keyout',name+'.key','-out',name+'.csr','-subj','/CN=Disposable '+name)
+        exe('ca','-batch','-selfsign','-config',cfg,'-in',name+'.csr','-out',name+'.pem','-notext',
+            '-startdate',stamp(start),'-enddate',stamp(end),'-extensions','ca_ext')
         (P/(name+'.der')).write_bytes(exe('x509','-in',name+'.pem','-outform','DER'))
     for name in ('server','wrong-device'):
         exe('req','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-keyout',name+'.key',
             '-out',name+'.csr','-subj','/CN='+('localhost' if name=='server' else 'PHANTOM independent observer'))
-    (P/'server.ext').write_text('basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n')
-    exe('x509','-req','-in','server.csr','-CA','server-ca.pem','-CAkey','server-ca.key','-set_serial','1','-days','1','-extfile','server.ext','-out','server.pem')
+    (P/'server.ext').write_text('[leaf]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n')
+    exe('ca','-batch','-config','server-ca.cnf','-in','server.csr','-out','server.pem','-notext',
+        '-startdate',stamp(start),'-enddate',stamp(end-60),'-extfile','server.ext','-extensions','leaf')
     (P/'mode').write_text('good')
 def sha(b):return hashlib.sha256(b).hexdigest()
 def b64(b):return base64.b64encode(b).decode()
@@ -44,11 +57,12 @@ def control(op,b):
     if op=='observerEnrollmentIssue':
         check('leaf' not in c and c['csrHash']==sha(base64.b64decode(b['csr'],validate=True)))
         signcheck(c,'ISSUE',c['csrHash'],b['proof'])
-        (P/(cid+'.ext')).write_text('basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\nsubjectAltName=URI:urn:phantom:observer-profile:'+PROFILE()+'\n')
-        csr='wrong-device.csr' if mode=='badkey' else cid+'.csr'
-        cmd=['x509','-req','-in',csr,'-CA','client-ca.pem','-CAkey','client-ca.key','-set_serial',str(secrets.randbits(64)+2),'-days','1','-extfile',cid+'.ext','-out',cid+'.pem']
-        if mode!='badkey':cmd[1:1]=['-inform','DER']
-        exe(*cmd)
+        (P/(cid+'.ext')).write_text('[leaf]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\nsubjectAltName=URI:urn:phantom:observer-profile:'+PROFILE()+'\n')
+        csr='wrong-device.csr' if mode=='badkey' else cid+'.csr.pem'
+        if mode!='badkey':(P/csr).write_bytes(exe('req','-inform','DER','-in',cid+'.csr','-outform','PEM'))
+        validity=json.loads((P/'validity.json').read_text())
+        exe('ca','-batch','-config','client-ca.cnf','-in',csr,'-out',cid+'.pem','-notext',
+            '-startdate',validity['start'],'-enddate',validity['end'],'-extfile',cid+'.ext','-extensions','leaf')
         cert=exe('x509','-in',cid+'.pem','-outform','DER')
         expires=int(ssl.cert_time_to_seconds(ssl._ssl._test_decode_cert(cid+'.pem')['notAfter']))
         c.update(leaf=sha(cert),expires=expires)
@@ -81,10 +95,11 @@ class Issuer(Quiet):
 class Observer(Quiet):
     def do_GET(self):
         leaf=sha(self.connection.getpeercert(binary_form=True))
+        with lock:ok=leaf in allowed
+        if not ok or self.path!='/v1/observer/availability':
+            self.reply(404,b'','text/plain; charset=us-ascii');return
+        self.reply(200,('OBS1 '+str(int(time.time()))+' 0 0 unknown\n').encode(),'text/plain; charset=us-ascii')
         with lock:
-            if leaf not in allowed or self.path!='/v1/observer/availability':
-                self.reply(404,b'','text/plain; charset=us-ascii');return
-            self.reply(200,('OBS1 '+str(int(time.time()))+' 0 0 unknown\n').encode(),'text/plain; charset=us-ascii')
             for cid,c in records.items():
                 if c.get('leaf')==leaf:measured[leaf]=(cid,PROFILE())
 def serve():
@@ -98,4 +113,6 @@ def serve():
 if __name__=='__main__':
     import sys
     assert os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
-    {'prepare':prepare,'serve':serve}[sys.argv[1]]()
+    if sys.argv[1]=='prepare':prepare(sys.argv[2])
+    elif sys.argv[1]=='serve':serve()
+    else:raise ValueError('unknown fixture operation')
