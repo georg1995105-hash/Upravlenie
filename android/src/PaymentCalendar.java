@@ -165,8 +165,10 @@ public final class PaymentCalendar extends BroadcastReceiver {
             if(key.equals(rows.getJSONObject(i).getString("key"))) rows.remove(i);
         save(c,rows.toString(),false);
     }
-    // Normal foreground node reads may update or remove dates, never transfer
-    // a payment to a different UUID or activate an excluded node.
+    // /nodes provides identity and a civil date, not expense payment eligibility.
+    // It may invalidate prior evidence (missing UUID or changed date), but
+    // only a complete authenticated /expenses budget may create or re-date
+    // a reminder. Keep identical previously verified evidence for offline use.
     static synchronized void reconcileNodes(Context c,JSONArray nodes) throws Exception {
         if(!enabled(c))return;
         String old=prefs(c).getString(ROWS,"[]");
@@ -186,11 +188,13 @@ public final class PaymentCalendar extends BroadcastReceiver {
             if(existing.optBoolean("canonical") && !node.has("expenseDueSource")) {
                 result.put(existing);continue; // Older/rolled-back backend cannot override a saved explicit date.
             }
-            JSONObject current=new JSONObject().put("id",node.getString("uuid")).put("payment","active")
-                .put("name",node.opt("name")).put("alias",node.opt("alias"));
-            if(node.has("expenseDueSource")) current.put("due",node.opt("expenseDue")).put("dueSource",node.opt("expenseDueSource"));
-            else current.put("due",node.opt("due"));
-            collect(result,new JSONArray().put(current),"node",RentalDates.today(Instant.now()));
+            LocalDate observed = node.has("expenseDueSource")
+                ? RentalDates.canonicalDue(text(node,"expenseDue"))
+                : RentalDates.nodeDue(text(node,"alias"),text(node,"name"),text(node,"due"));
+            if(observed==null || !observed.toString().equals(existing.getString("date"))) continue;
+            // Do not turn a bare node into an active payment. Even a matching
+            // date preserves only the previous full budget projection.
+            result.put(existing);
         }
         if(!old.equals(result.toString()))save(c,result.toString(),false);
     }

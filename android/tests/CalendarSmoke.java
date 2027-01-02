@@ -102,6 +102,19 @@ public class CalendarSmoke extends Activity {
             slot.put("due",today.plusDays(10).toString());
             PaymentCalendar.save(this,PaymentCalendar.project(response),false);
             check(reached(4),"slot moved");
+            JSONObject bare=new JSONObject().put("uuid",uid).put("name","Test node")
+                .put("expenseDue",due).put("expenseDueSource","manual");
+            PaymentCalendar.reconcileNodes(this,new JSONArray().put(bare));
+            check(reached(4),"same node date preserves previous complete projection");
+            String changed=today.plusDays(1).toString();
+            bare.put("expenseDue",changed);
+            PaymentCalendar.reconcileNodes(this,new JSONArray().put(bare));
+            check(reached(3),"bare nodes read invalidates old date without creating new active payment");
+            PaymentCalendar.reconcileNodes(this,new JSONArray().put(bare));
+            check(reached(3),"repeated bare read cannot reactivate removed reminder");
+            active.put("due",changed).put("dueSource","manual");
+            PaymentCalendar.save(this,PaymentCalendar.project(response),false);
+            check(reached(4),"complete active expense projection authorizes changed reminder");
             PaymentCalendar.reconcileNodes(this,new JSONArray().put(new JSONObject().put("uuid",uid+"x")));
             check(reached(3),"UUID");
             PaymentCalendar.invalidate(this,"service:shop");
@@ -109,7 +122,7 @@ public class CalendarSmoke extends Activity {
             getSystemService(NotificationManager.class).cancelAll();
             PaymentCalendar.refresh(this);
             check(reached(0),"dismissed stays dismissed");
-            Log.i("CalendarSmoke","PASS projected 5, canonical clear, opt-in, catch-up, reschedule, UUID, invalidate, dedup");
+            Log.i("CalendarSmoke","PASS projected 5, canonical clear, opt-in, catch-up, reschedule, bare nodes negative only, complete expense eligibility, UUID, invalidate, dedup");
         } catch(Throwable t){Log.e("CalendarSmoke","FAIL",t);}
     }
 }
