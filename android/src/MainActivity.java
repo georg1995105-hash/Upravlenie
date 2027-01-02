@@ -113,6 +113,10 @@ public final class MainActivity extends Activity {
 
     private void readLink(Intent i){
         Uri u=i.getData();
+        if(u!=null&&BuildValues.LINK_SCHEME.equals(u.getScheme())&&"observer".equals(u.getHost())&&
+                u.getPath()!=null&&u.getPath().matches("/[1-9][0-9]{0,11}")){
+            eventTarget="observer-"+u.getPath().substring(1);pending="#diagnostics/events";return;
+        }
         if(u!=null&&BuildValues.LINK_SCHEME.equals(u.getScheme())&&"events".equals(u.getHost())&&
                 u.getPath()!=null&&u.getPath().matches("/[1-9][0-9]{0,15}")){
             // Navigation only. Opening a link never marks an item as read.

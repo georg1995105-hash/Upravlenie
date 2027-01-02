@@ -403,7 +403,7 @@ function ServiceEvents({expanded,now}) {
     }
     setData(next)
     const seq=window.Device.serviceEventTarget?.()
-    if (seq && /^[1-9][0-9]{0,15}$/.test(seq)) { select(seq); open(true) }
+    if (seq && /^(?:observer-)?[1-9][0-9]{0,15}$/.test(seq)) { select(seq); open(true) }
   },[])
   useEffect(()=>{
     const revoke=()=>{setData({problem:'denied'});select('');open(false)}
@@ -452,7 +452,13 @@ function ServiceEvents({expanded,now}) {
     <small role="status">{[note,deliveryHint,'Доступно при открытии.'].filter(Boolean).join(' ')}</small>
     {opened && <div className="eventList">
       <small>Фоновая доставка за 15 минут не подтверждена.</small>
-      <small>Без связи с CONTROL независимый сигнал SHOP недоступен.</small>
+      {target.startsWith('observer-') && target!=='observer-'+data.observer?.id && <small role="status">Это событие уже не входит в последнюю независимую сводку.</small>}
+      {data.observer?.at > 0 ? <small role="status" aria-current={target === 'observer-'+data.observer.id}>
+        {(now<data.observer.at || now-data.observer.at>200)?'Независимые сведения устарели.':
+          data.observer.visible==='down'?'Независимая проверка: внешний вход недоступен.':
+          data.observer.visible==='up'?'Независимая проверка: внешний вход доступен.':'Независимая проверка: недостаточно данных.'}
+        {data.observer.id > 0 && ' Событие №'+data.observer.id+'.'} {'Сведения на '+stamp(data.observer.at)}
+      </small> : <small>Без связи с CONTROL независимый сигнал SHOP недоступен.</small>}
       {data.at && <small>{note?'Сохранено':'Сведения на'} {stamp(data.at)}</small>}
       {data.backgroundAt && <small>Последнее фоновое чтение · {stamp(data.backgroundAt)}</small>}
       {data.pauseFrom && <small>Перерыв в проверках с {stamp(data.pauseFrom)} до {stamp(data.pauseTo)}</small>}

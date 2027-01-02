@@ -74,6 +74,10 @@ public final class HealthJob extends JobService {
             }
             ActivityManager activity=c.getSystemService(ActivityManager.class);
             PowerManager power=c.getSystemService(PowerManager.class);
+            try{
+                JSONObject observed=IndependentNotice.view(c);
+                if(observed.optLong("at")>0)state.put("observer",observed);
+            }catch(RuntimeException ignored){} // The optional observer cannot break the ordinary event view.
             return state.put("permission",permission(c))
                 .put("scheduled",c.getSystemService(JobScheduler.class).getPendingJob(JOB)!=null)
                 .put("restricted",Build.VERSION.SDK_INT>=28&&activity.isBackgroundRestricted())
@@ -135,6 +139,7 @@ public final class HealthJob extends JobService {
                 if(!prefs(c).edit().putBoolean("revoked",true).commit())storageError=true;
             }catch(RuntimeException e){storageError=true;}
             unschedule(c);
+            try{IndependentNotice.clear(c);}catch(RuntimeException ignored){}
             try{
                 NotificationManager nm=c.getSystemService(NotificationManager.class);
                 for(StatusBarNotification notice:nm.getActiveNotifications()){
@@ -187,6 +192,20 @@ public final class HealthJob extends JobService {
             if(c!=null)deadlines.execute(c::disconnect);
         }
         boolean current(){return !stopped&&allowed(epoch);}
+        void independent(){
+            if(!current())return;
+            try {
+                IndependentObservation.Peer p=IndependentProfile.approved(app);
+                if(p==null)return; // A temporarily unavailable keystore is not an authoritative revocation.
+                String body;
+                try{body=IndependentObservation.read(p);}
+                catch(IndependentObservation.AccessGone removed){
+                    synchronized(LOCK){if(current())IndependentNotice.clear(app);}
+                    return;
+                }
+                synchronized(LOCK){if(current()&&!prefs(app).getBoolean("revoked",false))IndependentNotice.apply(app,body,now());}
+            }catch(Exception unavailable){/* A timeout or invalid sample cannot prove an outage. */}
+        }
         @Override public void run(){
             try{
                 if(!current()||prefs(app).getBoolean("revoked",false))return;
@@ -210,6 +229,7 @@ public final class HealthJob extends JobService {
                 }
                 if(!current())return;
                 if(params==null)schedule(app,this);
+                if("down".equals(app.getSharedPreferences(IndependentNotice.STORE,Context.MODE_PRIVATE).getString("definitive","unknown")))independent();
                 if(batch>0){
                     try{
                         long when=post(app,batch,this);
@@ -230,6 +250,7 @@ public final class HealthJob extends JobService {
             }
             catch(Exception e){
                 fail("unavailable");
+                independent();
                 // Even if the first signed read loses its connection, retry
                 // when the OS can provide a network to the authorized job.
                 if(params==null&&current())schedule(app,this);
