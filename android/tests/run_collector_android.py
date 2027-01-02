@@ -183,6 +183,11 @@ await_label('Новый SHA-256',prefix=True)
 print('COLLECTOR_FIXTURE_NATIVE_EXACT_CARD',flush=True)
 reach('Подтвердить в Android',native=True)
 credential()
+# The optional reader can explicitly refuse an enqueue. If that happened,
+# reconcile the retained same ID once, never resubmit the consent.
+if not await_fixture_marker('STATUS_UNAVAILABLE',8):
+    reach('Сверить результат обновления')
+    assert await_fixture_marker('STATUS_UNAVAILABLE')
 await_label('Результат недоступен. Сохранён прежний идентификатор; повтора не будет.')
 await_label('Сверить результат обновления')
 assert not present('Закрыть проверку обновления')
@@ -194,6 +199,7 @@ assert not process_ids(),'disposable owner process did not stop'
 open_app()
 servers()
 reach('Сверить результат обновления')
+assert await_fixture_marker('STATUS_VERIFIED')
 await_label('Историческая квитанция одного пилота подтверждена. Текущее здоровье не проверено.')
 await_label('Закрыть проверку обновления')
 assert not present('Проверить допуск обновления')

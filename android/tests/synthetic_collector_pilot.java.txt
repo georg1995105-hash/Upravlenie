@@ -70,9 +70,9 @@
            prefs().getInt("fixture.pilotOffers",0)!=2)throw new JSONException("same ID readback only");
         int queries=prefs().getInt("fixture.pilotQueries",0)+1;
         if(!prefs().edit().putInt("fixture.pilotQueries",queries).commit())throw new JSONException("fixture query");
-        if(fixturePilotLostReply||queries<2)throw new IOException("collector result not yet available");
+        if(fixturePilotLostReply||queries<2){android.util.Log.i("CollectorPilotFixture","STATUS_UNAVAILABLE");throw new IOException("collector result not yet available");}
         JSONObject verified=pilotCard("PILOT_VERIFIED");
         CollectorPilot.Card changed=new CollectorPilot.Card(new JSONObject(verified.toString()).put("target",PILOT_SNAPSHOT).toString());
         if(link.matches(changed))throw new AssertionError("changed placement accepted");
-        return verified;
+        android.util.Log.i("CollectorPilotFixture","STATUS_VERIFIED");return verified;
     }
