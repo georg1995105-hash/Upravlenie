@@ -86,11 +86,10 @@ export function expenseEditBody(draft,kind,row,reset=false){
  }else if(draft.alias.trim()!==base.alias)body.alias=draft.alias.trim()
  if(draft.price!==initial.price||draft.symbol!==initial.symbol)
   body.price=draft.price===''?'':draft.price+' '+draft.symbol+' / месяц'
- // A deliberate clear is distinct from an absent/legacy date. An
- // untouched slot date stays as recorded, including an inferred label.
+ // A deliberate clear is distinct from an absent or inferred date.
+ // No row may promote a legacy label by saving an unrelated field.
  const allowed=base.dueEditable&&(kind!=='node'||base.payment==='active')
- if(allowed&&(draft.dueTouched||draft.due!==base.due||
-   (kind!=='slot'&&base.dueSource==='legacy_name'&&!!draft.due)))
+ if(allowed&&(draft.dueTouched||draft.due!==base.due))
   body.due=draft.due
  return Object.keys(body).length===firstCount?null:body
 }

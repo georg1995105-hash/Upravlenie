@@ -431,7 +431,8 @@ export function Expenses(){
   const setDue=value=>fill(v=>({...v,due:value,dueTouched:true}))
   const proposal=nextMonthDate(form.due)
   const dueInput=<><label className="field">Дата оплаты<input type="date" value={form.due} disabled={busy} onChange={ev=>setDue(ev.target.value)}/></label>
-   {proposal&&<div className="row"><button type="button" className="small" disabled={busy} onClick={()=>setDue(proposal)}>Продлено</button><small>Предложить {dateLabel(proposal)}; дата изменится после сохранения.</small></div>}</>
+   {proposal&&<div className="row"><button type="button" className="small" disabled={busy} onClick={()=>setDue(proposal)}>Продлено</button><small>Предложить {dateLabel(proposal)}; дата изменится после сохранения.</small></div>}
+   {form.base?.dueSource==='legacy_name'&&form.due&&!form.dueTouched&&<div className="row"><small>Дата из прежнего названия.</small><button type="button" className="small" disabled={busy||!confirmed} onClick={()=>setDue(form.due)}>Закрепить дату</button></div>}</>
  function expenseRow(n,kind){
   const key=kind==='node'?n.id:serviceKey(n.id)
   const status=n.payment==='paused'?'Оплата на паузе':n.payment==='stopped'?'Не продлевается':n.payment==='review'?'Проверить оплату':''
@@ -448,7 +449,7 @@ export function Expenses(){
    {edit!==key&&n.dueEditable===true&&!status&&<small>{n.due?'Оплата · '+dateLabel(n.due)+(n.dueSource==='legacy_name'?' · из названия':''):'Дата оплаты не указана'}</small>}
    {edit===key&&<form className="stack" onSubmit={submit}>
     <label className="field">Название<input value={form.alias} placeholder={n.name} maxLength={80} disabled={busy} onChange={ev=>set('alias',ev.target.value)}/></label>
-    {editableDate?<>{dueInput}{n.dueSource==='legacy_name'&&<small>Дата из прежнего названия. Сохраните её отдельно или измените.</small>}</>:kind==='service'&&n.dueEditable!==true?<small>До обновления сервера для напоминания укажите дату в конце названия, например «Панель 26.12.2026».</small>:null}
+    {editableDate?dueInput:kind==='service'&&n.dueEditable!==true?<small>До обновления сервера для напоминания укажите дату в конце названия, например «Панель 26.12.2026».</small>:null}
     {priceInput}<small>Пустое название вернёт исходное. {kind==='service'?'Пустая цена вернёт исходную.':'Пустая цена удалит значение.'}</small>
     {draftWarning}<button className="action main" disabled={busy||refreshNeeded||!confirmed}>Сохранить</button>{msg&&<small role="alert">{msg}</small>}
    </form>}

@@ -45,3 +45,16 @@ test('older/malformed revision or row identity cannot generate a write',()=>{
  assert.equal(expenseEditBody(p,'node',paused),null)
  assert.equal(expenseRowFor({nodes:[node,node],services:[],slots:[]},node.id),null)
 })
+
+test('legacy node and service dates remain inferred on no change or alias-only edit',()=>{
+ for(const kind of ['node','service']){
+  const row={...node,id:kind==='node'?node.id:'control',dueSource:'legacy_name'}
+  const draft=expenseDraft(kind,row)
+  assert.equal(expenseEditBody(draft,kind,row),null)
+  draft.alias='New label'
+  assert.deepEqual(expenseEditBody(draft,kind,row),{kind,id:row.id,expectedRevision:'1',alias:'New label'})
+  // Explicitly selecting or pinning the same civil date is intentional.
+  draft.dueTouched=true
+  assert.deepEqual(expenseEditBody(draft,kind,row),{kind,id:row.id,expectedRevision:'1',alias:'New label',due:'2027-02-10'})
+ }
+})
