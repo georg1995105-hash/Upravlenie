@@ -187,11 +187,11 @@ function checkPaymentWindow(v) {
   const fields='schema checkedAt windowDays validUntil complete panelChecked providerChecked methodAvailable total counts'.split(' ')
   if(!shape(v,fields)||v.schema!==1||!Number.isSafeInteger(v.checkedAt)||v.checkedAt<604801||
      v.checkedAt>seconds()+60||v.windowDays!==7||v.validUntil!==v.checkedAt+2100||
-     v.methodAvailable!==null||!['complete','panelChecked','providerChecked'].every(k=>typeof v[k]==='boolean')||
+     ![null,false].includes(v.methodAvailable)||!['complete','panelChecked','providerChecked'].every(k=>typeof v[k]==='boolean')||
      !Number.isSafeInteger(v.total)||v.total<0||v.total>=1000000||!shape(v.counts,Object.keys(paymentRows))||
      !Object.values(v.counts).every(n=>Number.isSafeInteger(n)&&n>=0&&n<=50)||
      Object.keys(paymentRows).reduce((n,k)=>n+(k==='resolved'?0:v.counts[k]),0)!==Math.min(v.total,50)||
-     (v.complete&&(!v.panelChecked||!v.providerChecked||v.total>50)))throw Error('Не удалось сверить ответ')
+     (v.complete&&(!v.panelChecked||v.total>50||v.methodAvailable===false)))throw Error('Не удалось сверить ответ')
   return v
 }
 function PaymentReview() {
@@ -222,15 +222,16 @@ function PaymentReview() {
   const fresh=online()&&data&&t>=data.checkedAt&&t<data.validUntil
   return <section className="stack recoveryList" aria-label="Сверка оплат">
     <b>Сверка за 7 суток</b>
+    <small>Также учтены незавершённые операции из отчёта. Вся история повторно не проверялась.</small>
     <button className="small" type="button" onClick={load} disabled={!online()||phase==='loading'}>Обновить сверку</button>
-    {data?<><small>{stamp(data.checkedAt)} · {!fresh?'Данные устарели':data.complete?'Проверка полная':'Проверка неполная'}</small>
+    {data?<><small>{stamp(data.checkedAt)} · {!fresh?'Данные устарели':data.complete?'Отчёт полный':'Отчёт неполный'}</small>
       {!fresh&&<small>Показаны прежние сведения. Текущее состояние неизвестно.</small>}
-      {!data.providerChecked&&<small>Платёжный сервис не сверён</small>}
+      {!data.providerChecked&&<small>Нет подтверждения от платёжного сервиса</small>}
       {!data.panelChecked&&<small>Выдача в панели не сверена</small>}
       {data.total>50&&<small>Разобраны первые 50 из {data.total} отклонений.</small>}
-      {!data.total&&<small>{fresh&&data.complete?'Отклонений в окне не обнаружено.':'Отсутствие ошибок не подтверждено.'}</small>}
+      {!data.total&&<small>{fresh&&data.complete?'В отчёте нет открытых отклонений.':'Отсутствие ошибок не подтверждено.'}</small>}
       {Object.keys(paymentRows).map(k=>data.counts[k]>0&&<div className="row" key={k}><span>{paymentRows[k]}</span><b>{data.counts[k]}</b></div>)}
-      <small>Доступность способа оплаты отдельно не подтверждена.</small>
+      <small>{data.methodAvailable===false?'Есть ограничения приёма платежей или не удалось проверить настройки.':'Доступность способа оплаты отдельно не подтверждена.'}</small>
     </>:<small role="status">{phase==='loading'?'Читаю последний отчёт…':phase==='offline'?'Нет сети.':'Отчёт недоступен. Повторите позже.'}</small>}
     <small>Чтение отчёта не списывает деньги и не меняет доступ.</small>
   </section>
