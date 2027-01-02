@@ -1,0 +1,96 @@
+    // Disposable fixture only: use the actual generic JS bridge and actual
+    // owner presentation transitions. No network, real credentials or writes.
+    private volatile java.util.concurrent.CountDownLatch fixtureEpochRelease;
+    private volatile long fixtureEpochCaptured=-1;
+    private volatile String fixtureEpochCase="";
+    private volatile int fixtureEpochWrites=0;
+    private static final String FIXTURE_EPOCH_TAG="UpravlenieEpochFixture";
+    private static final String FIXTURE_EPOCH_RAW="synthetic-old-response";
+    private static int fixtureEpochId(String mode){
+        switch(mode){
+            case "closedRead":return 790000001;
+            case "read":return 790000002;
+            case "write":return 790000003;
+            case "notSent":return 790000004;
+            case "fresh":return 790000005;
+            default:return -1;
+        }
+    }
+    private boolean consumeBridgeEpochFixture(Intent intent){
+        String mode=intent.getStringExtra("bridge_epoch_fixture");
+        if(mode==null)return false;
+        if(!bridgeAllowedOnMain(publishedBridgeEpoch))throw new AssertionError("fixture owner not visible");
+        if("release".equals(mode)){
+            java.util.concurrent.CountDownLatch latch=fixtureEpochRelease;
+            if(latch==null||fixtureEpochCaptured<0||publishedBridgeEpoch==fixtureEpochCaptured||
+                    !bridgeAllowedOnMain(publishedBridgeEpoch))throw new AssertionError("no changed owner epoch");
+            android.util.Log.i(FIXTURE_EPOCH_TAG,"REOPENED "+fixtureEpochCase);
+            latch.countDown();return true;
+        }
+        int id=fixtureEpochId(mode);
+        if(id<0||fixtureEpochRelease!=null)throw new AssertionError("fixture overlapping request");
+        fixtureEpochCase=mode;
+        try{
+            boolean write="write".equals(mode)||"notSent".equals(mode);
+            JSONObject request=new JSONObject().put("op",write?"fixtureEpochWrite":"fixtureEpochRead")
+                .put("method",write?"POST":"GET").put("body",new JSONObject().put("mode",mode));
+            // Exercise the real JavaScript interface and the delivered
+            // window.answer call, not a parallel native-only test path.
+            String js="(function(){if(!window.__epochFixtureWrapped){var prior=window.answer;"
+                +"window.answer=function(id,text){if(id>=790000001&&id<=790000005)"
+                +"{window.Device.fixtureEpochDelivered(id,text);return;}return prior(id,text);};"
+                +"window.__epochFixtureWrapped=true;}window.Device.request("+id+","+JSONObject.quote(request.toString())+");})()";
+            web.evaluateJavascript(js,null);
+        }catch(Exception e){throw new AssertionError("fixture request",e);}
+        return true;
+    }
+    private JSONObject fixtureEpochResponse(String op,JSONObject request,JSONObject body)throws Exception{
+        RequestQueuePolicy.Ticket ticket=executionTicket.get();
+        String mode=body==null?"":body.optString("mode");
+        if(body==null||body.length()!=1||!fixtureEpochCase.equals(mode)||fixtureEpochId(mode)<0||ticket==null||
+                !("fixtureEpochRead".equals(op)&&ticket.read&&"GET".equals(request.optString("method"))||
+                  "fixtureEpochWrite".equals(op)&&!ticket.read&&"POST".equals(request.optString("method"))))
+            throw new AssertionError("unexpected fixture request");
+        fixtureEpochCaptured=ticket.epoch;
+        if("write".equals(mode))fixtureEpochWrites++;
+        if("fresh".equals(mode)){
+            android.util.Log.i(FIXTURE_EPOCH_TAG,"ACCEPTED "+mode);
+            return new JSONObject().put("fixture",FIXTURE_EPOCH_RAW);
+        }
+        java.util.concurrent.CountDownLatch latch=new java.util.concurrent.CountDownLatch(1);
+        fixtureEpochRelease=latch;
+        android.util.Log.i(FIXTURE_EPOCH_TAG,"ACCEPTED "+mode);
+        try{
+            if("closedRead".equals(mode)){
+                long limit=SystemClock.elapsedRealtime()+35000;
+                while(bridgeAllowed(ticket.epoch)&&SystemClock.elapsedRealtime()<limit)Thread.sleep(20);
+                if(bridgeAllowed(ticket.epoch)||EntryVisibilityPolicy.bridgePublished(publishedBridgeEpoch))
+                    throw new AssertionError("fixture did not observe actual closed gate");
+                android.util.Log.i(FIXTURE_EPOCH_TAG,"CLOSED_REPLY "+mode);
+            }else{
+                if(!latch.await(35,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("fixture release timeout");
+                if(publishedBridgeEpoch==ticket.epoch||!bridgeAllowed(publishedBridgeEpoch))
+                    throw new AssertionError("fixture did not reopen another owner epoch");
+                if("notSent".equals(mode)){
+                    // This path has not performed any effect. The real pre-send
+                    // guard, not a mock error string, must refuse the old ticket.
+                    android.util.Log.i(FIXTURE_EPOCH_TAG,"REAL_PRE_SEND_GUARD "+mode);
+                    guardBeforeSend();
+                    throw new AssertionError("old ticket incorrectly started");
+                }
+            }
+            return new JSONObject().put("fixture",FIXTURE_EPOCH_RAW);
+        }finally{fixtureEpochRelease=null;}
+    }
+    private void fixtureEpochDelivered(int id,String raw){
+        if(id!=fixtureEpochId(fixtureEpochCase))throw new AssertionError("unexpected answer ID");
+        String code="BAD";
+        try{
+            JSONObject v=new JSONObject(raw);
+            if(v.length()==1&&FIXTURE_EPOCH_RAW.equals(v.opt("fixture")))code="RAW";
+            else if(v.length()==2&&v.opt("error") instanceof String&&
+                    ("READ_FAILED".equals(v.opt("code"))||"WRITE_UNKNOWN".equals(v.opt("code"))||
+                     "NOT_SENT".equals(v.opt("code"))))code=v.getString("code");
+        }catch(Exception ignored){}
+        android.util.Log.i(FIXTURE_EPOCH_TAG,"ANSWER "+fixtureEpochCase+" "+code+" writes="+fixtureEpochWrites);
+    }

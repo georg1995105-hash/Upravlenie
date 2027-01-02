@@ -1474,6 +1474,32 @@ public final class MainActivity extends Activity {
             final String safe=JSONObject.quote(reply);
             runOnUiThread(()->{if(!isDestroyed()&&web!=null)web.evaluateJavascript("window.answer("+id+","+safe+")",null);});
         }
+        /** The worker's response is not authority to draw into a later owner epoch. */
+        private void answerReceived(int id,String reply,RequestQueuePolicy.Ticket ticket,
+                                    boolean passport,boolean availability,boolean knownNotSent){
+            final String safe=JSONObject.quote(reply);
+            runOnUiThread(()->{
+                if(isDestroyed()||web==null)return;
+                RequestQueuePolicy.Delivery disposition=ticket.delivery(SystemClock.elapsedRealtime(),
+                        requestEpoch,bridgeAllowedOnMain(ticket.epoch),passport,knownNotSent);
+                if(availability&&disposition==RequestQueuePolicy.Delivery.RESPONSE){
+                    repair.observed(reply);
+                    disposition=ticket.delivery(SystemClock.elapsedRealtime(),
+                            requestEpoch,bridgeAllowedOnMain(ticket.epoch),passport,knownNotSent);
+                    if(disposition!=RequestQueuePolicy.Delivery.RESPONSE)repair.observed("");
+                }else if(availability&&knownNotSent&&bridgeAllowedOnMain(ticket.epoch)){
+                    repair.observed("");
+                }
+                String payload;
+                if(disposition==RequestQueuePolicy.Delivery.READ_FAILED)
+                    payload=JSONObject.quote(localError("READ_FAILED",passport?"Проверьте паспорт после входа.":
+                            "Ответ устарел. Обновите данные после входа."));
+                else if(disposition==RequestQueuePolicy.Delivery.WRITE_UNKNOWN)
+                    payload=JSONObject.quote(localError("WRITE_UNKNOWN","Результат записи не подтверждён. Сверьте текущее состояние."));
+                else payload=safe; // current response, or genuinely local NOT_SENT
+                web.evaluateJavascript("window.answer("+id+","+payload+")",null);
+            });
+        }
         @JavascriptInterface public void request(int id,String value){
             final long epoch=publishedBridgeEpoch;
             final long received=SystemClock.elapsedRealtime();
@@ -1509,7 +1535,7 @@ public final class MainActivity extends Activity {
             if(!bridgeAllowed(epoch)){answer(id,localError("NOT_SENT","Запрос не отправлен: экран закрыт."));return;}
             try{
                 (summary?summaryReader:queue).execute(()->{
-                    String reply;
+                    String reply;boolean knownNotSent=false;
                     executionTicket.set(ticket);
                     try{
                         guardBeforeSend();
@@ -1528,22 +1554,15 @@ public final class MainActivity extends Activity {
                             }
                         }
                         reply=response.toString();
-                        if(!summary)syncCalendar(raw,response);
+                        if(!summary&&(!ticket.read||bridgeAllowed(epoch)))syncCalendar(raw,response);
                     }catch(NotSent e){
+                        knownNotSent=true;
                         reply=localError("NOT_SENT","Запрос не отправлен: истекло ожидание очереди или экран закрыт.");
                     }catch(Exception e){
                         reply=ticket.read?localError("READ_FAILED","Нет ответа от сервера."):
                               localError("WRITE_UNKNOWN","Результат записи не подтверждён.");
                     }finally{archiveDispatch.remove();executionTicket.remove();}
-                    if(passport){
-                        final String result=reply;
-                        runOnUiThread(()->{
-                            boolean fresh=ticket.passportRemaining(SystemClock.elapsedRealtime(),
-                                    requestEpoch,bridgeAllowedOnMain(epoch))>0;
-                            if(fresh&&availability)repair.observed(result);
-                            answer(id,fresh?result:localError("READ_FAILED","Проверьте паспорт после входа."));
-                        });
-                    }else answer(id,reply);
+                    answerReceived(id,reply,ticket,passport,availability,knownNotSent);
                 });
             }catch(RejectedExecutionException e){answer(id,localError("NOT_SENT","Очередь занята. Запрос не отправлен."));}
         }

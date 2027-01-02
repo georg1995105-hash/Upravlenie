@@ -21,6 +21,14 @@ public final class RequestQueuePolicyTest {
         yes(write.passportRemaining(t,epoch,true)==0);
         yes(RequestQueuePolicy.capture(t,3500,epoch,true).passportRemaining(t+3500,epoch,true)==0);
         yes(RequestQueuePolicy.capture(t,99999,epoch,true).passportRemaining(t+16000,epoch,true)==0);
+        yes(read.delivery(t+1,epoch,true,false,false)==RequestQueuePolicy.Delivery.RESPONSE);
+        yes(read.delivery(t+1,epoch,false,false,false)==RequestQueuePolicy.Delivery.READ_FAILED);
+        yes(read.delivery(t+1,epoch+2,true,false,false)==RequestQueuePolicy.Delivery.READ_FAILED);
+        yes(write.delivery(t+1,epoch+2,true,false,false)==RequestQueuePolicy.Delivery.WRITE_UNKNOWN);
+        yes(write.delivery(t+1,epoch+2,true,false,true)==RequestQueuePolicy.Delivery.NOT_SENT);
+        yes(passport.delivery(t+15999,epoch,true,true,false)==RequestQueuePolicy.Delivery.RESPONSE);
+        yes(passport.delivery(t+16000,epoch,true,true,false)==RequestQueuePolicy.Delivery.READ_FAILED);
+        yes(passport.delivery(t+16000,epoch,false,true,true)==RequestQueuePolicy.Delivery.NOT_SENT);
         yes(RequestQueuePolicy.CAPACITY==8);
         yes(RequestQueuePolicy.capture(t,Long.MAX_VALUE,epoch,true).startBefore==t+298000);
         System.out.println("RequestQueuePolicy: deadline, epoch, lock, bounded capacity PASS");

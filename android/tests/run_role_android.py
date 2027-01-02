@@ -11,7 +11,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 assert os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
-assert len(sys.argv)==2
+assert sys.argv[2:] in ([],["--bridge-epoch"])
+bridge_test=sys.argv[2:]==["--bridge-epoch"]
 apk=Path(sys.argv[1]).resolve()
 package='pro.veor.upravlenie.fixture'
 activity='pro.veor.upravlenie.MainActivity'
@@ -136,3 +137,50 @@ limit=time.monotonic()+15
 while time.monotonic()<limit and present('Допуск роли MONITOR'):time.sleep(.35)
 assert not present('Допуск роли MONITOR') and not present('Сверить состояние роли')
 print('ROLE_APPROVAL_PASS Android17 installedSha='+installed+' native PIN; missing route held; one durable consent; lost ACK; exact same-ID post-restart historical receipt; invalid card/status rejected')
+
+def bridge_epoch_fixture():
+    def logs():
+        return adb('logcat','-d','-s','UpravlenieEpochFixture:I','*:S').decode(errors='replace')
+    def received(marker,seconds=50):
+        until=time.monotonic()+seconds
+        while time.monotonic()<until:
+            if marker in logs():return
+            time.sleep(.25)
+        print(logs()[-2400:])
+        raise AssertionError('missing bridge fixture marker '+marker)
+    def trigger(mode):
+        adb('shell','am','start','-W','-n',package+'/'+activity,'--es','bridge_epoch_fixture',mode,timeout=30)
+    def home():
+        shell('input','keyevent','KEYCODE_HOME')
+        until=time.monotonic()+12
+        while time.monotonic()<until:
+            focus=[line for line in shell('dumpsys','window').splitlines() if 'mCurrentFocus=' in line]
+            if focus and all(package not in v and 'null' not in v for v in focus):return
+            time.sleep(.3)
+        raise AssertionError('actual owner focus loss not observed')
+    def reopen():
+        adb('shell','am','start','-W','-n',package+'/'+activity,timeout=30)
+        await_label('Серверы')
+        time.sleep(.6)
+    for mode,code,writes in (('closedRead','READ_FAILED',0),('read','READ_FAILED',0),
+                            ('write','WRITE_UNKNOWN',1),('notSent','NOT_SENT',1),('fresh','RAW',1)):
+        trigger(mode)
+        received('ACCEPTED '+mode)
+        if mode!='fresh':
+            home()
+            if mode=='closedRead':
+                received('CLOSED_REPLY '+mode)
+                reopen()
+            else:
+                reopen()
+                trigger('release')
+                received('REOPENED '+mode)
+                if mode=='notSent':received('REAL_PRE_SEND_GUARD '+mode)
+        received('ANSWER '+mode+' '+code+' writes='+str(writes))
+        all_logs=logs()
+        assert all_logs.count('ANSWER '+mode+' ')==1
+        assert all_logs.count('ACCEPTED '+mode)==1
+        print('BRIDGE_EPOCH_CASE_PASS',mode,code,'writes='+str(writes),flush=True)
+    print('BRIDGE_EPOCH_ANDROID_PASS closed gate, reopened owner, stale read/write, known NOT_SENT, fresh response; no replay',flush=True)
+
+if bridge_test:bridge_epoch_fixture()

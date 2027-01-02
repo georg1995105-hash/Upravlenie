@@ -182,6 +182,11 @@ def stage_event_fixture(staged):
     job.write_text(source)
 
 if __name__ == "__main__":
+    bridge_test=sys.argv[2:]==['--system-pin','--role','--bridge-epoch']
+    if bridge_test:
+        if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('UPRAVLENIE_QA_ARCHIVE')!='1':
+            raise SystemExit('Only the disposable GitHub-hosted credential fixture can test owner epochs')
+        sys.argv.pop()
     role_test=sys.argv[2:]==['--system-pin','--role']
     if role_test:
         if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('UPRAVLENIE_QA_ARCHIVE')!='1':
@@ -277,6 +282,10 @@ if __name__ == "__main__":
         role_handlers='            case "roleOffer":\n            case "roleApprove":\n            case "roleStatus": return roleFixture(op,request,body);\n'
         assert STUB.count('            case "login":')==1
         STUB=(ROOT/'android/tests/synthetic_role.java.txt').read_text()+STUB.replace('            case "login":',role_handlers+'            case "login":')
+    if bridge_test:
+        bridge_handlers='            case "fixtureEpochRead":\n            case "fixtureEpochWrite": return fixtureEpochResponse(op,request,body);\n'
+        assert STUB.count('            case "login":')==1
+        STUB=(ROOT/'android/tests/synthetic_bridge_epoch.java.txt').read_text()+STUB.replace('            case "login":',bridge_handlers+'            case "login":')
     if len(sys.argv) not in (2,3) or sys.argv[2:] not in ([],["--system-pin"]):
         raise SystemExit("Pass a directory for the fixture APK and optionally --system-pin")
     output = Path(sys.argv[1]).resolve()
@@ -298,6 +307,12 @@ if __name__ == "__main__":
                 raise SystemExit("Review the system credential flow before building this fixture.")
             source = source.replace(prompt, "if(BuildValues.ONLINE && Build.VERSION.SDK_INT>=30){systemPrompt(id);return;}")
         source = source.replace('onNewIntent(Intent i){', 'onNewIntent(Intent i){ if(consumeFixtureOutcome(i)) {super.onNewIntent(i);return;} ', 1)
+        if bridge_test:
+            hook='public final class Bridge{'
+            assert source.count(hook)==1
+            source=source.replace(hook,hook+'\n        @JavascriptInterface public void fixtureEpochDelivered(int id,String raw){MainActivity.this.fixtureEpochDelivered(id,raw);}',1)
+            assert source.count('onNewIntent(Intent i){')==1
+            source=source.replace('onNewIntent(Intent i){','onNewIntent(Intent i){ if(consumeBridgeEpochFixture(i)) {super.onNewIntent(i);return;} ',1)
         if source.count(marker + guard) != 1:
             raise SystemExit("Native offline guard moved. Update the isolated fixture.")
         source = source.replace(marker + guard, STUB + marker +
