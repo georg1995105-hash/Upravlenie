@@ -3,7 +3,7 @@ import base64,importlib.util,json,pathlib,tempfile,sys
 module,manifest,where=map(pathlib.Path,sys.argv[1:])
 spec=importlib.util.spec_from_file_location('build_profile',module);p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
 def b64(path):return base64.b64encode(path.read_bytes()).decode('ascii')
-old=dict(endpoint='https://owner.invalid/upravlenie/v1',preferredSshPort=2222,reservedSshPorts=[22,6187])
+old=dict(endpoint='https://owner.invalid/upravlenie/v1',preferredSshPort=2222,reservedSshPorts=[6187,2223])
 observer=dict(origin='https://localhost:18443',serverCaDer=b64(where/'server-ca.der'),clientCaDer=b64(where/'client-ca.der'))
 names=('observer_origin.txt','observer_trust.crt','observer_client_ca.crt','observer_enrollment.txt')
 with tempfile.TemporaryDirectory() as tmp:

@@ -27,6 +27,7 @@ final class IndependentProfile {
         }
     }
     static IndependentObservation.Peer approved(Context c){
+        synchronized(IndependentEnrollment.IDENTITY_LOCK){
         try {
             int origin=c.getResources().getIdentifier("observer_origin","raw",c.getPackageName());
             int cert=c.getResources().getIdentifier("observer_trust","raw",c.getPackageName());
@@ -45,15 +46,19 @@ final class IndependentProfile {
             List<String> uses=chain[0].getExtendedKeyUsage();boolean[] bits=chain[0].getKeyUsage();
             if(uses==null||!uses.contains("1.3.6.1.5.5.7.3.2")||(bits!=null&&(bits.length==0||!bits[0])))return null;
             if(!IndependentEnrollment.verifyActive(c,alias,chain))return null;
-            return peer(uri,ca,key,chain,alias);
+            return peer(uri,ca,key,chain,alias,IndependentEnrollment.revision());
         } catch(Exception unavailable){return null;}
+        }
     }
     static IndependentObservation.Peer peer(URI uri,X509Certificate ca,PrivateKey key,X509Certificate[] chain,String alias)throws Exception{
+        return peer(uri,ca,key,chain,alias,0);
+    }
+    private static IndependentObservation.Peer peer(URI uri,X509Certificate ca,PrivateKey key,X509Certificate[] chain,String alias,long revision)throws Exception{
         if(key==null||key.getEncoded()!=null||chain==null||chain.length<1)throw new java.io.IOException();
         KeyStore trusts=KeyStore.getInstance(KeyStore.getDefaultType());trusts.load(null,null);trusts.setCertificateEntry("approved-observer-ca",ca);
         TrustManagerFactory t=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());t.init(trusts);
         SSLContext tls=SSLContext.getInstance("TLS");tls.init(new KeyManager[]{new ReaderKey(key,chain,alias)},t.getTrustManagers(),null);
-        return new IndependentObservation.Peer(uri,tls.getSocketFactory());
+        return new IndependentObservation.Peer(uri,tls.getSocketFactory(),revision);
     }
     private static final class ReaderKey extends X509ExtendedKeyManager{
         final PrivateKey key; final X509Certificate[] chain; final String alias;
