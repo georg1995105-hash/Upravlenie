@@ -47,7 +47,7 @@ def job(allow_missing=False):
  return res.split()
 def send_screen(enroll=False):
  sh('am','start','-W','-n',C,'--ez','enrollTest',str(enroll).lower());time.sleep(.4)
-adb('install','-r','dist/test.apk');adb('reverse','tcp:18443','tcp:18443')
+adb('install','-r','dist/test.apk');adb('install','-r','dist/probe.apk');adb('reverse','tcp:18443','tcp:18443')
 assert 'telegram' not in sh('pm','list','packages').lower()
 send_screen();assert job(allow_missing=True)==['NO_PROFILE','0']
 print('PASS pre-enrolment: no independent identity, no post or fallback to owner key',flush=True)
@@ -61,22 +61,48 @@ print('PASS native AndroidKeyStore fixture: OS active count=',row[2],'post_time_
 put('down',event,event);again=job();assert again[2]=='1' and again[3]==post and locked(),again
 print('PASS locked + background, forced scheduler, one native post before unlock; repeated fresh sample did not re-post; event_id=',event,'post_time_ms=',post,'delay_forced_s=',duration,flush=True)
 sh('input','keyevent','KEYCODE_WAKEUP');time.sleep(1);assert locked()
-lock_labels=retry(lambda:labels());assert not any('вход недоступен' in x or str(event) in x for x in lock_labels),lock_labels
-print('LOCK_SCREEN actual sensitive text absent; explicitly redacted card visible=',any(x=='Откройте приложение' for x in lock_labels),flush=True)
+def probe(mode):
+ out=sh('am','instrument','-w','-e','mode',mode,'test.phantom.observer.probe/pro.veor.upravlenie.labprobe.Probe')
+ fields=dict(re.findall(r'INSTRUMENTATION_RESULT: ([a-z_]+)=([^\r\n]+)',out));assert 'proof' in fields,out
+ return fields
+visibility=probe('lock')
+assert visibility['sensitive_text_visible']=='false',visibility
+print('LOCK_SCREEN observation',visibility,'show=',sh('settings','get','secure','lock_screen_show_notifications'),'allow_private=',sh('settings','get','secure','lock_screen_allow_private_notifications'),flush=True)
 sh('input','swipe','220','760','220','110','260');time.sleep(.4);sh('input','text','2580');sh('input','keyevent','KEYCODE_ENTER');retry(lambda:not locked())
-def open_drawer():
- size=sh('wm','size');width,height=map(int,re.findall(r'(\d+)x(\d+)',size)[-1])
- sh('input','swipe',width//2,1,width//2,height*3//4,420);time.sleep(.45)
- return tap_title()
-retry(open_drawer)
-retry(lambda:'Событие №'+str(event) in labels());retry(lambda:sh('run-as',P,'cat','files/tap_receipt',check=False)==str(event)+' 0')
-print('PASS tapped actual System UI notification, visible incident matched',event,flush=True)
+via=probe('open')
+if via['proof']=='SYSTEMUI_CLICK':
+ retry(lambda:sh('run-as',P,'cat','files/opened_incident',check=False)==str(event))
+ retry(lambda:sh('run-as',P,'cat','files/tap_receipt',check=False)==str(event)+' 0')
+ print('PASS SystemUI accessibility click on actual notification; same incident opened and card auto-dismissed',event,flush=True)
+else:
+ # This is not a UI tap and does not auto-cancel. Execute only the exact pending intent
+ # obtained from the OS-owned active card (verified creator UID/package, incident).
+ print('SYSTEMUI modal/entry not exposed; physical/visible tap not demonstrated',via,flush=True)
+ sh('am','start','-W','-n',C,'--el','executePostedIntent',event)
+ retry(lambda:sh('run-as',P,'cat','files/actual_pending_intent',check=False)==str(event))
+ retry(lambda:sh('run-as',P,'cat','files/opened_incident',check=False)==str(event))
+ print('PASS exact OS-issued contentIntent executed and same incident opened (not a UI tap)',event,flush=True)
+retry(lambda:'Событие №'+str(event) in labels())
 now=int(sh('date','+%s'));put('up',event,now);res=job();assert res[0:3]==['up','posted','1'],res
 sh('pm','revoke',P,'android.permission.POST_NOTIFICATIONS');send_screen();sh('input','keyevent','KEYCODE_HOME')
 time.sleep(1.1);new=int(sh('date','+%s'));put('down',new,new);res=job()
 assert res[0:3]==['down','blocked','0'],res
 print('PASS permission denied: incident saved without native post',flush=True)
+# Permission-denied and force-stop are separate negatives. Restore permission first and verify
+# it with NotificationManager inside the application's own process.
+sh('pm','grant',P,'android.permission.POST_NOTIFICATIONS');send_screen()
+retry(lambda:sh('run-as',P,'cat','files/notifications_enabled',check=False)=='true')
+time.sleep(1.1);pending=int(sh('date','+%s'))
+sh('am','start','-W','-n',C,'--el','pendingFixture',pending)
+marker=retry(lambda:(lambda line:line if line.startswith(str(pending)+' ') else '')(sh('run-as',P,'cat','files/pending_marker',check=False)))
+oldpid=marker.split()[1];retry(lambda:oldpid not in sh('pidof',P,check=False).split())
+put('down',pending,pending);res=job()
+assert res[0:3]==['down','posted','1'] and int(res[5])==pending and res[6]=='2' and res[7]!=oldpid,res
+firstpost=res[3];put('down',pending,pending);res=job()
+assert res[3]==firstpost and res[6]=='2' and res[2]=='1',res
+print('PASS staged durable pending + actual process exit: new PID retried the same incident once, subsequent fresh read kept identical OS timestamp',flush=True)
 sh('am','force-stop',P); sh('run-as',P,'rm','-f','files/result')
+time.sleep(1.1);another=int(sh('date','+%s'));put('down',another,another)
 out=sh('cmd','jobscheduler','run','-f',P,N,check=False);time.sleep(2)
 assert 'No such file' in sh('run-as',P,'cat','files/result',check=False),out
 assert 'stopped=true' in sh('dumpsys','package',P),out

@@ -16,7 +16,35 @@ public class LabScreen extends Activity{
             .setDigests("NONE","SHA-256","SHA-384","SHA-512").build();
         device.setEntry(IndependentProfile.ALIAS,entry,auth);
     }
+    void note(String file,String text) {
+        try(java.io.FileOutputStream f=openFileOutput(file,MODE_PRIVATE)){f.write(text.getBytes("UTF-8"));}catch(Exception e){throw new IllegalStateException(e);}
+    }
     void show(Intent i){
+        note("notifications_enabled",Boolean.toString(getSystemService(NotificationManager.class).areNotificationsEnabled()));
+        long sendPosted=i.getLongExtra("executePostedIntent",0);
+        if(sendPosted>0){
+            for(android.service.notification.StatusBarNotification n:getSystemService(NotificationManager.class).getActiveNotifications()){
+                Notification z=n.getNotification();
+                if(n.getId()!=IndependentNotice.ID||!IndependentNotice.TAG.equals(n.getTag())||z.extras.getLong("independent.id",-1)!=sendPosted||z.contentIntent==null)continue;
+                if(!getPackageName().equals(z.contentIntent.getCreatorPackage())||z.contentIntent.getCreatorUid()!=getApplicationInfo().uid)continue;
+                note("actual_pending_intent",Long.toString(sendPosted));
+                try{z.contentIntent.send();}catch(PendingIntent.CanceledException e){throw new IllegalStateException(e);}return;
+            }
+            note("actual_pending_intent","unavailable");return;
+        }
+        long interrupted=i.getLongExtra("pendingFixture",0);
+        if(interrupted>0){
+            getSystemService(NotificationManager.class).cancel(IndependentNotice.TAG,IndependentNotice.ID);
+            boolean ok=getSharedPreferences(IndependentNotice.STORE,MODE_PRIVATE).edit().clear()
+                .putLong("id",interrupted).putLong("at",interrupted).putLong("changed",interrupted)
+                .putString("visible","down").putString("definitive","down").putLong("eventAt",interrupted)
+                .putString("eventState","down").putString("delivery","attempt").putInt("tries",1)
+                .putString("attemptProcess","interrupted-fixture-before-notify").commit();
+            if(!ok)throw new IllegalStateException();
+            note("pending_marker",interrupted+" "+android.os.Process.myPid());
+            new android.os.Handler(getMainLooper()).postDelayed(()->android.os.Process.killProcess(android.os.Process.myPid()),250);return;
+        }
+
         if(i.getBooleanExtra("enrollTest",false)){try{enroll();}catch(Exception e){throw new IllegalStateException("synthetic enrolment failed",e);}}
 
         getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(25037,new ComponentName(this,Lab.class)).setPeriodic(900000L).build());
@@ -24,7 +52,7 @@ public class LabScreen extends Activity{
         if(i.getData()!=null&&"observer".equals(i.getData().getHost())){
             long id=getSharedPreferences(IndependentNotice.STORE,MODE_PRIVATE).getLong("id",0);
             if(id>0&&("/"+id).equals(i.getData().getPath())){
-                s="Событие №"+id;
+                s="Событие №"+id;note("opened_incident",Long.toString(id));
                 new Thread(()->{
                     try{
                         for(int n=0;n<40;n++){

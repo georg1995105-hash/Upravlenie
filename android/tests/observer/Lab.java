@@ -39,7 +39,7 @@ public final class Lab extends android.app.job.JobService {
                             "Откройте приложение".contentEquals(z.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT,""));
                     }
                 }
-                record(state+" "+delivery+" "+notices+" "+post+" "+privateVersion+" "+IndependentNotice.view(this).getLong("id"));
+                record(state+" "+delivery+" "+notices+" "+post+" "+privateVersion+" "+IndependentNotice.view(this).getLong("id")+" "+getSharedPreferences(IndependentNotice.STORE,MODE_PRIVATE).getInt("tries",0)+" "+android.os.Process.myPid());
             } catch(Exception e){try{StringBuilder why=new StringBuilder();for(Throwable a=e;a!=null&&why.length()<420;a=a.getCause())why.append(a.getClass().getSimpleName()).append(":").append(a.getMessage()).append(" | ");record("UNAVAILABLE "+why);}catch(Exception ignored){}}
             finally{new android.os.Handler(getMainLooper()).post(()->jobFinished(job,false));}
         });
