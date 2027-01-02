@@ -358,7 +358,7 @@ function Panel({section,component,facts,operation,read,label,disabled,close}) {
 }
 
 export function SectionHelp({section,component=sections[section][1],facts,operation,read,label,disabled=false}) {
-  const [opened,open] = useState(true)
+  const [opened,open] = useState(false)
   return <>
     <button className="small healthHelp" type="button" aria-label="Помощник" onClick={()=>open(true)}>
       <span aria-hidden="true" className="healthQuestion">?</span>Помощник</button>
@@ -388,7 +388,7 @@ function serviceEvents() {
 
 function ServiceEvents({expanded,now}) {
   const [data,setData] = useState(serviceEvents)
-  const [opened,open] = useState(false)
+  const [opened,open] = useState(Boolean(expanded))
   const [target,select] = useState('')
   const [error,warn] = useState(false)
   const panel = useRef(null)
@@ -518,7 +518,7 @@ export function HealthSummary({detail=false}) {
            onClick={()=>{location.hash='diagnostics'}}>
           <span>
             <b data-check={top.state}>{title}</b>
-            <small>Диагностика{at&&!saved?' · В норме '+passed+' из '+rows.length:''}</small>
+            <small>Диагностика{at&&!saved&&<span className="passedCount">{' · В норме '+passed+' из '+rows.length}</span>}</small>
           </span>
           <ChevronRight size={17} aria-hidden="true"/>
         </button>}
@@ -529,7 +529,7 @@ export function HealthSummary({detail=false}) {
     {(saved || status!=='ready' || !at) && <SnapshotNote {...context}/>}
     {detail && <>
       {at && !allPassed && <button type="button" className="healthIssue" onClick={()=>select(top.key)}>
-        <span>{top.note || top.item.reason || 'Измерение не получено.'} {functions[top.key][1]}
+        <span>{top.note || (top.item.reason ? top.item.reason+'.' : 'Измерение не получено.')} {functions[top.key][1]}
         <small>{saved?'Измерение · ':''}{age(top.item.attemptAt,now)}</small></span><ChevronRight size={17}/></button>}
       {at && allPassed && <small>Старейшая проверка · {age(Math.min(...rows.map(r=>r.item.attemptAt)),now)}</small>}
       <div id="checks">

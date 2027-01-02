@@ -1,5 +1,5 @@
 import React from 'react'
-import {Clock3,Users,ChevronRight,Plus,Activity,MemoryStick,ArrowUpRight,ScanLine,CalendarDays,PenLine,MoreHorizontal} from 'lucide-react'
+import {Clock3,Users,ChevronRight,Plus,Activity,MemoryStick,ArrowUpRight,ScanLine,CalendarDays,PenLine,Server,MoreHorizontal} from 'lucide-react'
 import {term} from './model'
 import {api} from './request'
 import {NodeHistory} from './NodeHistory'
@@ -7,6 +7,7 @@ import {xrayConfirmed,nodeCheckResult} from './serverInventory.mjs'
 export function Flag({cc}){
  const stripes={NL:['#b72840','#fff','#2552a4'],RU:['white','#184db8','#e73b45'],DE:['#222','#e33540','#ffce46'],PL:['white','#ec325a'],FI:['white'],SE:['#087ab7']}
  const colors=stripes[cc]
+ if(!cc)return <Server className="country countryUnknown" size={23} aria-hidden="true"/>
  if(!colors)return <span className="country">{cc}</span>
  return <svg className="country" viewBox="0 0 36 26">{colors.map((c,i)=><rect key={i} x="0" y={26*i/colors.length} width="36" height={26/colors.length+.4} fill={c}/>)}{['FI','SE'].includes(cc)&&<path stroke={cc==='FI'?'#215399':'#ffce38'} strokeWidth="5" d="M12 0V26M0 13H36"/>}</svg>
 }

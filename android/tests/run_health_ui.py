@@ -164,6 +164,7 @@ def exercise(browser, width):
         page.locator('a[href="#diagnostics/history"]').click()
         expect(page.locator('.diagPages a[aria-current=page]')).to_have_text('История')
         expect(page.get_by_text('Подписки и устройства',exact=True)).to_be_visible()
+        expect(sheet).to_have_count(0)
         assert page.evaluate("window.goBack()")
         expect(page.locator('.summaryBar')).to_be_visible()
         page.evaluate("""() => {

@@ -485,3 +485,6 @@ main.diagnostics .diagHeading h1{font-size:clamp(23px,6vw,30px);margin:0;line-he
  .quick.shortcuts{gap:6px}
  .diagPages a{font-size:13px}
 }
+.panel .countryUnknown{color:var(--quiet);box-shadow:none;border-radius:0}
+.summaryBar .passedCount{white-space:nowrap}
+@media(max-width:375px){.summaryBar .passedCount{display:none}}
