@@ -147,11 +147,12 @@ __NEW_GUARD__
             boolean topology="networkTopology".equals(msg.optString("op"));
 __NEW_NET__
     }
+    // Keep a real one-second queue-start allowance while exercising the absolute response deadline.
     static void baselineDeadline()throws Exception{
-        Old a=new Old();HttpsURLConnection c=new HttpsURLConnection(80,34);
+        Old a=new Old();HttpsURLConnection c=new HttpsURLConnection(80,50);
         try{
-            Future<String> f=a.run(CollectorPilot.OFFER,c,1000,true);a.waitEntered(c);
-            Thread.sleep(1200);yes(!f.isDone()&&!c.disconnected,"old slow drip crossed absolute deadline");a.slotBusy();
+            Future<String> f=a.run(CollectorPilot.OFFER,c,3000,true);a.waitEntered(c);
+            Thread.sleep(3200);yes(!f.isDone()&&!c.disconnected,"old slow drip crossed absolute deadline");a.slotBusy();
             f.get(5,TimeUnit.SECONDS);a.slotFree();
         }finally{a.dispose();}
     }
@@ -167,8 +168,8 @@ __NEW_NET__
     static void fixedDeadline(long delay,int chunks)throws Exception{
         Fixed a=new Fixed();HttpsURLConnection c=new HttpsURLConnection(delay,chunks);
         try{
-            Future<String> f=a.run(CollectorPilot.OFFER,c,1000,true);a.waitEntered(c);
-            yes("FAILED".equals(f.get(2500,TimeUnit.MILLISECONDS))&&c.disconnected,"absolute read deadline released blocked connection");
+            Future<String> f=a.run(CollectorPilot.OFFER,c,3000,true);a.waitEntered(c);
+            yes("FAILED".equals(f.get(5000,TimeUnit.MILLISECONDS))&&c.disconnected,"absolute read deadline released blocked connection");
             a.slotFree();
         }finally{a.dispose();}
     }
@@ -193,20 +194,20 @@ __NEW_NET__
         }finally{a.dispose();}
     }
     static void topologyRead()throws Exception{
-        Fixed a=new Fixed();HttpsURLConnection c=new HttpsURLConnection(3000,1);
+        Fixed a=new Fixed();HttpsURLConnection c=new HttpsURLConnection(4500,1);
         try{
-            Future<String> f=a.run("networkTopology",c,1000,true);a.waitEntered(c);
-            yes("FAILED".equals(f.get(2500,TimeUnit.MILLISECONDS))&&c.disconnected,"topology absolute budget");
+            Future<String> f=a.run("networkTopology",c,3000,true);a.waitEntered(c);
+            yes("FAILED".equals(f.get(5000,TimeUnit.MILLISECONDS))&&c.disconnected,"topology absolute budget");
             a.slotFree();
             // The exact production normal-JSON boundary rejects malformed
             // UTF-8 before parsing, and non-object/trailing response results.
             for(byte[] malformed:new byte[][]{"[]".getBytes(StandardCharsets.UTF_8),
                     "{}x".getBytes(StandardCharsets.UTF_8),new byte[]{(byte)0xc3,0x28}}){
-                yes("FAILED".equals(a.run("networkTopology",new HttpsURLConnection(malformed),1000,true)
+                yes("FAILED".equals(a.run("networkTopology",new HttpsURLConnection(malformed),3000,true)
                         .get(2,TimeUnit.SECONDS)),"malformed topology response accepted");
                 a.slotFree();
             }
-            yes(!"FAILED".equals(a.run("networkTopology",new HttpsURLConnection("{}".getBytes(StandardCharsets.UTF_8)),1000,true)
+            yes(!"FAILED".equals(a.run("networkTopology",new HttpsURLConnection("{}".getBytes(StandardCharsets.UTF_8)),3000,true)
                     .get(2,TimeUnit.SECONDS)),"normal parsed topology object");
             a.slotFree();
         }finally{a.dispose();}
@@ -214,7 +215,7 @@ __NEW_NET__
     public static void main(String[] args)throws Exception{
         baselineDeadline();baselineOwnerLoss();
         System.out.println("COLLECTOR_BOUNDED_READ_BASELINE_OCCUPIED slow drip and owner loss");
-        fixedDeadline(80,34);fixedDeadline(3000,1);fixedOwnerLoss();executeNotRead();
+        fixedDeadline(80,50);fixedDeadline(4500,1);fixedOwnerLoss();executeNotRead();
         System.out.println("COLLECTOR_BOUNDED_READ_SOURCE_PASS exact watch/read/owner-loss methods, optional slot freed, Execute remains write");
         topologyRead();
         System.out.println("TOPOLOGY_NATIVE_BOUNDED_PARSE_PASS delayed read releases slot; malformed UTF-8/non-object/trailing rejected");
