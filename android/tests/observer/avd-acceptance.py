@@ -1,4 +1,4 @@
-"""Run only on disposable hosted AVD. No Android bridge to live CONTROL/Telegram."""
+"""Unlocked continuation: prior locked proof immutable at 2964c97d/run53279662699. No live CONTROL/Telegram."""
 from pathlib import Path
 import os,json,re,time,subprocess as sp,xml.etree.ElementTree as ET
 P='test.phantom.observer.lab'; C=P+'/pro.veor.upravlenie.LabScreen'; N=25037
@@ -39,45 +39,37 @@ def job(allow_missing=False):
  res=retry(answer);assert not res.startswith('UNAVAILABLE') and (allow_missing or not res.startswith('NO_PROFILE')),res
  return res.split()
 def send_screen(enroll=False):
- sh('am','start','-W','-n',C,'--ez','enrollTest',str(enroll).lower());time.sleep(.4)
+ sh('am','start','-W','-f','0x30000000','-a','test.phantom.observer.SHOW','-n',C,'--ez','enrollTest',str(enroll).lower());time.sleep(.4)
 adb('install','-r','dist/test.apk');adb('reverse','tcp:18443','tcp:18443')
 assert 'telegram' not in sh('pm','list','packages').lower()
 send_screen();assert job(allow_missing=True)==['NO_PROFILE','0']
 print('PASS pre-enrolment: no independent identity, no post or fallback to owner key',flush=True)
 send_screen(enroll=True);sh('pm','grant',P,'android.permission.POST_NOTIFICATIONS')
-sh('settings','put','secure','lock_screen_show_notifications','1');sh('settings','put','secure','lock_screen_allow_private_notifications','0')
-sh('locksettings','set-pin','2580'); sh('input','keyevent','KEYCODE_HOME');sh('input','keyevent','KEYCODE_SLEEP');retry(locked)
+# Prevent lock/idle in this continuation. Locked/background native post already
+# verified on the byte-identical product in 53279662699; this run does not repeat it.
+sh('settings','put','system','screen_off_timeout','600000');sh('svc','power','stayon','true')
+sh('input','keyevent','KEYCODE_WAKEUP');sh('wm','dismiss-keyguard');assert not locked()
+sh('input','keyevent','KEYCODE_HOME')
 last=0;event=int(sh('date','+%s'));put('down',event,event)
-started=time.monotonic();row=job();assert row[0:3]==['down','posted','1'] and int(row[3])>0 and row[4]=='true' and int(row[5])==event,row
-post=row[3];assert locked();duration=round(time.monotonic()-started,1)
-print('PASS native AndroidKeyStore fixture: OS active count=',row[2],'post_time_ms=',post,'private card=',row[4],'locked_before_unlock=1',flush=True)
-put('down',event,event);again=job();assert again[2]=='1' and again[3]==post and locked(),again
-print('PASS locked + background, forced scheduler, one native post before unlock; repeated fresh sample did not re-post; event_id=',event,'post_time_ms=',post,'delay_forced_s=',duration,flush=True)
-sh('input','keyevent','KEYCODE_WAKEUP');time.sleep(1);assert locked()
-# A missing/stale XML file must not be interpreted as a visual privacy proof.
-def observed_lock():
- current=list(nodes())
- if not any(x.attrib.get('package')=='com.android.systemui' for x in current):return []
- return [x.attrib.get('text','') for x in current]+['SYSTEMUI_OBSERVED']
+row=job();assert row[0:3]==['down','posted','1'] and int(row[5])==event,row
+print('PASS unlocked continuation initial independent native card',event,row[3],flush=True)
+sh('run-as',P,'rm','-f','files/actual_pending_intent','files/intent_diagnostics','files/opened_incident')
+cmd=sh('am','start','-W','-f','0x30000000','-a','test.phantom.observer.EXECUTE','-n',C,'--el','executePostedIntent',event)
+print('QA launcher',cmd,flush=True)
+pending_ok=False
 try:
- lock_labels=retry(observed_lock,9)
-except AssertionError:
- print('LOCK_SCREEN SystemUI visual observation unavailable; only native private publicVersion verified',flush=True)
-else:
- assert not any('вход недоступен' in x or str(event) in x for x in lock_labels),lock_labels
- print('LOCK_SCREEN actual sensitive text absent; explicitly redacted card visible=',any(x=='Откройте приложение' for x in lock_labels),flush=True)
-sh('input','swipe','220','760','220','110','260');time.sleep(.4);sh('input','text','2580');sh('input','keyevent','KEYCODE_ENTER');retry(lambda:not locked())
-# Instrumentation on this exact Android image aborted the system. Do not retry
-# notification-shade automation or represent an app method call as a physical tap.
-# Invoke the exact OS-issued active notification contentIntent after opening the QA app.
-print('SYSTEMUI entry not available for a reliable click; physical/visible tap not demonstrated',flush=True)
-sh('am','start','-W','-n',C,'--el','executePostedIntent',event)
-retry(lambda:sh('run-as',P,'cat','files/actual_pending_intent',check=False)==str(event))
-retry(lambda:sh('run-as',P,'cat','files/opened_incident',check=False)==str(event))
-print('PASS exact OS-issued contentIntent executed and same incident opened (not a UI tap)',event,flush=True)
-retry(lambda:'Событие №'+str(event) in labels())
-now=int(sh('date','+%s'));put('up',event,now);res=job();assert res[0:3]==['up','posted','1'],res
-sh('pm','revoke',P,'android.permission.POST_NOTIFICATIONS');send_screen();sh('input','keyevent','KEYCODE_HOME')
+ result=retry(lambda:(lambda value:value if value in (str(event),'unavailable','canceled') else '')(sh('run-as',P,'cat','files/actual_pending_intent',check=False)),8)
+ print('OS card identity',sh('run-as',P,'cat','files/intent_diagnostics',check=False),flush=True)
+ assert result==str(event),result
+ retry(lambda:sh('run-as',P,'cat','files/opened_incident',check=False)==str(event),8)
+ pending_ok=True
+ print('PASS exact OS-issued contentIntent executed and same incident opened (not a UI tap)',event,flush=True)
+except AssertionError as e:
+ print('INCOMPLETE actual registered contentIntent',str(e),sh('run-as',P,'cat','files/intent_diagnostics',check=False),flush=True)
+# No physical tap/auto-dismiss claim. Independent scenarios still run after failure.
+retry(lambda:int(sh('date','+%s'))>event,5);now=int(sh('date','+%s'));put('up',event,now);res=job();assert res[0:3]==['up','posted','1'],res
+sh('pm','revoke',P,'android.permission.POST_NOTIFICATIONS');sh('run-as',P,'rm','-f','files/notifications_enabled');send_screen()
+retry(lambda:sh('run-as',P,'cat','files/notifications_enabled',check=False)=='false');sh('input','keyevent','KEYCODE_HOME')
 time.sleep(1.1);new=int(sh('date','+%s'));put('down',new,new);res=job()
 assert res[0:3]==['down','blocked','0'],res
 print('PASS permission denied: incident saved without native post',flush=True)
@@ -86,7 +78,7 @@ print('PASS permission denied: incident saved without native post',flush=True)
 sh('pm','grant',P,'android.permission.POST_NOTIFICATIONS');send_screen()
 retry(lambda:sh('run-as',P,'cat','files/notifications_enabled',check=False)=='true')
 time.sleep(1.1);pending=int(sh('date','+%s'))
-sh('am','start','-W','-n',C,'--el','pendingFixture',pending)
+sh('am','start','-W','-f','0x30000000','-a','test.phantom.observer.PENDING','-n',C,'--el','pendingFixture',pending)
 marker=retry(lambda:(lambda line:line if line.startswith(str(pending)+' ') else '')(sh('run-as',P,'cat','files/pending_marker',check=False)))
 oldpid=marker.split()[1];retry(lambda:oldpid not in sh('pidof',P,check=False).split())
 put('down',pending,pending);res=job()
@@ -100,3 +92,5 @@ out=sh('cmd','jobscheduler','run','-f',P,N,check=False);time.sleep(2)
 assert 'No such file' in sh('run-as',P,'cat','files/result',check=False),out
 assert 'stopped=true' in sh('dumpsys','package',P),out
 print('PASS force-stop recorded separately; no delivery guarantee in that state',flush=True)
+
+assert pending_ok,'Native registered intent acceptance incomplete; other outcomes listed above'

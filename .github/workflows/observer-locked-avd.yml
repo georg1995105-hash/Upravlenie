@@ -1,4 +1,4 @@
-name: Independent observer locked-Android fixture
+name: Independent observer unlocked continuity fixture
 on:
   push:
     branches: [candidate/t05-independent-observer-20270102]
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Locked Android; read-only isolated origin and disposable identities
+      - name: Unlocked Android continuity; real owned notification receipt and failure boundaries
         shell: bash
         run: |
           set -euo pipefail

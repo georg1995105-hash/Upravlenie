@@ -23,14 +23,19 @@ public class LabScreen extends Activity{
         note("notifications_enabled",Boolean.toString(getSystemService(NotificationManager.class).areNotificationsEnabled()));
         long sendPosted=i.getLongExtra("executePostedIntent",0);
         if(sendPosted>0){
-            for(android.service.notification.StatusBarNotification n:getSystemService(NotificationManager.class).getActiveNotifications()){
-                Notification z=n.getNotification();
-                if(n.getId()!=IndependentNotice.ID||!IndependentNotice.TAG.equals(n.getTag())||z.extras.getLong("independent.id",-1)!=sendPosted||z.contentIntent==null)continue;
-                if(!getPackageName().equals(z.contentIntent.getCreatorPackage())||z.contentIntent.getCreatorUid()!=getApplicationInfo().uid)continue;
-                note("actual_pending_intent",Long.toString(sendPosted));
-                try{z.contentIntent.send();}catch(PendingIntent.CanceledException e){throw new IllegalStateException(e);}return;
+            android.service.notification.StatusBarNotification[] active=getSystemService(NotificationManager.class).getActiveNotifications();
+            StringBuilder diag=new StringBuilder("activity_received="+sendPosted+" active_count="+active.length);
+            for(android.service.notification.StatusBarNotification n:active){
+                Notification z=n.getNotification();long id=z.extras.getLong("independent.id",-1),changed=z.extras.getLong("independent.changed",-1);
+                diag.append(" card=").append(n.getId()).append('/').append(n.getTag()).append(" id=").append(id).append(" changed=").append(changed);
+                if(n.getId()!=IndependentNotice.ID||!IndependentNotice.TAG.equals(n.getTag())||id!=sendPosted||changed!=sendPosted||z.contentIntent==null){diag.append(" no_matching_intent");continue;}
+                boolean owner=getPackageName().equals(z.contentIntent.getCreatorPackage())&&z.contentIntent.getCreatorUid()==getApplicationInfo().uid;
+                diag.append(" creator_matches=").append(owner);if(!owner)continue;
+                note("intent_diagnostics",diag.toString());
+                try{z.contentIntent.send();note("actual_pending_intent",Long.toString(sendPosted));}
+                catch(PendingIntent.CanceledException e){note("actual_pending_intent","canceled");}return;
             }
-            note("actual_pending_intent","unavailable");return;
+            note("intent_diagnostics",diag.toString());note("actual_pending_intent","unavailable");return;
         }
         long interrupted=i.getLongExtra("pendingFixture",0);
         if(interrupted>0){
@@ -42,6 +47,8 @@ public class LabScreen extends Activity{
                 .putString("attemptProcess","interrupted-fixture-before-notify").commit();
             if(!ok)throw new IllegalStateException();
             note("pending_marker",interrupted+" "+android.os.Process.myPid());
+            // Remove the test Activity first so Android cannot replay an old launch Intent.
+            finishAndRemoveTask();
             new android.os.Handler(getMainLooper()).postDelayed(()->android.os.Process.killProcess(android.os.Process.myPid()),250);return;
         }
 
