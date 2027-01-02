@@ -29,13 +29,20 @@ jobs:
           sdkmanager emulator platform-tools 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-37.0;default;x86_64' >/dev/null
           bash "$qa/make_identity.sh"
           bash "$qa/avd-build.sh"
-          echo no | avdmanager create avd --force -n synthetic -k 'system-images;android-37.0;default;x86_64' -d pixel_5 >/dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/observer-avds"; mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --name UpravlenieAPI37 --package 'system-images;android-37.0;default;x86_64' --device pixel_6 >/dev/null
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          emulator -avd synthetic -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 >emulator.log 2>&1 & ep=$!
+          mkdir -p "$HOME/.android";chmod 700 "$HOME/.android";adb keygen "$HOME/.android/adbkey";adb start-server
+          export ANDROID_SERIAL=emulator-5554
+          "$ANDROID_HOME/emulator/emulator" -avd UpravlenieAPI37 -port 5554 -accel on -memory 3072 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu software >emulator.log 2>&1 & ep=$!
           python3 -IB "$qa/test_transport.py" & sp=$!
           trap 'kill "$ep" "$sp" 2>/dev/null || true' EXIT
-          timeout 160 adb wait-for-device
+          if ! timeout 180 adb wait-for-device; then adb devices -l; tail -35 emulator.log; exit 1; fi
           for i in {1..100}; do if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi; sleep 2; done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          adb shell input keyevent 82
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
           python3 -IB "$qa/avd-acceptance.py"

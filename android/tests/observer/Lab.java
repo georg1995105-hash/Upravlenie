@@ -35,7 +35,11 @@ public final class Lab extends android.app.job.JobService {
                 String body=IndependentObservation.read(p);
                 IndependentNotice.apply(this,body,System.currentTimeMillis()/1000);
                 String state=getSharedPreferences(IndependentNotice.STORE,MODE_PRIVATE).getString("visible","unknown");
-                String delivery=getSharedPreferences(IndependentNotice.STORE,MODE_PRIVATE).getString("delivery","none");
+                String delivery="";
+                for(int check=0;check<18;check++){
+                    delivery=IndependentNotice.view(this).optString("delivery","none");
+                    if(!"attempt".equals(delivery))break;android.os.SystemClock.sleep(80);
+                }
                 long post=0; int notices=0; boolean privateVersion=false;
                 for(android.service.notification.StatusBarNotification n:getSystemService(NotificationManager.class).getActiveNotifications()){
                     if(n.getId()==IndependentNotice.ID && IndependentNotice.TAG.equals(n.getTag())){
@@ -45,7 +49,7 @@ public final class Lab extends android.app.job.JobService {
                     }
                 }
                 record(state+" "+delivery+" "+notices+" "+post+" "+privateVersion+" "+IndependentNotice.view(this).getLong("id"));
-            } catch(Exception e){try{record("UNAVAILABLE "+e.getClass().getName());}catch(Exception ignored){}}
+            } catch(Exception e){try{record("UNAVAILABLE "+e.getClass().getName()+" cause="+(e.getCause()==null?"none":e.getCause().getClass().getSimpleName()));}catch(Exception ignored){}}
             finally{new android.os.Handler(getMainLooper()).post(()->jobFinished(job,false));}
         });
         return true;

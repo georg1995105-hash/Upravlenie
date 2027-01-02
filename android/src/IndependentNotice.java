@@ -13,9 +13,21 @@ final class IndependentNotice {
     private IndependentNotice(){}
     static synchronized org.json.JSONObject view(Context c)throws Exception {
         SharedPreferences p=c.getSharedPreferences(STORE,Context.MODE_PRIVATE);
+        reconcile(c,p);
         return new org.json.JSONObject().put("at",p.getLong("at",0)).put("id",p.getLong("id",0))
             .put("changed",p.getLong("changed",0)).put("visible",p.getString("visible","unknown"))
             .put("postedAt",p.getLong("postedAt",0)).put("delivery",p.getString("delivery","none"));
+    }
+    private static void reconcile(Context c,SharedPreferences p) {
+        if(!"attempt".equals(p.getString("delivery","none")))return;
+        long id=p.getLong("id",0),changed=p.getLong("eventAt",0);
+        if(id<=0||changed<=0)return;
+        for(android.service.notification.StatusBarNotification n:c.getSystemService(NotificationManager.class).getActiveNotifications()){
+            android.os.Bundle extra=n.getNotification().extras;
+            if(n.getId()==ID&&TAG.equals(n.getTag())&&extra.getLong("independent.id",-1)==id&&extra.getLong("independent.changed",-1)==changed){
+                p.edit().putString("delivery","posted").putLong("postedAt",n.getPostTime()/1000).commit();return;
+            }
+        }
     }
     static synchronized void clear(Context c) {
         c.getSharedPreferences(STORE,Context.MODE_PRIVATE).edit().clear().commit();
@@ -31,7 +43,7 @@ final class IndependentNotice {
         nm.createNotificationChannel(channel);
         boolean allowed=(Build.VERSION.SDK_INT<33 || c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
                 && nm.areNotificationsEnabled() && nm.getNotificationChannel(CHANNEL).getImportance()!=NotificationManager.IMPORTANCE_NONE;
-        if(r.event!=IndependentObservation.NONE)edit.putString("delivery",allowed?"attempt":"blocked").putLong("eventAt",r.at);
+        if(r.event!=IndependentObservation.NONE)edit.putString("delivery",allowed?"attempt":"blocked").putLong("eventAt",r.changed).remove("postedAt");
         if(!edit.commit())throw new java.io.IOException("observer journal unavailable");
         if(!allowed||r.event==IndependentObservation.NONE)return;
         Notification.Builder b=new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync)
@@ -39,12 +51,8 @@ final class IndependentNotice {
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Управление").setContentText("Откройте приложение").build()).setOnlyAlertOnce(false).setAutoCancel(true);
         Intent open=c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
         if(open!=null){open.setData(android.net.Uri.parse(BuildValues.LINK_SCHEME+"://observer/"+r.id));b.setContentIntent(PendingIntent.getActivity(c,ID,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));}
+        android.os.Bundle identity=new android.os.Bundle();identity.putLong("independent.id",r.id);identity.putLong("independent.changed",r.changed);b.addExtras(identity);
         nm.notify(TAG,ID,b.build());
-        for(android.service.notification.StatusBarNotification n:nm.getActiveNotifications()){
-            if(n.getId()==ID&&TAG.equals(n.getTag())&&IndependentObservation.label(r.visible).contentEquals(
-                    n.getNotification().extras.getCharSequence(Notification.EXTRA_TEXT,""))){
-                p.edit().putString("delivery","posted").putLong("postedAt",n.getPostTime()/1000).commit(); break;
-            }
-        }
+        reconcile(c,p); // OS may publish asynchronously; view reconciles again without retrying notify().
     }
 }

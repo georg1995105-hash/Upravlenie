@@ -452,6 +452,7 @@ function ServiceEvents({expanded,now}) {
     <small role="status">{[note,deliveryHint,'Доступно при открытии.'].filter(Boolean).join(' ')}</small>
     {opened && <div className="eventList">
       <small>Фоновая доставка за 15 минут не подтверждена.</small>
+      {target.startsWith('observer-') && target!=='observer-'+data.observer?.id && <small role="status">Это событие уже не входит в последнюю независимую сводку.</small>}
       {data.observer?.at > 0 ? <small role="status" aria-current={target === 'observer-'+data.observer.id}>
         {now-data.observer.at>200?'Независимые сведения устарели.':
           data.observer.visible==='down'?'Независимая проверка: внешний вход недоступен.':
