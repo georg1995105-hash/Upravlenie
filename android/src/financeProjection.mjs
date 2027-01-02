@@ -30,3 +30,66 @@ export function monthlyFinance(shop,budget,now=Date.now(),readAt=null){
  if(net!==null&&!Number.isSafeInteger(net))throw Error('Сумма вне допустимого диапазона.')
  return {start,end,label:monthCaption(start),rangeLabel:dayCaption(start)+' – '+dayCaption(end),revenue:projection.rub.cents,expenses,knownFees,unknownFees,foreignCurrencies:projection.currencies,net,exactEstimate:net!==null&&unknownFees===0,staleShop,staleExpenses,incomplete,sameMonth,daily}
 }
+
+// Expense editor state is bound to the exact row observed when the user
+// opened it. A refresh must never turn untouched inputs into edits.
+export const EXPENSE_CONFLICT='EXPENSE_CONFLICT'
+const failExpense=message=>Object.assign(new Error(message),{code:EXPENSE_CONFLICT})
+const revisionValue=x=>typeof x==='string'&&/^(?:0|[1-9][0-9]{0,18})$/.test(x)?x:null
+const textValue=x=>typeof x==='string'?x:''
+export function expenseBaseline(kind,row){
+ if(!row||!['node','service','slot'].includes(kind))return null
+ if(kind==='slot'?!(Number.isInteger(row.id)&&row.id>=1&&row.id<=3):!(typeof row.id==='string'&&row.id))return null
+ return {kind,id:row.id,
+  revision:revisionValue(row.expenseRevision),name:textValue(row.name),alias:textValue(row.alias),
+  price:textValue(row.price),due:textValue(row.due),dueSource:textValue(row.dueSource),
+  dueEditable:row.dueEditable===true,payment:textValue(row.payment),url:textValue(row.url)}
+}
+export function expenseRowFor(budget,key){
+ if(!budget||typeof key!=='string')return null
+ for(const [kind,rows,prefix] of [['node',budget.nodes,''],['service',budget.services,'service-'],['slot',budget.slots,'slot-']]){
+  if(!Array.isArray(rows))continue
+  const matches=rows.filter(row=>row&&prefix+String(row.id)===key)
+  if(matches.length>1)return null
+  if(matches.length===1)return {kind,row:matches[0]}
+ }
+ return null
+}
+export function expenseDraft(kind,row){
+ const base=expenseBaseline(kind,row)
+ if(!base)return null
+ const m=/^([0-9]{1,7}(?:[.,][0-9]{1,2})?) ([₽€$]) \/ месяц$/.exec(base.price)
+ return {base,price:m?.[1].replace(',','.')||'',symbol:m?.[2]||'₽',name:base.name,
+  alias:base.alias,due:base.due,dueTouched:false,url:base.url}
+}
+export function sameExpenseDraft(draft,kind,row){
+ const current=expenseBaseline(kind,row)
+ return !!draft?.base&&!!current&&Object.keys(current).every(k=>current[k]===draft.base[k])
+}
+export function expenseEditBody(draft,kind,row,reset=false){
+ if(!sameExpenseDraft(draft,kind,row))
+  throw failExpense('Строка расходов изменилась. Черновик не сохранён. Откройте актуальные данные.')
+ const base=draft.base
+ if(base.revision===null)
+  throw failExpense('Сервер пока не подтвердил версию строки. Обновите расходы перед сохранением.')
+ const initial=expenseDraft(kind,row)
+ const body={id:base.id,expectedRevision:base.revision}
+ if(kind!=='slot')body.kind=kind
+ if(reset){
+  if(kind!=='slot')throw failExpense('Очистка этой строки недоступна.')
+  return {...body,reset:true}
+ }
+ const firstCount=Object.keys(body).length
+ if(kind==='slot'){
+  if(draft.name.trim()!==base.name)body.name=draft.name.trim()
+  if(draft.url.trim()!==base.url)body.url=draft.url.trim()
+ }else if(draft.alias.trim()!==base.alias)body.alias=draft.alias.trim()
+ if(draft.price!==initial.price||draft.symbol!==initial.symbol)
+  body.price=draft.price===''?'':draft.price+' '+draft.symbol+' / месяц'
+ // A deliberate clear is distinct from an absent or inferred date.
+ // No row may promote a legacy label by saving an unrelated field.
+ const allowed=base.dueEditable&&(kind!=='node'||base.payment==='active')
+ if(allowed&&(draft.dueTouched||draft.due!==base.due))
+  body.due=draft.due
+ return Object.keys(body).length===firstCount?null:body
+}

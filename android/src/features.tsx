@@ -3,14 +3,14 @@ import {SectionHelp} from './Health'
 import {OperationHistory} from './Operations'
 import {dayCaption} from './shopPeriods.mjs'
 import {makeReadController,isUnknownWrite} from './requestSafety.mjs'
-import {monthlyFinance} from './financeProjection.mjs'
+import {monthlyFinance,expenseDraft,expenseRowFor,sameExpenseDraft,expenseEditBody,EXPENSE_CONFLICT} from './financeProjection.mjs'
 import {nextMonthDate} from './rentalDateInput.mjs'
 import {shopFeed,needsRefresh,shopTime,shopPaidTime} from './shopFreshness.mjs'
 import {civilDay,parsePayments,calendarBounds,legacyRange,normalizeRange,paymentDays,projectPeriod} from './shopPeriods.mjs'
 import {ShopPeriodPicker} from './ShopPeriodPicker'
 import {nextCopy,copyChosen} from './subscriptionCopy.mjs'
 import React,{useEffect,useState} from 'react'
-import {api,dateText} from './request'
+import {api,dateText,readFresh} from './request'
 import {Art,styles} from './Art'
 import {Copy,House,Users,Store,Wallet,Settings2,ChevronLeft,Clock3,Smartphone,ChevronRight,Plus,PenLine,Server,Check,ArrowDownToLine,Search,Activity,History,Monitor,RefreshCw} from 'lucide-react'
 const day=86400000
@@ -58,7 +58,7 @@ export function Banner({theme,children}){
   </section>
  </>
 }
-export function Chips({list,value,set}){return <div className="chips">{list.map(([id,title])=><button type="button" key={id} aria-pressed={id===value} onClick={()=>set(id)}>{title}</button>)}</div>}
+export function Chips({list,value,set,disabled=false}){return <div className="chips">{list.map(([id,title])=><button type="button" key={id} disabled={disabled} aria-pressed={id===value} onClick={()=>set(id)}>{title}</button>)}</div>}
 export function Settings({theme,choose}){
  const [lock,setLock]=useState(window.Device.locked()),[info,err,retry]=useLoad('version'),[message,tell]=useState('')
  const [local]=useState(JSON.parse(window.Device.version()))
@@ -262,10 +262,6 @@ function costText(cost){
  if(cost.rub!==null)return money(cost.rub/100)
  return Object.entries(cost.raw).filter(([,v])=>v).map(([k,v])=>expenseAmount(v,costSymbols[k])).join(' + ')
 }
-function priceFields(value){
- const m=/^([0-9]{1,7}(?:[.,][0-9]{1,2})?) ([₽€$]) \/ месяц$/.exec(value||'')
- return {price:m?.[1].replace(',','.')||'',symbol:m?.[2]||'₽'}
-}
 const dateLabel=d=>d?.slice(0,10).split('-').reverse().join('.')
 const slotKey=id=>'slot-'+id
 const serviceKey=id=>'service-'+id
@@ -347,15 +343,20 @@ function RentForecast({budget,readAt,stale,disabled,onSelect}){
 }
 export function Expenses(){
  const [s,e,run,,expenseReadAt,acceptExpense]=useLoad('expenses',60000),[shop,err]=useShopFeed()
- const [edit,select]=useState(location.hash.split('/')[1]||''),[form,fill]=useState({price:'',symbol:'₽',name:'',alias:'',due:'',dueTouched:false,url:''})
+ const [edit,select]=useState(location.hash.split('/')[1]||''),[form,fill]=useState({base:null,price:'',symbol:'₽',name:'',alias:'',due:'',dueTouched:false,url:''})
  const [msg,tell]=useState(''),[notice,setNotice]=useState(''),[busy,wait]=useState(false),[clear,confirmClear]=useState(false),[refreshNeeded,markRefresh]=useState(false)
  const budget=s?.budget
+ const alive=React.useRef(false),saving=React.useRef(false),editRef=React.useRef(edit)
+ editRef.current=edit
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
  useEffect(()=>{
   if(!edit||!budget)return
-  const row=budget.nodes.find(n=>n.id===edit)||budget.services.find(n=>serviceKey(n.id)===edit)||budget.slots.find(n=>slotKey(n.id)===edit)
-  if(!row)return
-  fill({...priceFields(row.price),name:row.name||'',alias:row.alias||'',due:row.due||'',dueTouched:false,url:row.url||''})
-  requestAnimationFrame(()=>document.getElementById('p'+edit)?.scrollIntoView({block:'center'}))
+  const match=expenseRowFor(budget,edit)
+  if(!match)return
+  const draft=expenseDraft(match.kind,match.row)
+  if(draft)fill(draft)
+  const frame=requestAnimationFrame(()=>document.getElementById('p'+edit)?.scrollIntoView({block:'center'}))
+  return ()=>cancelAnimationFrame(frame)
  },[edit,!!budget])
  const help=<SectionHelp key={edit} section="expenses"
    facts={edit?'Выбрана строка расходов. Дата в форме может ещё не быть сохранена.':'Сводка расходов и сроков.'}
@@ -366,45 +367,79 @@ export function Expenses(){
  const {monthly,nextSeven,earliest,optionalUnpriced,fxDate,fxState,review}=budget
  const exclusions=review?.exclusions||[]
  function open(key){
+  if(saving.current||refreshNeeded)return
   tell('');setNotice('');confirmClear(false);select(edit===key?'':key)
  }
  const set=(key,value)=>fill(v=>({...v,[key]:value}))
+ const current=expenseRowFor(budget,edit)
+ const same=!!current&&sameExpenseDraft(form,current.kind,current.row)
+ const confirmed=same&&form.base.revision!==null
+ function useCurrent(){
+  if(!current||saving.current)return
+  const draft=expenseDraft(current.kind,current.row)
+  if(draft){fill(draft);tell('');setNotice('');confirmClear(false)}
+ }
  async function retry(){if(await run(true)){markRefresh(false);if(notice)setNotice('Текущее состояние обновлено. Проверьте прежнюю операцию перед новым действием.')}}
- async function save(op,body){
-  if(busy||refreshNeeded)return
-  wait(true);tell('');setNotice('')
+ async function save(kind,key,reset=false){
+  if(saving.current||refreshNeeded||editRef.current!==key||!current||current.kind!==kind)return
+  const draft=form
+  let body
+  try{body=expenseEditBody(draft,kind,current.row,reset)}
+  catch(ex){tell(ex.message);return}
+  if(!body){select('');return}
+  saving.current=true;wait(true);tell('');setNotice('')
+  const active=()=>alive.current&&editRef.current===key
+  let attempted=false
   try{
-   await api(op,'PUT',body)
-   if(op==='expenseRow'&&body.kind==='node')window.dispatchEvent(new Event('upravlenie:nodes-changed'))
-   markRefresh(!(await run(true)));select('');confirmClear(false)
-  }
-  catch(ex){
-   if(isUnknownWrite(ex)){
+   // Use a fresh GET rather than the old editor snapshot. The server
+   // then conditionally mutates the same durable row revision atomically.
+   const snapshot=await readFresh('expenses',null,50000,active)
+   if(!active())return
+   if(!snapshot?.budget)throw Error('Не удалось получить текущие расходы.')
+   acceptExpense(snapshot)
+   const fresh=expenseRowFor(snapshot.budget,key)
+   if(!fresh||fresh.kind!==kind)throw Object.assign(Error('Строка больше недоступна. Черновик не сохранён.'),{code:EXPENSE_CONFLICT})
+   body=expenseEditBody(draft,kind,fresh.row,reset)
+   if(!body){select('');return}
+   attempted=true
+   const reply=await api(kind==='slot'?'expenseSlot':'expenseRow','PUT',body)
+   if(!active())return
+   if(reply?.ok===false&&reply.code===EXPENSE_CONFLICT){
+    setNotice('Данные изменились во время сохранения. Черновик не сохранён; проверьте актуальную строку.')
+    markRefresh(!(await run(true)));return
+   }
+   if(reply?.ok!==true){
+    setNotice('Результат сохранения не подтверждён. Сначала сверьте актуальную строку.')
+    markRefresh(!(await run(true)));return
+   }
+   if(kind==='node')window.dispatchEvent(new Event('upravlenie:nodes-changed'))
+   const refreshed=await run(true)
+   if(active()){markRefresh(!refreshed);select('');confirmClear(false)}
+  }catch(ex){
+   if(!active())return
+   if(!attempted){tell(ex.code===EXPENSE_CONFLICT?ex.message:'Не удалось сверить текущие данные. Запись не отправлена. '+ex.message)}
+   else if(isUnknownWrite(ex)){
     setNotice(ex.message)
     if(ex.readback?.budget){acceptExpense(ex.readback);select('');confirmClear(false);markRefresh(false)}
     else markRefresh(true)
    }else tell(ex.message)
-  }finally{wait(false)}
+  }finally{saving.current=false;if(alive.current)wait(false)}
  }
- const price=()=>form.price===''?'':form.price+' '+form.symbol+' / месяц'
- const priceInput=<><label className="field">Стоимость в месяц<input type="number" step=".01" min="0" max="9999999" value={form.price} onChange={ev=>set('price',ev.target.value)}/></label>
- <Chips value={form.symbol} list={Object.values(costSymbols).map(v=>[v,v])} set={v=>set('symbol',v)}/></>
+ const draftWarning=edit&&!confirmed&&<small role="alert">{!current?'Строка больше недоступна.':same?'Сервер пока не подтвердил версию строки.':'Данные изменились. Черновик не сохранён.'} {!same&&current&&<button type="button" className="small" disabled={busy||refreshNeeded} onClick={useCurrent}>Открыть актуальные данные</button>}</small>
+ const priceInput=<><label className="field">Стоимость в месяц<input type="number" step=".01" min="0" max="9999999" value={form.price} disabled={busy} onChange={ev=>set('price',ev.target.value)}/></label>
+ <Chips value={form.symbol} list={Object.values(costSymbols).map(v=>[v,v])} disabled={busy} set={v=>set('symbol',v)}/></>
   const setDue=value=>fill(v=>({...v,due:value,dueTouched:true}))
   const proposal=nextMonthDate(form.due)
-  const dueInput=<><label className="field">Дата оплаты<input type="date" value={form.due} onChange={ev=>setDue(ev.target.value)}/></label>
-   {proposal&&<div className="row"><button type="button" className="small" onClick={()=>setDue(proposal)}>Продлено</button><small>Предложить {dateLabel(proposal)}; дата изменится после сохранения.</small></div>}</>
+  const dueInput=<><label className="field">Дата оплаты<input type="date" value={form.due} disabled={busy} onChange={ev=>setDue(ev.target.value)}/></label>
+   {proposal&&<div className="row"><button type="button" className="small" disabled={busy} onClick={()=>setDue(proposal)}>Продлено</button><small>Предложить {dateLabel(proposal)}; дата изменится после сохранения.</small></div>}
+   {form.base?.dueSource==='legacy_name'&&form.due&&!form.dueTouched&&<div className="row"><small>Дата из прежнего названия.</small><button type="button" className="small" disabled={busy||!confirmed} onClick={()=>setDue(form.due)}>Закрепить дату</button></div>}</>
  function expenseRow(n,kind){
   const key=kind==='node'?n.id:serviceKey(n.id)
   const status=n.payment==='paused'?'Оплата на паузе':n.payment==='stopped'?'Не продлевается':n.payment==='review'?'Проверить оплату':''
   const editableDate=n.dueEditable===true && !status
   function submit(ev){
    ev.preventDefault()
-   const body={kind,id:n.id}, initial=priceFields(n.price)
-   if(form.alias.trim()!==(n.alias||''))body.alias=form.alias.trim()
-   if(form.price!==initial.price||form.symbol!==initial.symbol)body.price=price()
-   if(editableDate&&(form.dueTouched||form.due!==(n.due||'')||(n.dueSource==='legacy_name'&&!!form.due)))body.due=form.due
-   if(Object.keys(body).length===2){select('');return}
-   save('expenseRow',body)
+   if(confirmed&&!refreshNeeded)save(kind,key)
   }
   return <div className="card stack" id={'p'+key} key={key}>
    <button className="row plain" type="button" disabled={busy||refreshNeeded} onClick={()=>open(key)} aria-expanded={edit===key}>
@@ -413,16 +448,17 @@ export function Expenses(){
    </button>
    {edit!==key&&n.dueEditable===true&&!status&&<small>{n.due?'Оплата · '+dateLabel(n.due)+(n.dueSource==='legacy_name'?' · из названия':''):'Дата оплаты не указана'}</small>}
    {edit===key&&<form className="stack" onSubmit={submit}>
-    <label className="field">Название<input value={form.alias} placeholder={n.name} maxLength={80} onChange={ev=>set('alias',ev.target.value)}/></label>
-    {editableDate?<>{dueInput}{n.dueSource==='legacy_name'&&<small>Дата из прежнего названия. Сохраните её отдельно или измените.</small>}</>:kind==='service'&&n.dueEditable!==true?<small>До обновления сервера для напоминания укажите дату в конце названия, например «Панель 26.12.2026».</small>:null}
+    <label className="field">Название<input value={form.alias} placeholder={n.name} maxLength={80} disabled={busy} onChange={ev=>set('alias',ev.target.value)}/></label>
+    {editableDate?dueInput:kind==='service'&&n.dueEditable!==true?<small>До обновления сервера для напоминания укажите дату в конце названия, например «Панель 26.12.2026».</small>:null}
     {priceInput}<small>Пустое название вернёт исходное. {kind==='service'?'Пустая цена вернёт исходную.':'Пустая цена удалит значение.'}</small>
-    <button className="action main" disabled={busy}>Сохранить</button>{msg&&<small role="alert">{msg}</small>}
+    {draftWarning}<button className="action main" disabled={busy||refreshNeeded||!confirmed}>Сохранить</button>{msg&&<small role="alert">{msg}</small>}
    </form>}
   </div>
  }
  return <div className="stack">
  {help}
  {notice&&<small role="status">{notice}</small>}
+ {edit&&!current&&draftWarning}
  {(e||refreshNeeded)&&<small role="alert">{refreshNeeded?(notice?'Требуется сверка текущих данных.':'Сохранено. Не удалось обновить экран.'):e} <button type="button" className="small" onClick={retry}>Обновить</button></small>}
  <section className="card balance"><small>Расходы в месяц</small><strong>{exclusions.length&&!monthly.priced?'Нет подтверждённых сумм':costText(monthly)}</strong>
  <p>{monthly.unpriced?'Без цены · '+monthly.unpriced:monthly.missingRate?'В исходных валютах':exclusions.length||optionalUnpriced?'По известным ценам':'Все цены учтены'}</p>
@@ -444,13 +480,13 @@ export function Expenses(){
  <b>{n.name||'Сервер '+n.id}</b><span>{n.price||(!n.name?'Добавить':'Без цены')}</span><PenLine size={15}/></button>
  {n.name&&edit!==slotKey(n.id)&&n.due&&<small>Оплата · {dateLabel(n.due)}</small>}
  {n.name&&edit!==slotKey(n.id)&&n.url&&<a href={n.url} target="_self">Сайт хостинга</a>}
- {edit===slotKey(n.id)&&<form className="stack" onSubmit={ev=>{ev.preventDefault();save('expenseSlot',{id:n.id,name:form.name,price:price(),due:form.due,url:form.url.trim(),...(n.dueEditable===true?{dueExplicit:true}:{})})}}>
- <label className="field">Название<input value={form.name} maxLength={80} required onChange={ev=>set('name',ev.target.value)}/></label>
+ {edit===slotKey(n.id)&&<form className="stack" onSubmit={ev=>{ev.preventDefault();if(confirmed&&!refreshNeeded)save('slot',slotKey(n.id))}}>
+ <label className="field">Название<input value={form.name} maxLength={80} required disabled={busy} onChange={ev=>set('name',ev.target.value)}/></label>
  {priceInput}
  {dueInput}
- <label className="field">Сайт хостинга<input type="url" inputMode="url" placeholder="https://" value={form.url} maxLength={2048} onChange={ev=>set('url',ev.target.value)}/></label>
- <button className="action main" disabled={busy||!form.name.trim()}>Сохранить</button>
- {n.name&&(clear?<div className="stack"><small>Очистить это место?</small><div className="row"><button className="small" type="button" disabled={busy} onClick={()=>confirmClear(false)}>Отмена</button><button className="small" type="button" disabled={busy} onClick={()=>save('expenseSlot',{id:n.id,reset:true})}>Очистить</button></div></div>:<button className="small" type="button" disabled={busy} onClick={()=>confirmClear(true)}>Очистить место</button>)}
+ <label className="field">Сайт хостинга<input type="url" inputMode="url" placeholder="https://" value={form.url} maxLength={2048} disabled={busy} onChange={ev=>set('url',ev.target.value)}/></label>
+ {draftWarning}<button className="action main" disabled={busy||refreshNeeded||!confirmed||!form.name.trim()}>Сохранить</button>
+ {n.name&&(clear?<div className="stack"><small>Очистить это место?</small><div className="row"><button className="small" type="button" disabled={busy} onClick={()=>confirmClear(false)}>Отмена</button><button className="small" type="button" disabled={busy||refreshNeeded||!confirmed} onClick={()=>save('slot',slotKey(n.id),true)}>Очистить</button></div></div>:<button className="small" type="button" disabled={busy} onClick={()=>confirmClear(true)}>Очистить место</button>)}
  {msg&&<small role="alert">{msg}</small>}</form>}</div>)}
  </div>
 }
