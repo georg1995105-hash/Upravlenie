@@ -1,0 +1,33 @@
+name: Independent observer isolated verification
+on:
+  push:
+    branches: [candidate/t05-independent-observer-20270102]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'georg1995105-hash/Upravlenie' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify native Android reader and synthetic isolated mTLS
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          dir="$RUNNER_TEMP/observer-lab"
+          mkdir -m 700 "$dir" && cd "$dir"
+          app="$GITHUB_WORKSPACE/android/src"; qa="$GITHUB_WORKSPACE/android/tests/observer"
+          jar="$ANDROID_HOME/platforms/android-35/android.jar"; test -r "$jar"
+          printf '%s\n' 'package pro.veor.upravlenie; final class BuildValues{static final String LINK_SCHEME="synthetic-observer";}' > BuildValues.java
+          javac -encoding UTF-8 -cp "$jar" -d . "$app"/Independent*.java BuildValues.java "$qa"/{StateCases,MutualTest}.java
+          java pro.veor.upravlenie.StateCases
+          bash "$qa/make_identity.sh"
+          printf 'OBS1 1700000000 1700000000 1700000000 down\n' > sample
+          python3 -IB "$qa/test_transport.py" & server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..20}; do if curl -sf --cacert ca.pem --cert client.pem --key client.key https://localhost:18443/v1/observer/availability >/dev/null; then break; fi; sleep .2; done
+          java pro.veor.upravlenie.MutualTest
